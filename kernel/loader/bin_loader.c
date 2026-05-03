@@ -1,18 +1,16 @@
 /*
- * kernel/syscall/bin_loader.c - 二进制程序加载器实现
+ * kernel/loader/bin_loader.c - 二进制程序加载器实现
  */
 
-#include "bin_loader.h"
+#include "loader/bin_loader.h"
 #include "syscall/syscall.h"
 #include "klog.h"
 #include "task/task.h"
-#include "../../include/pmm.h"
-#include "../../include/mmu.h"
+#include "pmm.h"
+#include "mm_vm.h"
 #include <ext4.h>
 #include <ext4_types.h>
 
-/* 外部全局 PMM 实例 */
-extern pmm_t *g_pmm;
 
 /* 用户程序加载地址 */
 #define USER_STACK_ADDR      0x70000000ULL /* 用户栈顶虚拟地址（与 main.c 一致） */

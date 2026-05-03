@@ -4,55 +4,7 @@
 #include "types.h"
 #include "arch.h"
 
-/* ── 内核虚拟地址偏移（架构特定） ───────────────────────────────── */
-
-#if ARCH_AARCH64
-/* AArch64 TTBR1 高半地址 */
-#define KERNEL_VMA  0xffff000000000000ULL
-#elif ARCH_X86_64
-/* x86_64 高半地址空间 */
-#define KERNEL_VMA  0xffff800000000000ULL
-#elif ARCH_RISCV64
-/* RISC-V MMU 尚未实现，内核直接运行在物理地址空间，偏移为 0 */
-#define KERNEL_VMA  0ULL
-#else
-#define KERNEL_VMA  0ULL
-#endif
-
-/* 虚拟地址转换宏 */
-#define phys_to_virt(pa) ((void *)((uint64_t)(pa) + KERNEL_VMA))
-#define virt_to_phys(va) ((uint64_t)(va) - KERNEL_VMA)
-
-/* 页大小配置 */
-#define PAGE_SIZE       4096
-#define PAGE_SHIFT      12
-
-/* ── MAIR_EL1（内存属性） ───────────────────────────────────────── */
-
-/* 设备内存：nGnRnE（Non-Gathering, Non-Reordering, No Early Write Ack） */
-#define MA_DEVICE_nGnRnE_FLAGS  0x00
-
-/* 普通内存：Write-Back, Read/Write Allocate（最快） */
-#define MA_MEMORY_FLAGS        0xFF
-
-/* 普通内存：禁用缓存 */
-#define MA_MEMORY_NOCACHE_FLAGS 0x44
-
-/* MAIR 索引 */
-#define MA_DEVICE_nGnRnE   0
-#define MA_MEMORY          1
-#define MA_MEMORY_NOCACHE  2
-
-/* 页表项属性索引 */
-#define PTE_AIDX_DEVICE_nGnRn   (MA_DEVICE_nGnRnE << 2)
-#define PTE_AIDX_MEMORY         (MA_MEMORY << 2)
-#define PTE_AIDX_MEMORY_NOCACHE (MA_MEMORY_NOCACHE << 2)
-
-/* MAIR_EL1 寄存器值 */
-#define MAIR_VALUE \
-    ((uint64_t)MA_DEVICE_nGnRnE_FLAGS << (8 * MA_DEVICE_nGnRnE)) | \
-    ((uint64_t)MA_MEMORY_FLAGS << (8 * MA_MEMORY)) | \
-    ((uint64_t)MA_MEMORY_NOCACHE_FLAGS << (8 * MA_MEMORY_NOCACHE))
+#include "mair.h"
 
 /* ── 页表项标志位 ───────────────────────────────────────────────── */
 
@@ -88,33 +40,6 @@
 #define PTE_DEVICE_MEMORY \
     (MM_TYPE_BLOCK | PTE_AIDX_DEVICE_nGnRn | PTE_SH | PTE_AF | PTE_AP_RW)
 
-/* ── TCR_EL1（翻译控制寄存器） ──────────────────────────────────── */
-
-/* TTBR0 低地址空间控制 */
-#define TCR_T0SZ(x)  ((x) & 0x3F)        /* 区域大小 */
-#define TCR_IRGN0(x) (((x) & 0x3) << 8)  /* 内部缓存属性 */
-#define TCR_ORGN0(x) (((x) & 0x3) << 10) /* 外部缓存属性 */
-#define TCR_SH0(x)   (((x) & 0x3) << 12) /* 共享属性 */
-#define TCR_TG0(x)   (((x) & 0x3) << 14) /* 翻译粒度 */
-
-/* TTBR1 高地址空间控制 */
-#define TCR_T1SZ(x)  (((x) & 0x3F) << 16)
-#define TCR_IRGN1(x) (((x) & 0x3) << 24)
-#define TCR_ORGN1(x) (((x) & 0x3) << 26)
-#define TCR_SH1(x)   (((x) & 0x3) << 28)
-#define TCR_TG1(x)   (((x) & 0x3) << 30)
-
-/* 物理地址大小 */
-#define TCR_IPS(x) (((x) & 0x7) << 32)
-
-/* 48 位虚拟地址配置 */
-#define TCR_EL1_VALUE \
-    (TCR_T0SZ(64 - 48) | TCR_T1SZ(64 - 48) | \
-     TCR_IRGN0(1) | TCR_IRGN1(1) | \
-     TCR_ORGN0(1) | TCR_ORGN1(1) | \
-     TCR_SH0(3) | TCR_SH1(3) | \
-     TCR_TG0(0) | TCR_TG1(2) | \
-     TCR_IPS(1))  /* 48 位物理地址 */
 
 /* ── SCTLR_EL1（系统控制寄存器） ────────────────────────────────── */
 

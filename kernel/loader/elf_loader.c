@@ -1,25 +1,20 @@
 /*
- * kernel/syscall/elf_loader.c - ELF 程序加载器
+ * kernel/loader/elf_loader.c - ELF 程序加载器
  *
  * 支持加载静态链接的 ELF PIE 可执行文件
  */
 
 #include "elf.h"
-#include "syscall/bin_loader.h"
+#include "loader/bin_loader.h"
 #include "klog.h"
 #include "task/task.h"
 #include "pmm.h"
-#include "mmu.h"
+#include "mm_vm.h"
 #include "string.h"
 #include <ext4.h>
 #include <ext4_types.h>
 
 extern pmm_t *g_pmm;
-
-/* 外部函数声明 */
-extern int32_t memory_create_map(void *page_dir, uint64_t vaddr, uint64_t paddr,
-                                 int32_t count, uint64_t perm);
-extern uint64_t memory_get_paddr(void *page_dir, uint64_t vaddr);
 
 #define USER_STACK_ADDR   0x70000000ULL
 #define USER_STACK_SIZE   0x100000     /* 1MB */
@@ -61,7 +56,7 @@ static int elf_load_segment(void *pgd, elf64_phdr_t *phdr, uint8_t *file_data)
         uint64_t perm = 0;  /* 默认：用户可读写可执行 */
 
         /* 映射页表 */
-        if (memory_create_map(pgd, cur_vaddr, paddr, 1, perm) != 0) {
+        if (mm_vm_map_pages(pgd, cur_vaddr, paddr, 1, perm) != 0) {
             KLOG_ERROR("[elf] Failed to map page at 0x%llx\n", cur_vaddr);
             pmm_free_pages(g_pmm, paddr, 1);
             return -2;
@@ -123,13 +118,13 @@ static int elf_load_segment(void *pgd, elf64_phdr_t *phdr, uint8_t *file_data)
  *   <- new sp
  */
 static int
-elf_setup_stack(pte_t *pgd, uint64_t stack_top, uint64_t entry,
+elf_setup_stack(void *pgd, uint64_t stack_top, uint64_t entry,
                 char **argv, char **envp, uint64_t *out_sp,
                 uint64_t phdr_uaddr, uint16_t phnum, uint16_t phent)
 {
     /* 找到最高一个栈页的物理地址 */
     uint64_t top_page_uvaddr = stack_top - PAGE_SIZE;  /* 0x6ffff000 */
-    uint64_t top_page_paddr  = memory_get_paddr(pgd, top_page_uvaddr);
+    uint64_t top_page_paddr  = mm_vm_get_paddr(pgd, top_page_uvaddr);
     if (top_page_paddr == 0) {
         KLOG_ERROR("[elf] elf_setup_stack: cannot get stack page paddr\n");
         return -1;
@@ -242,7 +237,7 @@ static int elf_load(uint8_t *file_data, uint64_t file_size, const char *pathname
     elf64_phdr_t *phdr;
     task_t *new_task;
     uint64_t pgd_phys;
-    pte_t *pgd;
+    void *pgd;
     uint64_t entry_point;
     uint64_t min_vaddr = (uint64_t)-1;
     uint64_t max_vaddr = 0;
@@ -300,7 +295,7 @@ static int elf_load(uint8_t *file_data, uint64_t file_size, const char *pathname
         return -8;
     }
 
-    pgd = (pte_t *)phys_to_virt(pgd_phys);
+    pgd = phys_to_virt(pgd_phys);
     memset(pgd, 0, PAGE_SIZE);
 
     KLOG_INFO("[elf] Loading ELF segments...\n");
@@ -397,7 +392,7 @@ static int elf_load(uint8_t *file_data, uint64_t file_size, const char *pathname
                         /* RELATIVE: 基址 + addend */
                         uint64_t target_vaddr = rela->r_offset;
                         uint64_t page_vaddr = ALIGN_DOWN(target_vaddr, PAGE_SIZE);
-                        uint64_t paddr = memory_get_paddr(pgd, page_vaddr);
+                        uint64_t paddr = mm_vm_get_paddr(pgd, page_vaddr);
 
                         if (paddr == 0) {
                             KLOG_ERROR("[elf] Cannot get paddr for 0x%llx\n", target_vaddr);
@@ -419,7 +414,7 @@ static int elf_load(uint8_t *file_data, uint64_t file_size, const char *pathname
                          */
                         uint64_t target_vaddr = rela->r_offset;
                         uint64_t page_vaddr = ALIGN_DOWN(target_vaddr, PAGE_SIZE);
-                        uint64_t paddr = memory_get_paddr(pgd, page_vaddr);
+                        uint64_t paddr = mm_vm_get_paddr(pgd, page_vaddr);
 
                         if (paddr == 0) {
                             KLOG_ERROR("[elf] Cannot get paddr for 0x%llx\n", target_vaddr);
@@ -461,7 +456,7 @@ static int elf_load(uint8_t *file_data, uint64_t file_size, const char *pathname
             KLOG_ERROR("[elf] Failed to allocate stack page\n");
             return -10;
         }
-        if (memory_create_map(pgd, vaddr, stack_page, 1, 0) != 0) {
+        if (mm_vm_map_pages(pgd, vaddr, stack_page, 1, 0) != 0) {
             KLOG_ERROR("[elf] Failed to map stack page at 0x%llx\n", vaddr);
             pmm_free_pages(g_pmm, stack_page, 1);
             return -11;
