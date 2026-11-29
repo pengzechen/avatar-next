@@ -57,9 +57,11 @@ _KERNEL_VGIC_SRCS   := $(if $(filter v3,$(GIC_VER)),\
                           $(wildcard $(KERNEL_DIR)/vmm/vdev/vgic/*.c))
 
 # vdev 下按文件选架构；loader/ 下的 guest_loader.c 按架构显式加入（见下方列表）。
+# vnpu.c 受 VNPU= 控制（见 mk/config.mk）：VNPU=0 时根本不编它，
+# 接口由 include/vmm/vmm_vnpu.h 的 static inline 空实现顶上。
 ifeq ($(ARCH),aarch64)
     _KERNEL_VDEV_SRCS     := $(KERNEL_DIR)/vmm/vdev/console/vpl011.c \
-                             $(KERNEL_DIR)/vmm/vdev/npu/vnpu.c \
+                             $(if $(filter 1,$(VNPU)),$(KERNEL_DIR)/vmm/vdev/npu/vnpu.c) \
                              $(_KERNEL_VGIC_SRCS)
     _KERNEL_ARCHONLY_SRCS := $(KERNEL_DIR)/vmm/loader/guest_loader.c
     # guest_test.S: embedded guest program (linked into kernel binary)

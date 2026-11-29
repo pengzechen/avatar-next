@@ -117,6 +117,14 @@ ifneq ($(LOG_MODULES),)
     CFLAGS += -DLOG_MODULES_DEFAULT='"$(LOG_MODULES)"'
 endif
 
+# VNPU=0：关掉 RK3588 NPU 透传（语义见 mk/config.mk 的 VNPU 说明）。
+# 落点有三处，全部吃这个宏：
+#   kernel/vmm/aarch64/vm_init.c   — 不注册 vnpu 设备 / 不开恒等 DMA 窗口
+#   kernel/vmm/aarch64/el2_run.c   — 不轮询三核 NPU 中断
+#   include/vmm/vmm_vnpu.h         — 三个接口退化成 static inline 空实现
+# 同时 mk/sources.mk 会把 vnpu.c 从源文件列表里摘掉，所以它必须进 _CFG_SIG。
+CFLAGS += -DCONFIG_VMM_VNPU=$(VNPU)
+
 # 变体改变时自动清除**受变体影响的**对象文件，防止复用缓存了错误条件编译的 .o。
 #
 # 变体 → 条件编译落点。切换方向两个方向都要正确，所以这里取所有变体的
@@ -180,7 +188,7 @@ _CFG_STAMP_FILE := $(BUILD_DIR)/.build-cfg
 # RT_IRQ_TRACE 会影响所有包含 exception_impl.h 的 TU（arch_irq_save/restore
 # 内联点遍布全内核），因此必须进 _CFG_SIG 触发全量重编，不能只靠
 # _VARIANT_OBJS 的细粒度清理。
-_CFG_SIG        := $(GIC_VER)/smp$(SMP)/vcpus$(GUEST_VCPUS)/log$(LOG)/mods$(LOG_MODULES)/fp$(FP)/fatmp$(FAT_MOUNT_POINT)/rtirq$(RT_IRQ_TRACE)
+_CFG_SIG        := $(GIC_VER)/smp$(SMP)/vcpus$(GUEST_VCPUS)/log$(LOG)/mods$(LOG_MODULES)/fp$(FP)/fatmp$(FAT_MOUNT_POINT)/rtirq$(RT_IRQ_TRACE)/vnpu$(VNPU)
 _CFG_CHECK := $(shell \
     mkdir -p $(BUILD_DIR) 2>/dev/null; \
     rm -f $(BUILD_DIR)/.gic-last; \

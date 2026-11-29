@@ -61,8 +61,14 @@ int vmm_arch_vm_init(vm_t *vm)
        NPU 透传用的恒等窗口。非 RK3588 平台上这两个宏是 0, 窗口即关闭
        (stage2_set_npu_dma_window 用 size==0 表示"没有")。
        为什么必须恒等, 以及三处地址为什么要一致, 见 include/vmm/guest_loader.h。
+
+       VNPU=0 时不开：这段恒等映射存在的唯一理由是让透传给 guest 的 NPU
+       能按物理地址 DMA(它不是 IOMMU 后面的设备)。没有透传还留着它, 只是把
+       guest RAM 顶端那一段钉死成宿主的物理页, 白占内存。
     */
+#if CONFIG_VMM_VNPU
     stage2_set_npu_dma_window(&vm->s2, GUEST_LINUX_NPU_DMA_GPA, GUEST_LINUX_NPU_DMA_SIZE);
+#endif
 
     mmio_bus_init(&vm->mmio_bus_storage);
 
@@ -75,6 +81,7 @@ int vmm_arch_vm_init(vm_t *vm)
         return -1;
 #endif
 
+#if CONFIG_VMM_VNPU
     /*
        NPU 寄存器透传(0xFDAB0000..0xFDAE0000)。
 
@@ -86,6 +93,7 @@ int vmm_arch_vm_init(vm_t *vm)
         KLOG_ERROR("[vmm] vnpu registration failed\n");
         return -1;
     }
+#endif /* CONFIG_VMM_VNPU */
 
     if (vpl011_init(vm, &vm->mmio_bus_storage) != 0) {
         /*
@@ -170,8 +178,10 @@ int vmm_arch_vm_init(vm_t *vm)
 void vmm_arch_vm_destroy(vm_t *vm)
 {
     vpl011_destroy(vm);
+#if CONFIG_VMM_VNPU
     /* 把 NPU 还给宿主驱动 —— 不做的话停掉 VM 之后宿主 NPU 就永久废了,
        而且再起一个 VM 会撞上 vnpu 的占用守卫。见 vmm_vnpu.h。
     */
     vnpu_destroy(vm);
+#endif
 }

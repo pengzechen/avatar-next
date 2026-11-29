@@ -872,6 +872,7 @@ static void aarch64_check_vpl011_rx(vcpu_t *vcpu)
     vmm_arch_irq_raise(vcpu, virq_line(VIRQ_CONSOLE));
 }
 
+#if CONFIG_VMM_VNPU
 /* NPU 三核中断线的上一轮电平 —— 用来取上升沿, 见 aarch64_check_vnpu()。
    全局而非每 VM：同一时刻只有一个 VM 持有 NPU(vnpu 的占用守卫)。
 */
@@ -922,6 +923,7 @@ static void aarch64_check_vnpu(vcpu_t *vcpu)
             vmm_arch_irq_raise(vcpu, virq_line(VIRQ_NPU0 + c));
     }
 }
+#endif /* CONFIG_VMM_VNPU */
 
 void vmm_arch_restore_guest_ctx(vcpu_t *vcpu)
 {
@@ -933,7 +935,9 @@ void vmm_arch_restore_guest_ctx(vcpu_t *vcpu)
     /* 每次入口按设备/定时器状态重拉虚拟中断, 再同步进 vGIC。 */
     aarch64_check_vtimer(vcpu);
     aarch64_check_vpl011_rx(vcpu);
+#if CONFIG_VMM_VNPU
     aarch64_check_vnpu(vcpu);
+#endif
 
     /* vIRQ：把可投递中断排入 LR, 让 GIC 向 guest 产生虚拟 IRQ。
        GICv2 走 GICH_LR(MMIO), GICv3 走 ICH_LR<n>_EL2(系统寄存器)。
