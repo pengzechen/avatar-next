@@ -23,6 +23,19 @@ ifeq ($(filter $(SMP),1 2 3 4 5 6 7 8),)
 $(error Invalid SMP value '$(SMP)'. Use SMP=1..8)
 endif
 
+# vNPU：RK3588 NPU 寄存器透传给 guest（kernel/vmm/vdev/npu/vnpu.c）。
+#   VNPU=1（默认）：编 vnpu.c；建 VM 时把 NPU 从宿主驱动手里拿走并注册
+#                  0xFDAB0000 的 MMIO 透传，同时打开 NPU 恒等 DMA 窗口。
+#   VNPU=0：整段不编 —— 不注册设备、不轮询三核中断、不开恒等 DMA 窗口，
+#          NPU 留给宿主自己用。此时 rootfs 里的 guest DTB 也必须是不带
+#          npu 节点的那份（GUEST_NPU=0 的默认行为）。
+# 它同时改 CFLAGS 和**源文件列表**，所以必须进 _CFG_SIG（见 mk/variants.mk），
+# 否则关了 vnpu 之后 build 目录里的 vnpu.o 还会被链进去。
+VNPU ?= 1
+ifeq ($(filter $(VNPU),0 1),)
+$(error Invalid VNPU value '$(VNPU)'. Use VNPU=0 or VNPU=1)
+endif
+
 # guest 的 vCPU 数量（aarch64）。
 #   GUEST_VCPUS=1：默认单 vCPU。
 #   GUEST_VCPUS=2/4/8/12：选对应 CPU 数的 DTB（linux-gicv3-smpN.dtb），并让
