@@ -19,6 +19,7 @@ rootfs 从 ramblk 挂载成功；`vmm-run -c 4` 能把 RISC-V guest Linux 跑起
 | OpenSBI | 1.6（SBI v2.0：TIME/IPI/RFENCE/HSM/SRST/DBCN 都有） | Linux dmesg |
 | 存储 | 板载 UFS（`c0e00000.ufshc`）；SD 是 `mmc 0`，p1 = **ext4** | dmesg / U-Boot `ls mmc 0:1` |
 | 看门狗 | **`watchdog@d4014000`，U-Boot 以 60s 超时启动并自己喂** | U-Boot 日志 `WDT: Started ... (60s timeout)` |
+| 风扇 | **Sensylink CTF2301（LM63 兼容）@ I2C6，地址 0x4c** | `/sys/class/hwmon/hwmon7`、`/proc/device-tree` |
 
 ## 2. 当前实现
 
@@ -117,6 +118,34 @@ go 0x140000000
 进 shell 后 `/bin/reboot` 可以重启（走看门狗复位，回到 U-Boot）；
 `/bin/poweroff` 走 SBI SRST SHUTDOWN，尚未验证。
 
+### 3.5 风扇（CTF2301 @ I2C6）
+
+板载风扇不是 SoC PWM，而是 **Sensylink CTF2301**（LM63 兼容的 I2C
+风扇/温控芯片），地址 **0x4c**，挂在 **I2C6**（控制器 0xD4018800，
+pin7/pin8 = function 6）。vendor Linux 空载时 `PWM_VALUE(0x4C)=60`。
+
+内核在 `platform_board_init()` 里（串口/看门狗之后）完成：
+
+1. GPIO1 IO 电源域 3.3V（APBC ASAR 解锁后写 `0xD401E804`）；
+2. pin7/8 pad = `0xD00E`（mux 6 + 上拉 + drive 8）；
+3. APBC `0xD4015060`：bit0/1 时钟 + bit2 复位脉冲；
+4. `MPMU_ACGR(0xD4051024) |= bit6|bit7`，给 `pll1_d78_31p5` 父时钟开门；
+5. 轮询 I2C6（标准模式 100kHz，寄存器时序照搬 U-Boot `k1_i2c.c`）：
+   控制器内部 reset → 写 `0x4A=0x20`（手动模式）→ `0x4C=16`（≈6%，静音）；
+6. 读回校验，成功打一行：
+
+```text
+[fan] CTF2301 @ I2C6: manual PWM=16 (quiet)
+```
+
+失败只打 `KLOG_WARN`，不阻塞启动（风扇保持默认全速）。
+
+> ⚠️ 调试这块时最大的坑是**板子没有彻底断电**：CTF2301 常供电，
+> warm reset（按复位键 / `reboot`）后 I2C 总线可能停在上一次传输的中间
+> 状态，表现为“同样的代码时好时坏”。遇到这种情况先拔电重启，再怀疑驱动。
+> 完整调试记录（含 I2C 时序、时钟、pinctrl 的可复用细节）见
+> [docs/bugfix/hardware/K3_FAN_I2C_BRINGUP_NOTES.md](../../docs/bugfix/hardware/K3_FAN_I2C_BRINGUP_NOTES.md)。
+
 ## 4. 移植时踩到的坑
 
 1. **U-Boot 的 `go` 不清 cache 也不执行 `fence.i`**
@@ -152,6 +181,10 @@ go 0x140000000
 4. **Zicbom**：`-march=rv64gc` 没带 `_zicbom`，`rvplatform.h` 会退化成
    `RV_CMO_NONE`。SD/USB 这类 DMA 设备接上之前要补 `-march`。
 5. **存储**：UFS 没有驱动；SD 走 `sdblk` 需要先在 1 里补中断。
+6. **GPIO / I2C / PWM 类驱动**：目前 I2C6 是 `platform.c` 里的轮询实现
+   （只服务风扇）。要做成 `driver/i2c/` 等正式驱动、支持中断模式，
+   寄存器/时钟/复位/pinctrl 的现成资料见
+   [K3_FAN_I2C_BRINGUP_NOTES.md](../../docs/bugfix/hardware/K3_FAN_I2C_BRINGUP_NOTES.md)。
 
 ## 6. 串口/工具
 

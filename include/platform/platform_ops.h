@@ -44,6 +44,14 @@ void platform_early_init(void);
 void platform_watchdog_init(void);
 
 /*
+   platform_board_init — 板级外设初始化钩子（可选，默认空实现）
+
+   在 platform_early_init() 里、串口和看门狗之后调用。K3 用它把风扇
+   （CTF2301 @ I2C6）设到低占空比，避免内核不接管时风扇一直全速。
+*/
+void platform_board_init(void);
+
+/*
    Platform panic - never returns
 */
 void platform_panic(void) __attribute__((noreturn));

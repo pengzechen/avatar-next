@@ -148,6 +148,9 @@ void platform_conf_init(void)
 __attribute__((weak)) void platform_watchdog_init(void)
 {}
 
+__attribute__((weak)) void platform_board_init(void)
+{}
+
 void platform_early_init(void)
 {
     /*
@@ -163,6 +166,9 @@ void platform_early_init(void)
        （WDT 有 60s，晚这几毫秒没有影响）。没有看门狗的平台是空操作。
     */
     platform_watchdog_init();
+
+    /* 板级外设（K3: 风扇 PWM） */
+    platform_board_init();
 }
 
 /*
