@@ -34,8 +34,57 @@ extern void trap_vector(void);
 extern const uint64_t riscv64_hart_release_phys;
 extern const uint64_t riscv64_secondary_start_phys;
 
+/*
+   反查真正的 BSP hart。
+
+   为什么不能直接用 riscv64_boot_hartid：这个值来自 boot.S 保存的 a0，
+   而 U-Boot 的 `go` 走的是 RISC-V C ABI —— entry(argc, argv)，a0 是
+   argc（`go 0x...` 时为 1），不是 hartid。只有 `booti` 那条路才按 Linux
+   启动协议传 hartid。
+   拿错的后果：cpu_bring_up_all() 会去 hart_start 正在跑 BSP 的那颗核，
+   第一次就失败，然后退化到 IPI，剩下的核一颗也起不来。
+
+   SBI HSM 的 hart_get_status 能区分：当前 hart = STARTED，其余被
+   OpenSBI 停在 STOPPED。
+*/
+static uint64_t riscv_detect_bsp_hart(uint64_t a0_hint)
+{
+    uint64_t only = a0_hint;
+    int started = 0;
+
+    for (uint64_t h = 0; h < (uint64_t)AVATAR_MAX_CPUS; h++) {
+        uint64_t state = 0;
+
+        if (sbi_hart_get_status(h, &state) != SBI_SUCCESS || state != SBI_HSM_STATE_STARTED)
+            continue;
+        only = h;
+        started++;
+    }
+
+    /*
+       只有一颗 STARTED：这是 U-Boot `go` 的路径（其余 hart 被 OpenSBI
+       停在 STOPPED），a0 是 argc 不能信，返回查到的那颗。
+
+       多颗 STARTED：OpenSBI/QEMU 把**所有** hart 都放进 _start，输掉
+       claim 的核在 secondary_park 里 poll release 表 —— 从 HSM 角度看
+       它们也是 STARTED。这种启动方式下 a0 就是 hartid，信 a0。
+       （QEMU 的 SMP 回归依赖这一条。）
+    */
+    return (started == 1) ? only : a0_hint;
+}
+
 uint64_t arch_cpu_bsp_hw_id(void)
 {
+    static bool detected;
+
+    if (!detected) {
+        detected = true;
+        uint64_t hint = riscv64_boot_hartid;
+        riscv64_boot_hartid = riscv_detect_bsp_hart(hint);
+        KLOG_INFO("[cpu] RISC-V BSP hart=%llu (a0 hint=%llu)\n", (unsigned long long)riscv64_boot_hartid,
+                  (unsigned long long)hint);
+    }
+
     return arch_cpu_hw_id();
 }
 

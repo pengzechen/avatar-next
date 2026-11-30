@@ -18,19 +18,14 @@
 .equ RISCV64_KERNEL_STACK_SIZE,    0x10000
 
 FUNCS(_start)
-#if defined(PLATFORM_K3)
     /*
-       K3 首次上板的早期打点：U-Boot `go` 跳过来后立刻在 UART0(0xD4017000)
-       上打一个 'K'。这时 MMU 还是 U-Boot 的 1:1 映射、UART 也已被 U-Boot
-       初始化过，所以这个字符不依赖本内核的任何初始化。
-       排障含义：看到 K 但没有后面的 klog = 卡在 mmu_init/clear_bss/
-       kernel_main 早期；一个字符都没有 = 根本没执行到这里（go/加载地址）。
-       TODO(k3): 跑到 shell 之后删掉。
+       U-Boot 的 `go` 在 RISC-V 上既不清 D-cache 也不执行 fence.i
+       （upstream 的 do_go_exec 就是直接 entry()，见 cmd/boot.c），
+       所以刚 `load` 进内存的镜像对取指可能还不是可见的。补一条
+       fence.i：它保证本 hart 之后的取指看到之前的 store。对
+       QEMU/SG2002 无副作用。
     */
-    li      t0, 0xD4017000
-    li      t1, 0x4B            /* 'K' */
-    sb      t1, 0(t0)
-#endif
+    fence.i
 
     /* OpenSBI may choose any boot hart. The first hart reaching _start becomes
      * BSP; the rest park until cpu_bring_up_all() writes the release table. */
@@ -58,15 +53,6 @@ FUNCS(_start)
 
     /* 启用 MMU（建立低地址恒等映射 + 高地址内核映射） */
     call    mmu_init
-
-#if defined(PLATFORM_K3)
-    /* 第二个打点：MMU 已切换到本内核页表。K 有、M 没有 = mmu_init 之后
-       立刻挂了（页表属性/映射）；K、M 都有但没 klog = clear_bss/kernel_main
-       早期。TODO(k3): 跑通后删掉。 */
-    li      t0, 0xD4017000
-    li      t1, 0x4D            /* 'M' */
-    sb      t1, 0(t0)
-#endif
 
     /* 高半区偏移（与 link.ld 保持一致） */
     li      t2, RV_KERNEL_VMA_OFF
