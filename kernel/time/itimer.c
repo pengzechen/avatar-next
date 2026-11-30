@@ -36,7 +36,7 @@
 #include "driver/time.h" /* timer_get_ns */
 
 extern task_t g_task_pool[]; /* 定义在 task.c */
-extern uint8_t g_stack_used[TASK_MAX];
+extern bool g_slot_occupied[TASK_MAX];
 
 static inline uint64_t itimer_now_ns(void)
 {
@@ -73,7 +73,7 @@ void itimer_tick(void)
     uint64_t now = itimer_now_ns();
 
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
 
         task_t *t = &g_task_pool[i];

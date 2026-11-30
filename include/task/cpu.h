@@ -62,7 +62,7 @@ typedef struct cpu {
 
     /* ── 调度器状态 ─────────────────────────────────────── */
     struct task *current_task;  /* 本核当前任务 */
-    struct task *idle_task;     /* 本核 idle 任务 */
+    struct task *idle_task;     /* 本核 idle 任务(TCB 在 cpu.c 的 g_idle_tasks[] 里) */
     list_t run_queue;           /* 本核就绪队列 */
     volatile bool need_resched; /* 时钟中断置位 */
     spinlock_noirq_t rq_lock;   /* 保护 run_queue + current_task */
@@ -146,11 +146,16 @@ extern uint32_t g_num_cpus; /* 已在线 CPU 数(BSP=1, 每成功拉起一个 AP
 extern uint8_t secondary_boot_stacks[];
 
 /*
-   cpu_setup_secondary_idle_task - 给次级核建立 idle 任务(kernel/task/cpu.c)
+   cpu_idle_task_init - 建立本核的 idle 任务控制块(kernel/task/cpu.c)
 
-   架构的 cpu_secondary_bootstrap() 必须在开中断和第一次调度之前调用。
+   idle 是 per-CPU 概念，TCB 和栈都由 cpu.c 按 cpu_id 管：
+     - BSP 在 task_init() 里调用(boot 上下文即将变成 idle)；
+     - 次级核在 cpu_secondary_bootstrap() 里调用。
+
+   两者都必须发生在开中断和第一次 sched_schedule() 之前，否则
+   sched_check_and_yield 会读到 NULL 的 current_task。
 */
-void cpu_setup_secondary_idle_task(cpu_t *c);
+void cpu_idle_task_init(cpu_t *c);
 
 /*
    架构钩子 —— 实现在 kernel/task/<arch>/cpu_startup.c：

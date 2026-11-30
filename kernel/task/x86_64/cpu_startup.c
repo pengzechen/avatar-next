@@ -50,7 +50,7 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
     c->hw_id = irq_cpu_hw_id();
 
     exception_init_secondary();
-    cpu_setup_secondary_idle_task(c);
+    cpu_idle_task_init(c);
     x86_tss_init_cpu(cpu_id, (uint64_t)(uintptr_t)&secondary_boot_stacks[(cpu_id + 1U) * SECONDARY_STACK_SIZE]);
     timer_init_secondary();
 

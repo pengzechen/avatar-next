@@ -21,12 +21,12 @@
 #include "task/task.h"
 
 extern task_t g_task_pool[TASK_MAX];
-extern uint8_t g_stack_used[TASK_MAX];
+extern bool g_slot_occupied[TASK_MAX];
 
 static bool process_group_exists(uint32_t pgid)
 {
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
         if (g_task_pool[i].state == TASK_DEAD || g_task_pool[i].state == TASK_ALLOCATING)
             continue;

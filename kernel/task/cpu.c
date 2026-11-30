@@ -11,7 +11,7 @@
      - g_cpus / g_num_cpus
      - 跨核 resched IPI(注册、发送)
      - BSP 初始化
-     - 次级核 idle 任务的构造
+     - 每核 idle 任务的构造(BSP 与次级核共用 cpu_idle_task_init)
      - SMP timer 健康自检的通用流程
 
    架构差异已经收敛到：
@@ -130,40 +130,51 @@ void cpu_init_bsp(void)
     KLOG_SMP("[cpu] BSP initialized: cpu_id=0 hw_id=0x%llx\n", (unsigned long long)c->hw_id);
 }
 
-/* ── 次级核 idle 任务 ───────────────────────────────────── */
-
-/* 每个次级核的 idle 任务控制块(CPU0 用 task.c 里的 g_idle_task)。 */
-static task_t g_secondary_idle[AVATAR_MAX_CPUS - 1];
+/* ── 每核 idle 任务 ─────────────────────────────────────── */
 
 /*
-   cpu_setup_secondary_idle_task - 初始化次级核 idle 任务控制块
+   idle 的 TCB 每核一份，但不塞进 cpu_t：cpu.h 只能对 struct task 做前向
+   声明(task.h 反过来 include cpu.h，塞进去就成环)，所以按 cpu_id 索引放在
+   这里，cpu_t 里只留指针。
 
-   复用 secondary_boot_stacks[cpu_id] 作为 idle 的内核栈(次级核此刻
-   的 SP 就指向那块 SECONDARY_STACK_SIZE 大小(16KB)的栈；切换到自己时
-   只是恢复同一区域)。
-
-   必须在第一次允许中断 / 第一次调用 sched_schedule 之前完成,
-   否则 sched_check_and_yield 会读到 NULL current_task 而崩溃。
+   栈的归属按核不同：
+     - CPU0 的 boot 栈在切到 idle 之后就不再属于任何任务，而 idle 会被中断
+       反复压栈，必须用独立栈(见 docs/bugfix/IDLE_STACK_BUG_FIX.md)；
+     - 次级核此刻执行的 boot 上下文*就是* idle 上下文，boot.S 已经把 sp 设到
+       secondary_boot_stacks 的 (cpu_id+1) 槽顶，所以栈复用那一块、不预设 sp
+       —— 首次切换时 switch.S 会把真实 sp 存进来。
 */
-void cpu_setup_secondary_idle_task(cpu_t *c)
+static task_t g_idle_tasks[AVATAR_MAX_CPUS];
+static uint8_t g_bsp_idle_stack[TASK_STACK_SIZE] __attribute__((aligned(16)));
+
+void cpu_idle_task_init(cpu_t *c)
 {
-    task_t *idle = &g_secondary_idle[c->cpu_id - 1];
+    assert(c->cpu_id < AVATAR_MAX_CPUS);
+
+    task_t *idle = &g_idle_tasks[c->cpu_id];
     memset(idle, 0, sizeof(*idle));
 
     idle->state = TASK_RUNNING;
-    idle->on_cpu = true;                /* 次级核此刻就在 idle 上执行 */
-    idle->id = 0xFFFF0000U | c->cpu_id; /* 用高位段避免与 g_task_id_cnt 冲突 */
-    idle->priority = 255;
-    idle->stack_base = &secondary_boot_stacks[c->cpu_id * SECONDARY_STACK_SIZE];
+    idle->on_cpu = true; /* 本核此刻就在 idle(boot)上下文上执行 */
+    idle->id = task_alloc_id();
+    idle->tgid = idle->id; /* idle 自成线程组，不挂到 tgid 0 上 */
+    idle->priority = 255;  /* 最低优先级 */
+    idle->cpu_affinity = c->cpu_id;
     idle->entry = NULL;
     idle->arg = NULL;
-    idle->cpu_affinity = c->cpu_id;
     idle->fs_base = 0;
+
+    if (c->cpu_id == 0) {
+        idle->stack_base = g_bsp_idle_stack;
+        idle->sp = (uintptr_t)(g_bsp_idle_stack + TASK_STACK_SIZE);
+    } else {
+        idle->stack_base = &secondary_boot_stacks[c->cpu_id * SECONDARY_STACK_SIZE];
+    }
+
     /*
        idle 只需要一份 mm 占位。files/fs 属于 Linux 用户进程，由
        task_user_objects_alloc() 在 process_create/clone/exec 时按需分配；
        RT/vCPU/idle 不再为 fd 表和 cwd 付代价。
-       CPU0 的 idle 走 task.c 的 g_idle_task，同样在 task_init() 里分配。
     */
     assert_always(task_basic_objects_alloc(idle));
     list_node_init(&idle->run_node);

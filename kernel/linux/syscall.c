@@ -76,16 +76,16 @@ static completion_t *test_completion_get(uint64_t id)
    Unblock parent waiting for a specific child (or any child)
    ─────────────────────────────────────────────────────────────────
 */
-/* g_task_pool / g_stack_used defined as non-static in task.c */
+/* g_task_pool / g_slot_occupied defined as non-static in task.c */
 extern task_t g_task_pool[TASK_MAX];
-extern uint8_t g_stack_used[TASK_MAX];
+extern bool g_slot_occupied[TASK_MAX];
 
 static void notify_parent_wait(task_t *child)
 {
     KLOG_SYSCALL("[wait] child exit notify: child=%u parent=%u status=%d signal=%d\n", child->id, child->parent_id,
                  child->exit_status, child->exit_signal);
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
         task_t *t = &g_task_pool[i];
         if (!t->is_waiting)
@@ -101,7 +101,7 @@ static void notify_parent_wait(task_t *child)
         return;
     }
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
         task_t *t = &g_task_pool[i];
         if (t->id == child->parent_id) {
@@ -1153,7 +1153,7 @@ void syscall_handler(trap_frame_t *frame)
         si.mem_unit = PAGE_SIZE;
 
         for (uint32_t i = 0; i < TASK_MAX; i++) {
-            if (g_stack_used[i] && g_task_pool[i].state != TASK_DEAD && g_task_pool[i].state != TASK_ALLOCATING)
+            if (g_slot_occupied[i] && g_task_pool[i].state != TASK_DEAD && g_task_pool[i].state != TASK_ALLOCATING)
                 procs++;
         }
         si.procs = procs;
