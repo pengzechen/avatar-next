@@ -30,6 +30,31 @@
 
 ---
 
+## 支持的硬件平台
+
+`PLATFORM=` 决定架构、内存布局和设备画像（单一真源是
+`platforms/<platform>/platform.conf`）。三套 QEMU 平台是日常开发与回归基线；
+三块真板复用同一套内核代码，只差平台配置和少量板级适配。
+
+| `PLATFORM=` | 架构 | 形态 | 状态 | 关键点 |
+| --- | --- | --- | --- | --- |
+| `qemu-virt-x86_64` | x86_64 | QEMU / KVM | 基线 | 1ms hrtimer、VMX/EPT guest；RT 数字默认来自这里 |
+| `qemu-virt-aarch64` | AArch64 | QEMU (TCG) | 基线 | GICv2/v3、EL2/Stage-2 guest |
+| `qemu-virt-riscv64` | RISC-V 64 | QEMU (TCG) | 基线 | PLIC、H 扩展 G-stage guest |
+| `rk3588-aarch64` | AArch64 | RK3588 真板 | 已上板 | GICv3、**NPU 透传给 aarch64 guest**（vNPU） |
+| `sg2002-riscv64` | RISC-V 64 | SG2002 真板 | 已上板 | SD 卡 rootfs（sdblk）、单核、无 H 扩展 |
+| `k3-riscv64` | RISC-V 64 | **SpacemiT K3 CoM260 IFX**（8 × X100，RVA23） | 已上板 | AIA（APLIC+IMSIC，**无 PLIC**）、**8/8 SMP**、ramblk rootfs、guest Linux 可跑；当前用 2GiB RAM 窗口，上板需在 U-Boot 关看门狗 |
+
+真板上板资料：
+
+- **K3**：[K3_QUICKSTART.md](platforms/k3-riscv64/K3_QUICKSTART.md)（串口 / U-Boot / 关看门狗 / 启动）、
+  [K3_PORTING.md](platforms/k3-riscv64/K3_PORTING.md)（内存布局、AIA、已知缺口）
+- **RK3588**：[RK3588_PORTING.md](platforms/rk3588-aarch64/RK3588_PORTING.md)、
+  [AARCH64_GUEST_NPU.md](docs/vmm/AARCH64_GUEST_NPU.md)
+- **SG2002**：[SG2002 Busybox Bring-up](docs/bugfix/hardware/SG2002_BUSYBOX_BRINGUP_NOTES.md)
+
+---
+
 ## 60 秒上手
 
 ### 0. 依赖
@@ -265,7 +290,7 @@ avatar-next/
 ├── kernel/        # main、mm、task、linux（ABI personality）、rt、vmm、net、debug、time
 ├── lib/           # klog、string、vsnprintf、bitmap
 ├── mk/            # Makefile 分片（平台/工具链/源文件/变体/QEMU/格式）
-├── platforms/     # qemu-virt-{x86_64,aarch64,riscv64} + rk3588-aarch64 + sg2002-riscv64
+├── platforms/     # qemu-virt-{x86_64,aarch64,riscv64} + rk3588-aarch64 + sg2002-riscv64 + k3-riscv64
 ├── tests/         # 统一测试框架（run.py + suites + unit-test + ltp）
 ├── tools/         # 镜像、回归、报告、kallsyms 等脚本
 ├── docs/          # 文档（basic / realtime / vmm / fs / hetero / bugfix ...）
@@ -279,7 +304,7 @@ avatar-next/
 | 变量 / 目标 | 作用 |
 |---|---|
 | `PLATFORM=qemu-virt-x86_64` / `-aarch64` / `-riscv64` | QEMU 平台（默认 `qemu-virt-aarch64`） |
-| `PLATFORM=rk3588-aarch64` / `sg2002-riscv64` | 真实板卡 |
+| `PLATFORM=rk3588-aarch64` / `sg2002-riscv64` / `k3-riscv64` | 真实板卡 |
 | `LOG=none\|error\|warn\|info\|debug\|trace` | 日志级别（默认 `info`） |
 | `SMP=N` | 编译期 SMP 核数（默认 1；改动后需 clean） |
 | `FP=0` | 去掉帧指针（backtrace 退化为栈扫描） |
@@ -339,6 +364,7 @@ avatar-next/
 **已经能用的**
 
 - 三架构 busybox shell、动态 musl 用户程序、ext4/FAT、lwIP；
+- 三块真板已上板：RK3588（含 NPU 透传）、SG2002、SpacemiT K3（8/8 SMP + guest Linux）；
 - RT 优先级抢占、嵌套 PI 链、RT throttling、1ms cyclictest（x86_64）；
 - 三架构 guest Linux 到交互式 shell；多 VM / 多 vCPU；`/dev/vmm` + `vmm-run`；
 - 一套可复现的测试框架与 RT 报告生成器。
