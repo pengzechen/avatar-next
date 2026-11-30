@@ -26,7 +26,7 @@
 #include "rt/rt_worker.h" /* /dev/rtctl 共享页：mmap offset = worker_id << PAGE_SHIFT */
 
 extern task_t g_task_pool[];
-extern uint8_t g_stack_used[];
+extern bool g_slot_occupied[];
 
 /*
    PROT_NONE 的语义：保留虚拟地址区间，但不建立任何可访问映射。
@@ -52,7 +52,7 @@ static uint64_t shared_mmap_next(task_t *current)
 
     for (uint32_t i = 0; i < TASK_MAX; i++) {
         task_t *task = &g_task_pool[i];
-        if (!g_stack_used[i] || !task_is_live_user(task))
+        if (!g_slot_occupied[i] || !task_is_live_user(task))
             continue;
         if (task->mm->pgd == current->mm->pgd && task->mm->mmap_next > next)
             next = task->mm->mmap_next;
@@ -65,7 +65,7 @@ static void sync_shared_mmap_next(task_t *current, uint64_t next)
 {
     for (uint32_t i = 0; i < TASK_MAX; i++) {
         task_t *task = &g_task_pool[i];
-        if (!g_stack_used[i] || !task_is_live_user(task))
+        if (!g_slot_occupied[i] || !task_is_live_user(task))
             continue;
         if (task->mm->pgd == current->mm->pgd && task->mm->mmap_next < next)
             task->mm->mmap_next = next;
@@ -89,7 +89,7 @@ static void sync_shared_mmap_next_to(task_t *current, uint64_t val)
 {
     for (uint32_t i = 0; i < TASK_MAX; i++) {
         task_t *task = &g_task_pool[i];
-        if (!g_stack_used[i] || !task_is_live_user(task))
+        if (!g_slot_occupied[i] || !task_is_live_user(task))
             continue;
         if (task->mm->pgd == current->mm->pgd)
             task->mm->mmap_next = val;

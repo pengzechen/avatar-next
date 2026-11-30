@@ -77,7 +77,7 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
        必须在开中断之前装好 current_task, 否则首个 timer ISR 进入
        sched_check_and_yield 会读到 NULL。
     */
-    cpu_setup_secondary_idle_task(c);
+    cpu_idle_task_init(c);
 
     /* 启用本地 timer PPI(CNTP_TVAL/CTL 与 GICD ISENABLER0)。 */
     timer_init_secondary();

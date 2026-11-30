@@ -118,7 +118,7 @@
 
 /* 任务池(定义在 kernel/task/task.c) */
 extern task_t g_task_pool[TASK_MAX];
-extern uint8_t g_stack_used[TASK_MAX];
+extern bool g_slot_occupied[TASK_MAX];
 extern uint8_t g_task_stacks[TASK_MAX][TASK_STACK_SIZE];
 extern uint32_t g_task_id_cnt;
 
@@ -185,7 +185,7 @@ void sys_exit(int status)
        Linux 的语义是"父线程死亡"，所以 is_thread 的父任务退出也要发。
     */
     for (uint32_t _i = 0; _i < TASK_MAX; _i++) {
-        if (!g_stack_used[_i])
+        if (!g_slot_occupied[_i])
             continue;
         task_t *t = &g_task_pool[_i];
         if (t == current || !t->is_user_process || t->pdeathsig == 0)
@@ -233,7 +233,7 @@ void exit_group_handler(uint64_t regs[6])
 
     for (uint32_t i = 0; i < TASK_MAX; i++) {
         task_t *t = &g_task_pool[i];
-        if (!g_stack_used[i] || t == current)
+        if (!g_slot_occupied[i] || t == current)
             continue;
         if (t->state == TASK_DEAD || t->state == TASK_ALLOCATING)
             continue;
@@ -379,7 +379,7 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
     if (!task_user_objects_alloc(child)) {
         KLOG_ERROR("[clone] no free files/fs objects\n");
         task_release_objects(child);
-        g_stack_used[child - g_task_pool] = 0;
+        g_slot_occupied[child - g_task_pool] = 0;
         regs[0] = (uint64_t)(int64_t)-ENOMEM;
         return;
     }
@@ -425,13 +425,13 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
         child->sig = task_signal_share(parent);
         if (!child->sig) {
             task_release_objects(child);
-            g_stack_used[child - g_task_pool] = 0;
+            g_slot_occupied[child - g_task_pool] = 0;
             regs[0] = (uint64_t)(int64_t)-ENOMEM;
             return;
         }
     } else if (!task_signal_copy(parent, child)) {
         task_release_objects(child);
-        g_stack_used[child - g_task_pool] = 0;
+        g_slot_occupied[child - g_task_pool] = 0;
         regs[0] = (uint64_t)(int64_t)-ENOMEM;
         return;
     }
@@ -496,7 +496,7 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
         if (child_pgd_phys == 0) {
             KLOG_ERROR("[clone] no memory for child pgd\n");
             task_release_objects(child); /* signal/files/fs/mm 都还没发布 */
-            g_stack_used[child - g_task_pool] = 0;
+            g_slot_occupied[child - g_task_pool] = 0;
             regs[0] = (uint64_t)(int64_t)-ENOMEM;
             return;
         }
@@ -625,7 +625,7 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
         if (!clone_copy_ok) {
             KLOG_ERROR("[clone] failed to copy user address space\n");
             task_release_objects(child);
-            g_stack_used[child - g_task_pool] = 0;
+            g_slot_occupied[child - g_task_pool] = 0;
             /*
                不能只 free 根页表：mm_vm_map_pages 已经建好的中间页表,
                已复制的私有页, 已 ref 的共享页(NOFREE)都挂在树上。
@@ -797,7 +797,7 @@ void wait_handler(uint64_t regs[6], task_t *me)
     /* 先判断是否存在匹配的子进程 */
     bool has_matching_child = false;
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
         task_t *t = &g_task_pool[i];
         if (task_is_thread(t))
@@ -819,7 +819,7 @@ void wait_handler(uint64_t regs[6], task_t *me)
     /* 查找已退出的子进程 */
     task_t *found = NULL;
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
         task_t *t = &g_task_pool[i];
         if (task_is_thread(t))
@@ -862,7 +862,7 @@ void wait_handler(uint64_t regs[6], task_t *me)
     KLOG_SYSCALL("[wait] pid=%u resumed wait_pid=%d\n", me->id, wait_pid);
 
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
         task_t *t = &g_task_pool[i];
         if (task_is_thread(t))

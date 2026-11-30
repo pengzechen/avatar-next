@@ -58,7 +58,7 @@ SMP>1 时的竞态：
 CPU A (子进程)                         CPU B (父进程)
 state = DEAD
 notify_parent()  ───────────────────►  wait4 看到 DEAD
-                                        task_reap_dead() → g_stack_used=0
+                                        task_reap_dead() → g_slot_occupied=0
                                         fork 下一个子进程
                                         task_alloc_slot()
                                         memset(旧子进程的栈, 0xA5, 16KB)

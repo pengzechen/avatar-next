@@ -16,6 +16,7 @@
      task_trampoline() — 新任务的启动入口(汇编通过 ret 跳转到此)
 */
 
+#include "spinlock.h"
 #include "task/task.h"
 #include "linux/process.h"
 #include "assert.h"
@@ -30,8 +31,6 @@
 #include "task/switch.h"
 #include "driver/time.h"
 #include "linux/signal.h"
-#include "spinlock.h"
-
 #include "mm/mm_vm.h"
 #include "mm/user_layout.h"
 #include "mm/vm_user.h"
@@ -46,18 +45,16 @@ task_t g_task_pool[TASK_MAX];
 */
 uint8_t g_task_stacks[TASK_MAX][TASK_STACK_SIZE] __attribute__((aligned(16)));
 
-uint8_t g_stack_used[TASK_MAX];
+/*
+   槽位是否已被认领。任务池是 BSS 清零的，空闲槽的 state 恰为 0 == TASK_READY，
+   所以“空闲/已占用”不能从 state 推断，只能看这里。
+*/
+bool g_slot_occupied[TASK_MAX];
 
 uint32_t g_task_id_cnt = 0;
 
-/* ── idle 任务(boot 执行上下文)────────────────────────── */
-static task_t g_idle_task;
-
-/* ── idle 专用栈(防止 boot 栈在频繁中断下溢出)────────────── */
-static uint8_t g_idle_stack[TASK_STACK_SIZE] __attribute__((aligned(16)));
-
 /* ── 槽表的锁 ────────────────────────────────────────────── *
-   保护 g_stack_used[], 各 TCB 里"这个槽归谁/还活着吗"那几个字段
+   保护 g_slot_occupied[], 各 TCB 里"这个槽归谁/还活着吗"那几个字段
    (state / parent_id / id), 以及 id 分配。
    锁内只做"改状态, 占位"这种 O(1) 的事；释放用户页表要走几百页,
    放到锁外做(先用 state = TASK_ALLOCATING 把槽占住, 别人就不会碰)。
@@ -86,7 +83,7 @@ uint32_t task_alloc_id(void)
 static bool slot_is_reapable_orphan_locked(uint32_t idx)
 {
     task_t *t = &g_task_pool[idx];
-    if (!g_stack_used[idx] || t->state != TASK_DEAD)
+    if (!g_slot_occupied[idx] || t->state != TASK_DEAD)
         return false;
     /*
        DEAD 只代表“不在调度队列里”，不代表已经离开自己的内核栈/页表/TCB。
@@ -99,7 +96,7 @@ static bool slot_is_reapable_orphan_locked(uint32_t idx)
         return true;
 
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i] || g_task_pool[i].id != t->parent_id)
+        if (!g_slot_occupied[i] || g_task_pool[i].id != t->parent_id)
             continue;
         /* 找到父进程：它只要还活着(非 DEAD), 就轮不到我们收 */
         return g_task_pool[i].state == TASK_DEAD;
@@ -128,7 +125,7 @@ static void slot_take_and_free(uint32_t idx)
     task_release_objects(task);
 
     spin_lock_irqsave(&g_task_pool_lock, &flags);
-    g_stack_used[idx] = 0;
+    g_slot_occupied[idx] = 0;
     task->stack_base = NULL;
     spin_unlock_irqrestore(&g_task_pool_lock, flags);
 }
@@ -166,10 +163,10 @@ task_t *task_alloc_slot(void)
     uint64_t flags;
     spin_lock_irqsave(&g_task_pool_lock, &flags);
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (g_stack_used[i])
+        if (g_slot_occupied[i])
             continue;
         task_t *task = &g_task_pool[i];
-        g_stack_used[i] = 1;
+        g_slot_occupied[i] = 1;
         task->state = TASK_ALLOCATING;
         task->stack_base = g_task_stacks[i];
         spin_unlock_irqrestore(&g_task_pool_lock, flags);
@@ -202,7 +199,7 @@ task_t *task_alloc_slot(void)
         if (!task_basic_objects_alloc(task)) {
             KLOG_ERROR("[task] task_alloc_slot: no free mm object\n");
             spin_lock_irqsave(&g_task_pool_lock, &flags);
-            g_stack_used[i] = 0;
+            g_slot_occupied[i] = 0;
             task->stack_base = NULL;
             spin_unlock_irqrestore(&g_task_pool_lock, flags);
             return NULL;
@@ -299,7 +296,7 @@ static void free_task_slot(task_t *task)
             continue;
         task->state = TASK_ALLOCATING;
         task->stack_base = NULL;
-        g_stack_used[i] = 0;
+        g_slot_occupied[i] = 0;
         break;
     }
     spin_unlock_irqrestore(&g_task_pool_lock, flags);
@@ -399,32 +396,19 @@ void task_init(void)
     /* 清空静态池 */
     for (uint32_t i = 0; i < TASK_MAX; i++) {
         g_task_pool[i].state = TASK_DEAD;
-        g_stack_used[i] = 0;
+        g_slot_occupied[i] = 0;
     }
 
-    /* 初始化 idle 任务(boot 上下文, 使用 idle 专栈) */
-    g_idle_task.sp = (uintptr_t)(g_idle_stack + TASK_STACK_SIZE);
-    g_idle_task.state = TASK_RUNNING;
-    g_idle_task.id = task_alloc_id();
-    g_idle_task.priority = 255; /* 最低优先级 */
-    g_idle_task.stack_base = g_idle_stack;
-    g_idle_task.entry = NULL;
-    g_idle_task.arg = NULL;
-    g_idle_task.fs_base = 0;
-    /* idle 只需要 mm 占位；files/fs 属于 Linux 用户进程。 */
-    assert_always(task_basic_objects_alloc(&g_idle_task));
-    list_node_init(&g_idle_task.run_node);
-    list_node_init(&g_idle_task.wait_node);
+    /*
+       idle 是 per-CPU 的：TCB 和栈都由 cpu.c 按 cpu_id 管(见
+       cpu_idle_task_init 的注释)。BSP 的 idle 在这里建立，次级核在各自的
+       cpu_secondary_bootstrap 里建立，两边走同一个函数。
+    */
+    cpu_t *c = cpu_current();
+    cpu_idle_task_init(c);
 
-    /* 手动 strcpy(避免依赖外部库) */
-    g_idle_task.name[0] = 'i';
-    g_idle_task.name[1] = 'd';
-    g_idle_task.name[2] = 'l';
-    g_idle_task.name[3] = 'e';
-    g_idle_task.name[4] = '\0';
-
-    /* 初始化调度器, 传入 idle 任务 */
-    sched_init(&g_idle_task);
+    /* 初始化调度器, 传入本核 idle 任务 */
+    sched_init(c->idle_task);
 
     /*
        fs_init 阶段已经过去；之后 ext4/FatFs 调用可以睡眠等待全局锁，
@@ -435,8 +419,8 @@ void task_init(void)
     /* 启动异步日志线程；此后 klog_write 不再整段持 IRQ-off 写 UART。 */
     klog_async_start();
 
-    KLOG_TASK("[task] subsystem initialized, idle task id=%u stack_base=%p\n", g_idle_task.id,
-              (void *)g_idle_task.stack_base);
+    KLOG_TASK("[task] subsystem initialized, idle '%s' id=%u stack_base=%p\n", c->idle_task->name, c->idle_task->id,
+              (void *)c->idle_task->stack_base);
 }
 
 /*
@@ -450,7 +434,8 @@ void task_init(void)
 */
 void task_switch_to_idle_stack(void)
 {
-    uintptr_t new_sp = (uintptr_t)(g_idle_stack + TASK_STACK_SIZE);
+    task_t *idle = cpu_current()->idle_task;
+    uintptr_t new_sp = (uintptr_t)idle->stack_base + TASK_STACK_SIZE;
     KLOG_TASK("[task] switching to idle stack at 0x%lx\n", (unsigned long)new_sp);
 
     /*
@@ -850,7 +835,7 @@ void task_unblock(task_t *task)
 task_t *task_find_by_id(uint32_t id)
 {
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (g_stack_used[i] && g_task_pool[i].id == id && g_task_pool[i].state != TASK_DEAD &&
+        if (g_slot_occupied[i] && g_task_pool[i].id == id && g_task_pool[i].state != TASK_DEAD &&
             g_task_pool[i].state != TASK_ALLOCATING)
             return &g_task_pool[i];
     }

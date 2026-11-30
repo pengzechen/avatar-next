@@ -10,11 +10,11 @@
 #include "string.h"
 
 extern task_t g_task_pool[TASK_MAX];
-extern uint8_t g_stack_used[TASK_MAX];
+extern bool g_slot_occupied[TASK_MAX];
 
 bool pfs_task_alive(uint32_t slot)
 {
-    return slot < TASK_MAX && g_stack_used[slot] && g_task_pool[slot].state != TASK_DEAD &&
+    return slot < TASK_MAX && g_slot_occupied[slot] && g_task_pool[slot].state != TASK_DEAD &&
            g_task_pool[slot].state != TASK_ALLOCATING;
 }
 

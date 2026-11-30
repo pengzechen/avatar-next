@@ -256,7 +256,7 @@ static inline bool task_is_thread(const task_t *t)
 
    不能只判断 state != TASK_DEAD：回收路径 task_reap_dead() 先在池锁内
    把 state 改成 TASK_ALLOCATING，随后 slot_take_and_free() 在锁外
-   task_release_objects() 把 mm 置 NULL，而 g_stack_used[] 要到更后面
+   task_release_objects() 把 mm 置 NULL，而 g_slot_occupied[] 要到更后面
    才清零。中间这窗口里"槽还在 + 不是 DEAD + mm 已为 NULL"同时成立，
    于是 task->mm->pgd 会读到 NULL+8(mm_struct 里 pgd 的偏移正好是 8)。
    创建失败回滚(free_task_slot)同样是先释放对象再清槽。

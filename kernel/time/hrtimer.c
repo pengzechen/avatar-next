@@ -22,7 +22,7 @@
 #include "task/cpu.h"
 
 extern task_t g_task_pool[];
-extern uint8_t g_stack_used[];
+extern bool g_slot_occupied[];
 
 #if ARCH_X86_64
 /* 由 timer_x86_64_impl.h 实现 */
@@ -71,7 +71,7 @@ static uint64_t hrtimer_next_deadline(uint32_t cpu, uint64_t now)
         next = now + hrtimer_tick_period_ns();
 
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
         task_t *t = &g_task_pool[i];
         if (t->cpu_affinity != cpu)
@@ -98,7 +98,7 @@ static void hrtimer_program_next(uint32_t cpu, uint64_t now)
 static void hrtimer_expire_sleepers(uint32_t cpu, uint64_t now)
 {
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_stack_used[i])
+        if (!g_slot_occupied[i])
             continue;
         task_t *t = &g_task_pool[i];
         if (t->cpu_affinity != cpu)

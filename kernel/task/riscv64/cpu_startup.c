@@ -47,7 +47,7 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
     CSR_SET(sstatus, 1UL << 18); /* SUM */
     WRITE_STVEC((uint64_t)trap_vector);
 
-    cpu_setup_secondary_idle_task(c);
+    cpu_idle_task_init(c);
     timer_init_secondary();
 
     /* resched IPI：必须在 online 之前装好, 否则 BSP 发来的 kick 会丢。 */

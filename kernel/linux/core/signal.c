@@ -444,7 +444,7 @@ void tgkill_handler(uint64_t regs[6])
    Linux 的 pending/blocked/进程组语义放在这里。
    ─────────────────────────────────────────────────────────────── */
 extern task_t g_task_pool[TASK_MAX];
-extern uint8_t g_stack_used[TASK_MAX];
+extern bool g_slot_occupied[TASK_MAX];
 
 /* ── task_send_signal ────────────────────────────────────── */
 void task_send_signal(task_t *t, int sig)
@@ -515,7 +515,7 @@ int task_send_signal_to_pgid(uint32_t pgid, int sig)
         return 0;
     int count = 0;
     for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (g_stack_used[i] && g_task_pool[i].pgid == pgid && g_task_pool[i].state != TASK_DEAD &&
+        if (g_slot_occupied[i] && g_task_pool[i].pgid == pgid && g_task_pool[i].state != TASK_DEAD &&
             g_task_pool[i].state != TASK_ALLOCATING && g_task_pool[i].is_user_process) {
             task_send_signal(&g_task_pool[i], sig);
             count++;
