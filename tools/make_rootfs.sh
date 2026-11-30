@@ -87,6 +87,7 @@ install_bin "${VMM_RUN_BIN:-}" vmm-run
 install_bin "${EPOLL_PERF_BIN:-}" epoll_perf
 install_bin "${RACETEST_BIN:-}" racetest
 install_bin "${REBOOT_BIN:-}" reboot
+install_bin "${AI_TEST_BIN:-}" ai-test
 install_bin "${RTPS_BIN:-}" rtps
 install_bin "${RTCTL_BIN:-}" rtctl
 install_bin "${RTEVENT_BIN:-}" rt-event-test

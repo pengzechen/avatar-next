@@ -208,6 +208,7 @@ task_t *task_alloc_slot(void)
            调用方(如 vcpu_task_create)可在 enqueue 前覆盖。
         */
         task->cpu_affinity = CPU_AFFINITY_ANY;
+        task->exec_class = 0;
         return task;
     }
     spin_unlock_irqrestore(&g_task_pool_lock, flags);

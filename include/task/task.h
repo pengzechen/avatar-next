@@ -234,6 +234,16 @@ typedef struct task {
     int exit_signal;        /* 被信号杀死时的信号号(0=正常退出) */
     uint32_t wait_pid;      /* 等待的子进程 PID(-1=任意) */
 
+    /*
+       执行类：0 = 默认（K3 上 = X100 0–7），1 = A100（8–15）。
+       调度器只在入队/唤醒时按它选核，**不迁移正在运行的任务**；
+       用户态通过 /proc/set_ai_thread 写入（vendor HMP 同名接口）。
+    */
+    uint8_t exec_class;
+
+    /* idle 任务：绑定本核，绝不参与执行类选核（否则会把 idle 挪走） */
+    bool is_idle;
+
     /* === 大数组/冷数据：放到结构体尾部，别挤占热区 === */
     uint32_t groups[TASK_GROUPS_MAX];       /* 附加组列表(getgroups/setgroups) */
     uint64_t rlimit_cur[TASK_RLIMIT_COUNT]; /* getrlimit/setrlimit: 软限制 */

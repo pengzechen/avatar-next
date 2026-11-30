@@ -283,12 +283,19 @@ arch_fork_resume_user:
     csrw    sstatus, t1
 
     /* 清除 hstatus.SPV + SPVP，确保 sret 进入 U-mode 而非 VU-mode。
-     * SG2002/C906 无 H 扩展，访问 hstatus 会触发非法指令。 */
+     * SG2002/C906 无 H 扩展，访问 hstatus 会触发非法指令；K3 的 A100
+     * （hart 8–15）也没有 H，按 g_cpu_has_h 运行时判断。 */
 #if !defined(PLATFORM_SG2002)
+    lw      t0, 0(tp)           /* cpu_id */
+    la      t1, g_cpu_has_h
+    add     t1, t1, t0
+    lbu     t1, 0(t1)
+    beqz    t1, .Lskip_hstatus_fork
     csrr    t0, hstatus
     li      t1, ~0x180
     and     t0, t0, t1
     csrw    hstatus, t0
+.Lskip_hstatus_fork:
 #endif
 
     /* 保存当前内核栈到 sscratch */

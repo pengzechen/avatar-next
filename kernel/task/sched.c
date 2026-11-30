@@ -430,6 +430,28 @@ void task_kick(task_t *task)
 /* SMP 分发计数器：atomic round-robin，CPU_AFFINITY_ANY 的任务按它摊核。 */
 static uint32_t g_rr_counter;
 
+/*
+   按执行类选初始 CPU：只用于 fork/clone 创建时给子任务定亲和性，
+   不参与运行中任务的迁移。
+*/
+uint32_t sched_pick_class_cpu(uint32_t exec_class)
+{
+#if defined(PLATFORM_K3)
+    uint32_t n = g_num_cpus ? g_num_cpus : 1U;
+
+    if (exec_class != 1U || n <= 8U)
+        return CPU_AFFINITY_ANY;
+
+    uint32_t hi = (n < 16U) ? n : 16U;
+    static uint32_t class_rr;
+
+    return 8U + (__atomic_fetch_add(&class_rr, 1U, __ATOMIC_RELAXED) % (hi - 8U));
+#else
+    (void)exec_class;
+    return CPU_AFFINITY_ANY;
+#endif
+}
+
 void sched_enqueue(task_t *task)
 {
     /*
