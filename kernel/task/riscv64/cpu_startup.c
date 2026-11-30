@@ -73,73 +73,6 @@ static uint64_t riscv_detect_bsp_hart(uint64_t a0_hint)
     return (started == 1) ? only : a0_hint;
 }
 
-#if defined(PLATFORM_K3)
-/*
-   K3 A100（hart 8–15）上线探测。
-
-   A100 和 X100 在同一个 SoC 里，但：
-     - 没有 H 扩展（kernel 的 hstatus 访问要后处理）；
-     - VLEN=1024（X100 是 256）。
-   所以第一步只做“能启动 + 能读到 vlenb”，启动后停在 WFI，不接调度器。
-   探测入口是 boot.S 的 k3_ai_probe_entry（hart >= 8 时由次级核入口直接
-   跳过去），结果写在 .data.boot 的 k3_ai_probe_state 里，并带一个最小
-   trap 向量：异常只记录 scause/sepc，不会把整机带挂。
-*/
-struct k3_ai_probe_state {
-    uint64_t hart;
-    uint64_t vlenb;
-    uint64_t reached;
-    uint64_t done;
-    uint64_t trap_hit;
-    uint64_t trap_cause;
-    uint64_t trap_pc;
-};
-
-/* .rodata 里存的是 k3_ai_probe_state 的物理地址（低地址区） */
-extern const uint64_t k3_ai_probe_state_phys;
-
-static volatile struct k3_ai_probe_state *k3_ai_state(void)
-{
-    return (volatile struct k3_ai_probe_state *)phys_to_virt(k3_ai_probe_state_phys);
-}
-
-#define K3_AI_FIRST_HART 8U
-
-static void k3_probe_ai_harts(void)
-{
-    volatile struct k3_ai_probe_state *p = k3_ai_state();
-    uint64_t hart = K3_AI_FIRST_HART;
-    uint64_t state = 0;
-    long ret;
-
-    p->hart = 0;
-    p->vlenb = 0;
-    p->reached = 0;
-    p->done = 0;
-    p->trap_hit = 0;
-    p->trap_cause = 0;
-    p->trap_pc = 0;
-    wmb();
-
-    sbi_hart_get_status(hart, &state);
-    ret = sbi_hart_start(hart, riscv64_secondary_start_phys, hart);
-    KLOG_INFO("[ai] hart=%llu start ret=%ld state_before=%llu\n", (unsigned long long)hart, ret,
-              (unsigned long long)state);
-
-    for (uint64_t spin = 0; spin < 200000000ULL; spin++) {
-        if (p->done)
-            break;
-        __asm__ volatile("nop");
-    }
-
-    sbi_hart_get_status(hart, &state);
-    KLOG_INFO("[ai] hart=8 state=%llu reached=%llu done=%llu trap=%llu cause=0x%llx pc=0x%llx vlenb=%llu\n",
-              (unsigned long long)state, (unsigned long long)p->reached, (unsigned long long)p->done,
-              (unsigned long long)p->trap_hit, (unsigned long long)p->trap_cause, (unsigned long long)p->trap_pc,
-              (unsigned long long)p->vlenb);
-}
-#endif
-
 uint64_t arch_cpu_bsp_hw_id(void)
 {
     static bool detected;
@@ -158,8 +91,24 @@ uint64_t arch_cpu_bsp_hw_id(void)
 void cpu_secondary_bootstrap(uint32_t cpu_id)
 {
     cpu_t *c = &g_cpus[cpu_id];
+    uint64_t vlenb = 0;
 
     arch_cpu_self_set(c);
+
+    /* 汇编里的 hstatus 保护读这个数组 */
+    g_cpu_has_h[cpu_id] = c->has_h ? 1U : 0U;
+
+    /* 读 vlenb（先开 sstatus.VS=Initial；mstatus 是 M-mode CSR，S 态访问非法） */
+    {
+        uint64_t ss;
+
+        __asm__ volatile("csrr %0, sstatus" : "=r"(ss));
+        ss = (ss & ~(3UL << 9)) | (1UL << 9);
+        __asm__ volatile("csrw sstatus, %0" ::"r"(ss));
+        __asm__ volatile("csrr %0, 0xc22" : "=r"(vlenb));
+    }
+    KLOG_INFO("[cpu] cpu%u hart=%llu has_h=%u vlenb=%llu\n", (unsigned)cpu_id, (unsigned long long)c->hw_id,
+              (unsigned)c->has_h, (unsigned long long)vlenb);
     CSR_SET(sstatus, 1UL << 18); /* SUM */
     WRITE_STVEC((uint64_t)trap_vector);
 
@@ -197,13 +146,24 @@ void cpu_bring_up_all(void)
 
     for (uint32_t i = 1; i < CONFIG_SMP_CPUS && i < AVATAR_MAX_CPUS; i++) {
         cpu_t *c = &g_cpus[i];
-        uint64_t hartid = i - 1U;
+        uint64_t hartid;
+#if defined(PLATFORM_K3)
+        /* K3：cpu_id 与 hartid 恒等（0–7 = X100，8–15 = A100） */
+        hartid = i;
+#else
+        hartid = i - 1U;
         if (hartid == riscv64_boot_hartid)
             hartid = CONFIG_SMP_CPUS - 1U;
+#endif
 
         memset(c, 0, sizeof(*c));
         c->cpu_id = i;
         c->hw_id = hartid;
+#if defined(PLATFORM_K3)
+        c->has_h = (hartid < 8U); /* A100 没有 H 扩展 */
+#else
+        c->has_h = true;
+#endif
         c->online = false;
         sched_rq_init(c);
         spinlock_irq_init(&c->rq_lock);
@@ -240,11 +200,6 @@ void cpu_bring_up_all(void)
     }
 
     KLOG_SMP("[cpu] RISC-V SMP bringup done: %u CPU(s) online\n", (unsigned)g_num_cpus);
-
-#if defined(PLATFORM_K3)
-    /* X100 起来之后，探测 A100（hart 8–15） */
-    k3_probe_ai_harts();
-#endif
 }
 
 /* ── SMP 自检的 RISC-V 部分 ─────────────────────────────── */

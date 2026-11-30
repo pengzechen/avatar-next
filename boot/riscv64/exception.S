@@ -259,10 +259,20 @@ trap_vector:
      * sret(SPP=0) 会进入 VU-mode → vsatp 无 0x10000 映射 → Inst PF。
      * SG2002/C906 无 H 扩展，访问 hstatus 会触发非法指令。 */
 #if !defined(PLATFORM_SG2002)
+    /*
+     * K3 是混合 hart：A100（8–15）没有 H 扩展，访问 hstatus 会非法指令。
+     * 按 cpu_id 查 g_cpu_has_h；tp 此时是内核 per-CPU 指针。
+     */
+    lw    t1, 0(tp)          /* cpu_id */
+    la    t2, g_cpu_has_h
+    add   t2, t2, t1
+    lbu   t2, 0(t2)
+    beqz  t2, .Lskip_hstatus_ret
     csrr  t1, hstatus
     li    t2, ~0x180         /* 清 SPV(bit7) + SPVP(bit8) */
     and   t1, t1, t2
     csrw  hstatus, t1
+.Lskip_hstatus_ret:
 #endif
 #if defined(PLATFORM_SG2002)
     /* T-Head C906: make freshly written user mappings visible to I-fetch. */

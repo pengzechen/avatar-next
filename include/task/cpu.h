@@ -127,7 +127,20 @@ typedef struct cpu {
     */
     list_t rt_queue[RT_PRIO_LEVELS];
     uint64_t rt_bitmap[(RT_PRIO_LEVELS + 63) / 64];
+
+    /*
+       是否有 H 扩展。K3 是混合的：X100（0–7）有 H，A100（8–15）没有。
+       异常/上下文切换的汇编路径用它决定要不要碰 hstatus（A100 上访问
+       hstatus 是非法指令）。
+    */
+    bool has_h;
 } cpu_t;
+
+/*
+   汇编（exception.S / switch.S）里的 hstatus 保护按 cpu_id 索引这个
+   数组；C 侧在 BSP/次级核 bootstrap 时按 cpu_t.has_h 填。
+*/
+extern uint8_t g_cpu_has_h[AVATAR_MAX_CPUS];
 
 /*
    boot/x86_64/syscall_wrapper.S 用 gs:offset 直接访问下面两个字段,

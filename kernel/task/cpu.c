@@ -99,10 +99,15 @@ void cpu_bump_local_ticks(void)
 }
 
 /* ── BSP 初始化 ─────────────────────────────────────────── */
+uint8_t g_cpu_has_h[AVATAR_MAX_CPUS];
+
 void cpu_init_bsp(void)
 {
     cpu_t *c = &g_cpus[0];
+
     memset(c, 0, sizeof(*c));
+    /* 默认所有 hart 都有 H；K3 在 bring-up 时把 A100（8–15）改成 0 */
+    memset(g_cpu_has_h, 1, sizeof(g_cpu_has_h));
 
     c->cpu_id = 0;
     /*
@@ -110,6 +115,7 @@ void cpu_init_bsp(void)
        x86=LAPIC ID。差异收在 arch_cpu_bsp_hw_id()。
     */
     c->hw_id = arch_cpu_bsp_hw_id();
+    c->has_h = true;
     c->current_task = NULL;
     c->idle_task = NULL;
     c->need_resched = false;

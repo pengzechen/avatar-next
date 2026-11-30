@@ -219,10 +219,17 @@ arch_switch_to_user:
      * 此处强制清零，确保 sret 总是进入普通 U-mode。
      */
 #if !defined(PLATFORM_SG2002)
+    /* A100（无 H）上不能访问 hstatus：按 cpu_id 查 g_cpu_has_h */
+    lw      t0, 0(tp)           /* cpu_id */
+    la      t1, g_cpu_has_h
+    add     t1, t1, t0
+    lbu     t1, 0(t1)
+    beqz    t1, .Lskip_hstatus_sw
     csrr    t0, hstatus
     li      t1, ~0x180          /* 清 SPV (bit 7) 和 SPVP (bit 8) */
     and     t0, t0, t1
     csrw    hstatus, t0
+.Lskip_hstatus_sw:
 #endif
 
     /* 同步 I-cache，确保刚写入的用户代码可执行 */
