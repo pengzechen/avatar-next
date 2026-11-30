@@ -148,24 +148,21 @@ void platform_conf_init(void)
 __attribute__((weak)) void platform_watchdog_init(void)
 {}
 
-__attribute__((weak)) void platform_watchdog_kick(void)
-{}
-
 void platform_early_init(void)
 {
-    /*
-       先喂一次狗再初始化串口：vendor U-Boot 可能已经拉起一个 60s 的
-       硬件看门狗，从 `go` 到这里只用掉几毫秒，但先喂一次最稳。
-       没有看门狗的平台是空操作。
-    */
-    platform_watchdog_init();
-
     /*
        最早的一步：串口驱动 probe。klog 依赖 uart_putchar，所以必须发生在
        任何 KLOG 之前。具体后端由 driver/ 的构建选择决定，这里不再知道
        pl011/dw/x86 的任何细节。
     */
     drivers_init(DRV_PHASE_EARLY);
+
+    /*
+       串口可用之后再接管看门狗：vendor U-Boot 可能已经拉起一个 60s 的
+       硬件看门狗。放在 UART probe 之后是为了 init 里的诊断日志能打出来
+       （WDT 有 60s，晚这几毫秒没有影响）。没有看门狗的平台是空操作。
+    */
+    platform_watchdog_init();
 }
 
 /*
@@ -194,4 +191,55 @@ void platform_panic(void)
 void platform_shutdown(void)
 {
     platform_shutdown_impl();
+}
+
+/* 平台级“最后一搏”复位：默认没有，K3 用看门狗实现 */
+__attribute__((weak)) void platform_watchdog_force_reset(void)
+{}
+
+/*
+   platform_reboot — 重启整机（不返回）
+
+   1. 固件标准接口：RISC-V SBI SRST COLD_REBOOT / AArch64 PSCI SYSTEM_RESET；
+   2. 返回了说明固件没做（或不支持），退到平台自己的强制复位。
+   RISC-V 的 SRST 在 K3 这类 vendor 固件上不一定完整实现，所以兜底很必要。
+*/
+static void platform_reboot_impl(void) __attribute__((noreturn));
+
+static void platform_reboot_impl(void)
+{
+    arch_irq_disable();
+
+#if ARCH_AARCH64
+    /* PSCI SYSTEM_RESET（SMC32，function id 0x84000009） */
+    register unsigned long x0 __asm__("x0") = 0x84000009UL;
+    __asm__ volatile("smc #0" ::"r"(x0) : "memory");
+#elif ARCH_RISCV64
+    /* SBI SRST: reset_type = COLD_REBOOT(1), reason = NONE(0) */
+    register unsigned long a0 __asm__("a0") = 1UL;
+    register unsigned long a1 __asm__("a1") = 0UL;
+    register unsigned long a6 __asm__("a6") = 0UL;
+    register unsigned long a7 __asm__("a7") = 0x53525354UL;
+    __asm__ volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a6), "r"(a7) : "memory");
+#elif ARCH_X86_64
+    outb(0x64, 0xFE); /* 8042 keyboard controller reset */
+#endif
+
+    platform_watchdog_force_reset();
+
+    while (1) {
+#if ARCH_AARCH64
+        __asm__ volatile("wfe");
+#elif ARCH_RISCV64
+        __asm__ volatile("wfi" ::: "memory");
+#elif ARCH_X86_64
+        __asm__ volatile("hlt");
+#endif
+    }
+    __builtin_unreachable();
+}
+
+void platform_reboot(void)
+{
+    platform_reboot_impl();
 }

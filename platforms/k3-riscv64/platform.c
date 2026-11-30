@@ -7,57 +7,67 @@
 /*
    platforms/k3-riscv64/platform.c — SpacemiT K3 板级代码
 
-   目前只有一件事：接管 vendor U-Boot 拉起的硬件看门狗。
-
+   一、看门狗（启动时关闭）
+   ────────────────────────────────────────────────────────────────
    vendor U-Boot 每次启动都会以 60s 超时启动 `watchdog@d4014000` 并自己
-   喂狗；`go` 之后如果没人喂，60 秒后整机复位（没有 panic，看起来像
-   “自己重启”）。Linux 的做法是 watchdog 驱动使能后自己定时喂狗，这里
-   照做：`platform_watchdog_init()` 在启动早期先喂一次，
-   `platform_watchdog_kick()` 由 timer tick 调用，内部限频到 1s 一次。
+   喂狗；`go` 之后如果没人管，60 秒后整机复位（没有 panic，看起来像
+   “自己重启”）。
 
-   喂狗而不是关狗：内核真卡死时看门狗仍然会复位，和 Linux 行为一致。
+   实测：U-Boot 里 `wdt stop` 有效；但 K1x 驱动那套“解锁 + WCR=1”喂狗
+   序列在 K3 上写不进去（计数器纹丝不动）—— K3 主域看门狗是另一个
+   compatible（`spacemit,k1,wdt`），WCR 语义与 K1 的 `spacemit,soc-wdt`
+   不同，而 K3 的 vendor 驱动源码目前拿不到。
 
-   寄存器布局来自 vendor 的 U-Boot 驱动（`drivers/watchdog/spacemit_wdt.c`）：
-     +0xB0 WFAR  写 0xBABA 解锁
-     +0xB4 WSAR  写 0xEB10
-     +0xB8 ENABLE（不碰，保持 U-Boot 配的 60s 超时）
-     +0xC0 STATUS 写 0 = 清状态/重装计数器（喂狗）
-     +0xC8 RESET_EN 写 1 = 允许看门狗复位
+   所以在驱动搞清之前，按 `wdt stop` 的做法在启动时直接关掉它：
+   写 WCR=1 重装计数器，再写 WMER(0xB8)=0 关闭。这样上板不需要再手动
+   敲 `wdt stop`。TODO: 拿到 K3 vendor 驱动后改成“保留看门狗 + 定时喂”。
+
+   二、reboot 兜底
+   ────────────────────────────────────────────────────────────────
+   `platform_watchdog_force_reset()` 在 SBI SRST 没生效时，把 timeout
+   调到最小、重新使能“计数 + 复位”，等硬件自己复位。
 */
 
 #include "mmio.h"
 #include "driver/driver.h" /* device_mmio() */
-#include "driver/time.h"   /* timer_get_uptime_ms() */
+#include "klog.h"          /* KLOG_INFO */
 #include "platform/platform_ops.h"
 
 static const char platform_marker[] __attribute__((unused)) = "k3-riscv64";
 
-#define K3_WDT_BASE     0xD4014000UL
-#define K3_WDT_WFAR     0xB0U
-#define K3_WDT_WSAR     0xB4U
-#define K3_WDT_STATUS   0xC0U
-#define K3_WDT_RESET_EN 0xC8U
-
-/* 60s 超时，1s 喂一次留足余量 */
-#define K3_WDT_PET_MS 1000ULL
+#define K3_WDT_BASE    0xD4014000UL
+#define K3_WDT_WFAR    0xB0U /* 写保护解锁：写 0xBABA */
+#define K3_WDT_WSAR    0xB4U /* 写保护解锁：写 0xEB10 */
+#define K3_WDT_ENABLE  0xB8U /* WMER：0x3 = 计数器 + 复位/中断 */
+#define K3_WDT_TIMEOUT 0xBCU /* WMR：timeout << 8（256Hz） */
+#define K3_WDT_STATUS  0xC0U /* WSR：写 0 清状态 */
+#define K3_WDT_WCR     0xC8U /* WCR：K1 上写 1 = 重装计数器（K3 不生效） */
+#define K3_WDT_COUNTER 0xCCU /* WVR：当前计数值 */
 
 static uintptr_t g_k3_wdt_base;
-static uint64_t g_k3_wdt_last_ms;
 
+/*
+   写一个受保护寄存器。注意：**每次写之前都必须重新解锁**，和 vendor
+   驱动（U-Boot/U-Boot spacemit_wdt.c、Linux k1x_wdt.c）的 spa_wdt_write()
+   一致。只解锁一次连写多个寄存器时，第二个写会被硬件忽略。
+*/
 static void k3_wdt_write(uint32_t off, uint32_t val)
 {
+    write32(0xBABA, (volatile void *)(g_k3_wdt_base + K3_WDT_WFAR));
+    write32(0xEB10, (volatile void *)(g_k3_wdt_base + K3_WDT_WSAR));
     write32(val, (volatile void *)(g_k3_wdt_base + off));
 }
 
-static void k3_wdt_pet(void)
+static uint32_t k3_wdt_read(uint32_t off)
 {
-    /* 写保护解锁（顺序和 vendor 驱动一致） */
-    k3_wdt_write(K3_WDT_WFAR, 0xBABA);
-    k3_wdt_write(K3_WDT_WSAR, 0xEB10);
+    return read32((const volatile void *)(g_k3_wdt_base + off));
+}
 
-    /* 清状态 = 重新装载计数器；保持 reset enable */
-    k3_wdt_write(K3_WDT_STATUS, 0);
-    k3_wdt_write(K3_WDT_RESET_EN, 1);
+static void k3_wdt_disable(void)
+{
+    /* 和 `wdt stop` 等价：先重装计数器，再关 WMER */
+    k3_wdt_write(K3_WDT_WCR, 0x1);
+    k3_wdt_write(K3_WDT_ENABLE, 0);
 }
 
 void platform_watchdog_init(void)
@@ -65,21 +75,28 @@ void platform_watchdog_init(void)
     if (g_k3_wdt_base == 0)
         g_k3_wdt_base = device_mmio(K3_WDT_BASE);
 
-    g_k3_wdt_last_ms = 0;
-    k3_wdt_pet();
+    k3_wdt_disable();
+
+    KLOG_INFO("[wdt] K3 watchdog disabled (en=%u, was 60s from U-Boot)\n", (unsigned)k3_wdt_read(K3_WDT_ENABLE));
 }
 
-void platform_watchdog_kick(void)
+/*
+   platform_watchdog_force_reset — reboot 的兜底
+
+   SBI SRST 没生效时，把 timeout 改到最小、重新使能“计数 + 复位”，然后
+   等硬件复位。WMER 的写是验证过能生效的（`wdt stop` 就是它），WMR 与之
+   同属受保护寄存器，尽力而为。
+*/
+void platform_watchdog_force_reset(void)
 {
-    uint64_t now;
-
     if (g_k3_wdt_base == 0)
-        return; /* platform_watchdog_init() 还没跑 */
+        g_k3_wdt_base = device_mmio(K3_WDT_BASE);
 
-    now = timer_get_uptime_ms();
-    if (now - g_k3_wdt_last_ms < K3_WDT_PET_MS)
-        return;
+    k3_wdt_write(K3_WDT_STATUS, 0);
+    k3_wdt_write(K3_WDT_TIMEOUT, 0x1); /* 最小超时 */
+    k3_wdt_write(K3_WDT_ENABLE, 0x3);  /* 计数 + 复位/中断 */
+    k3_wdt_write(K3_WDT_WCR, 0x1);     /* 重装计数器 */
 
-    g_k3_wdt_last_ms = now;
-    k3_wdt_pet();
+    for (;;)
+        __asm__ volatile("wfi" ::: "memory");
 }

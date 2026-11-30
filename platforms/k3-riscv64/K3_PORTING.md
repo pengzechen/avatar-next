@@ -64,14 +64,24 @@ sync && umount /mnt
 
 `rootfs-riscv64.img` 是 256MiB 的裸 ext4（**文件**，不是分区镜像）。
 
-### 3.3 看门狗（当前内核自动喂）
+### 3.3 看门狗（当前内核启动时关闭）
 
 vendor U-Boot 会用 60s 超时启动 `watchdog@d4014000` 并自己喂狗；`go`
-之后没人喂的话，60 秒后整机复位（没有 panic，看起来像"自己重启"）。
+之后没人管的话，60 秒后整机复位（没有 panic，看起来像"自己重启"）。
 
-**当前内核已经接管**：`platforms/k3-riscv64/platform.c` 在启动早期先喂
-一次，之后由 timer tick 每秒喂一次（限频 1s，硬件超时 60s）。正常启动
-**不需要**再在 U-Boot 里敲 `wdt stop`。
+**当前内核在启动时关闭它**（等价于 U-Boot 的 `wdt stop`）：
+`platforms/k3-riscv64/platform.c` 的 `platform_watchdog_init()` 写
+`WCR=1` 重装计数器、再写 `WMER(0xB8)=0`。正常启动**不需要**再手动
+`wdt stop`，串口会打一行：
+
+```text
+[wdt] K3 watchdog disabled (en=0, was 60s from U-Boot)
+```
+
+为什么不是 Linux 那种“保留看门狗 + 定时喂”：K3 主域看门狗
+（compatible `spacemit,k1,wdt`）和 K1x 的 `spacemit,soc-wdt` 不是同一套
+寄存器，K1x 驱动的“解锁 + WCR=1”喂狗序列在 K3 上实测写不进去（计数器
+纹丝不动）；K3 的 vendor 驱动源码目前拿不到。等拿到后再改成定时喂。
 
 只有用没有这段代码的**旧内核**时，才需要手动关：
 
@@ -122,14 +132,17 @@ go 0x140000000
 4. **`dw_uart_early_init()` 在 K3 上不写 IER/FCR**：写 FCR 的
    `CLEAR_XMIT` 会把 U-Boot 还没发完的 `## Starting application ...`
    和早期打点一起从 FIFO 清掉，串口会正好断在半行上。
-5. **看门狗**：内核已接管（`platform_watchdog_init()` + timer tick 里的
-   `platform_watchdog_kick()`），见 3.3；旧内核才需要手动 `wdt stop`。
+5. **看门狗**：内核启动时已关闭（`platform_watchdog_init()`），见 3.3；
+   旧内核才需要手动 `wdt stop`。等拿到 K3 的 vendor 驱动后，再改成
+   “保留看门狗 + 定时喂”。
 
 ## 5. 已知缺口 / 下一步
 
 1. **APLIC + IMSIC 外部中断**（`driver/irq/aia.c`）：接上 UART RX、
    SD、USB 中断。当前控制台轮询、rootfs 走 ramblk。
-2. **>2GiB DRAM**：`mem_layout.h` 的 RAM 窗口目前最多两条（2GiB）。
+2. **reboot**：`reboot(2)` 已接上（SBI SRST COLD_REBOOT；不生效时用
+   `platform_watchdog_force_reset()` 让看门狗复位），待上板验证。
+3. **>2GiB DRAM**：`mem_layout.h` 的 RAM 窗口目前最多两条（2GiB）。
    要用满 8GiB，需要按 `PLATFORM_MEM_RAM_SIZE` 展开 N 条 1GiB 窗口。
 4. **Zicbom**：`-march=rv64gc` 没带 `_zicbom`，`rvplatform.h` 会退化成
    `RV_CMO_NONE`。SD/USB 这类 DMA 设备接上之前要补 `-march`。

@@ -59,6 +59,8 @@ typedef struct task task_t;
 #define LINUX_SYS_FDATASYNC       83
 #define LINUX_SYS_EXIT            93
 #define LINUX_SYS_EXIT_GROUP      94
+/* reboot(2)：aarch64 / riscv64 = 142（x86_64 是 169，走翻译表） */
+#define LINUX_SYS_REBOOT          142
 #define LINUX_SYS_WAITID          95
 #define LINUX_SYS_SET_TID_ADDR    96
 #define LINUX_SYS_FUTEX           98

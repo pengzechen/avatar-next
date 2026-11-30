@@ -43,7 +43,7 @@
 | `qemu-virt-riscv64` | RISC-V 64 | QEMU (TCG) | 基线 | PLIC、H 扩展 G-stage guest |
 | `rk3588-aarch64` | AArch64 | RK3588 真板 | 已上板 | GICv3、**NPU 透传给 aarch64 guest**（vNPU） |
 | `sg2002-riscv64` | RISC-V 64 | SG2002 真板 | 已上板 | SD 卡 rootfs（sdblk）、单核、无 H 扩展 |
-| `k3-riscv64` | RISC-V 64 | **SpacemiT K3 CoM260 IFX**（8 × X100，RVA23） | 已上板 | AIA（APLIC+IMSIC，**无 PLIC**）、**8/8 SMP**、ramblk rootfs、guest Linux 可跑；当前用 2GiB RAM 窗口，内核自动喂看门狗 |
+| `k3-riscv64` | RISC-V 64 | **SpacemiT K3 CoM260 IFX**（8 × X100，RVA23） | 已上板 | AIA（APLIC+IMSIC，**无 PLIC**）、**8/8 SMP**、ramblk rootfs、guest Linux 可跑；当前用 2GiB RAM 窗口，内核启动时自动关闭看门狗 |
 
 真板上板资料：
 
