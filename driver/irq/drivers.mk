@@ -2,8 +2,8 @@
 #
 # 中断控制器选择。
 #
-# 对外仍兼容 GIC=v2|v3|none；内部统一成 IRQ=gicv2|gicv3|plic|lapic|none，
-# 默认来自 platform.conf 的 irq.driver。PLIC/LAPIC 不再按 ARCH/布尔推断。
+# 对外仍兼容 GIC=v2|v3|none；内部统一成 IRQ=gicv2|gicv3|plic|aia|lapic|none，
+# 默认来自 platform.conf 的 irq.driver。PLIC/LAPIC/AIA 不再按 ARCH/布尔推断。
 
 ifdef GIC
     ifeq ($(GIC),v2)
@@ -35,6 +35,13 @@ else ifeq ($(IRQ),plic)
     ifneq ($(ARCH),riscv64)
         $(error IRQ=plic is only valid on riscv64)
     endif
+else ifeq ($(IRQ),aia)
+    # RVA23 的 APLIC + IMSIC（SpacemiT K3）。目前只接管 timer/IPI，
+    # 外部中断还是 TODO，见 driver/irq/aia.c 顶部说明。
+    DRIVER_SRCS_CFLAGS += driver/irq/aia.c
+    ifneq ($(ARCH),riscv64)
+        $(error IRQ=aia is only valid on riscv64)
+    endif
 else ifeq ($(IRQ),lapic)
     DRIVER_SRCS_CFLAGS += driver/irq/lapic.c
     ifneq ($(ARCH),x86_64)
@@ -43,5 +50,5 @@ else ifeq ($(IRQ),lapic)
 else ifeq ($(IRQ),none)
     # 无中断控制器：timer/驱动只能轮询
 else ifneq ($(IRQ),)
-    $(error Invalid IRQ. Use: gicv2, gicv3, plic, lapic or none)
+    $(error Invalid IRQ. Use: gicv2, gicv3, plic, aia, lapic or none)
 endif

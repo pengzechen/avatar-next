@@ -211,7 +211,7 @@ endif
 # ── §4b  平台 / 驱动基础源文件 ──────────────────────────────────────────────────
 PLATFORM_SOURCES := $(PLATFORM_DIR)/$(PLATFORM)/platform.c \
                     $(PLATFORM_DIR)/common/platform_cfg.c
-ifneq ($(filter qemu-virt-% rk3588-aarch64 sg2002-riscv64,$(PLATFORM)),)
+ifneq ($(filter qemu-virt-% rk3588-aarch64 sg2002-riscv64 k3-riscv64,$(PLATFORM)),)
     PLATFORM_SOURCES += $(PLATFORM_DIR)/common/platform_ops.c
 endif
 PLATFORM_OBJECTS := $(PLATFORM_SOURCES:$(PLATFORM_DIR)/%.c=$(BUILD_DIR)/platform_%.o)

@@ -10,6 +10,7 @@ help:
 	@echo "  PLATFORM=qemu-virt-aarch64    QEMU AArch64 platform (default)"
 	@echo "  PLATFORM=qemu-virt-riscv64    QEMU RISC-V 64 platform"
 	@echo "  PLATFORM=sg2002-riscv64       SG2002 real board"
+	@echo "  PLATFORM=k3-riscv64           SpacemiT K3 (Pico-ITX / CoM260) real board"
 	@echo "  PLATFORM=rk3588-aarch64       RK3588 real board"
 	@echo ""
 	@echo "vNPU (RK3588 NPU register passthrough to guest):"

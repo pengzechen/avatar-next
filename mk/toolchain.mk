@@ -94,8 +94,11 @@ else ifeq ($(ARCH),riscv64)
     # --defsym 拿到。mem_layout.h 里的 fallback 仅为单独包含该头的场合。
     RV_KERNEL_VMA_OFF       ?= 0xffffffc000000000
     RV_OPENSBI_RESERVE_SIZE ?= 0x200000
-    RV_KERNEL_LOAD_BASE := $(shell printf '0x%x' \
-        $$(( $(MEM_RAM_BASE) + $(RV_OPENSBI_RESERVE_SIZE) )))
+    # 内核物理加载地址。真机平台可以在 platform.conf 的 kernel.load 里显式
+    # 指定（U-Boot fatload 的目标地址）；没指定时沿用「RAM 基址 + OpenSBI
+    # 保留区」，QEMU/SG2002 走的都是这条。
+    RV_KERNEL_LOAD_BASE ?= $(if $(MEM_KERNEL_LOAD_BASE),$(MEM_KERNEL_LOAD_BASE),$(shell printf '0x%x' \
+        $$(( $(MEM_RAM_BASE) + $(RV_OPENSBI_RESERVE_SIZE) ))))
     CFLAGS  += -DRV_KERNEL_VMA_OFF=$(RV_KERNEL_VMA_OFF)
     # -no-pie：让链接器输出非 PIE 静态可执行文件，避免生成
     # R_RISCV_RELATIVE 重定位条目（裸机内核无动态链接器处理它们）
