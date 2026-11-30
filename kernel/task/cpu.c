@@ -116,6 +116,17 @@ void cpu_init_bsp(void)
     */
     c->hw_id = arch_cpu_bsp_hw_id();
     c->has_h = true;
+#if defined(PLATFORM_K3)
+    {
+        uint64_t ss, vb = 0;
+
+        __asm__ volatile("csrr %0, sstatus" : "=r"(ss));
+        ss = (ss & ~(3UL << 9)) | (1UL << 9);
+        __asm__ volatile("csrw sstatus, %0" ::"r"(ss));
+        __asm__ volatile("csrr %0, 0xc22" : "=r"(vb));
+        c->vlenb = vb;
+    }
+#endif
     c->current_task = NULL;
     c->idle_task = NULL;
     c->need_resched = false;
@@ -161,6 +172,7 @@ void cpu_idle_task_init(cpu_t *c)
     memset(idle, 0, sizeof(*idle));
 
     idle->state = TASK_RUNNING;
+    idle->is_idle = true;
     idle->on_cpu = true; /* 本核此刻就在 idle(boot)上下文上执行 */
     idle->id = task_alloc_id();
     idle->tgid = idle->id; /* idle 自成线程组，不挂到 tgid 0 上 */

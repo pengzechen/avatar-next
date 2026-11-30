@@ -98,7 +98,9 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
     /* 汇编里的 hstatus 保护读这个数组 */
     g_cpu_has_h[cpu_id] = c->has_h ? 1U : 0U;
 
-    /* 读 vlenb（先开 sstatus.VS=Initial；mstatus 是 M-mode CSR，S 态访问非法） */
+#if defined(PLATFORM_K3)
+    /* 读 vlenb（先开 sstatus.VS=Initial；mstatus 是 M-mode CSR，S 态访问非法）。
+       QEMU/SG2002 不保证有 V，跳过。 */
     {
         uint64_t ss;
 
@@ -106,7 +108,9 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
         ss = (ss & ~(3UL << 9)) | (1UL << 9);
         __asm__ volatile("csrw sstatus, %0" ::"r"(ss));
         __asm__ volatile("csrr %0, 0xc22" : "=r"(vlenb));
+        c->vlenb = vlenb;
     }
+#endif
     KLOG_INFO("[cpu] cpu%u hart=%llu has_h=%u vlenb=%llu\n", (unsigned)cpu_id, (unsigned long long)c->hw_id,
               (unsigned)c->has_h, (unsigned long long)vlenb);
     CSR_SET(sstatus, 1UL << 18); /* SUM */

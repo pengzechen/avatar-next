@@ -134,6 +134,9 @@ typedef struct cpu {
        hstatus 是非法指令）。
     */
     bool has_h;
+
+    /* 本核的 vlenb（字节）；0 = 未读/无 V。K3：X100=32，A100=128。 */
+    uint64_t vlenb;
 } cpu_t;
 
 /*

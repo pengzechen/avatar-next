@@ -726,6 +726,13 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
     child->robust_list = 0;
     child->sleep_expire_ns = 0;
     child->affinity_mask = parent->affinity_mask;
+    child->exec_class = parent->exec_class;
+    if (parent->exec_class != 0U) {
+        uint32_t class_cpu = sched_pick_class_cpu(parent->exec_class);
+
+        if (class_cpu != CPU_AFFINITY_ANY)
+            child->cpu_affinity = class_cpu;
+    }
     {
         int32_t ng = parent->ngroups;
         if (ng < 0)

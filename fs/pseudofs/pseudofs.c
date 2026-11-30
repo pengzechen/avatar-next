@@ -23,16 +23,17 @@
 #include "string.h"
 #include "mm/pmm.h"
 #include "task/task.h"
-#include "driver/dma_buf.h"      /* dma_heap_dev_ioctl / dma_buf_present */
-#include "driver/ion.h"          /* ion_present */
-#include "driver/tpu.h"          /* tpu_present */
-#include "driver/npu.h"          /* npu_present */
-#include "task/cpu.h"            /* g_cpus / g_num_cpus / AVATAR_MAX_CPUS(/proc/uptime 的 idle 列) */
-#include "rt/rt_latency.h"       /* /proc/rtstat：R0 延迟统计 */
-#include "driver/time.h"         /* timer_get_ns / TIMER_FREQUENCY_HZ */
-#include "linux/io/epoll.h"      /* EPOLLIN/EPOLLOUT：pseudo_poll 的兜底返回值 */
-#include "linux/syscall_trace.h" /* /proc/syscalls */
-#include "debug/backtrace.h"     /* /proc/backtrace */
+#include "driver/dma_buf.h" /* dma_heap_dev_ioctl / dma_buf_present */
+#include "driver/ion.h"     /* ion_present */
+#include "driver/tpu.h"     /* tpu_present */
+#include "driver/npu.h"     /* npu_present */
+#include "task/cpu.h"
+#include "arg.h" /* va_list（/proc/cpuinfo 的 per-CPU 格式化） */ /* g_cpus / g_num_cpus / AVATAR_MAX_CPUS(/proc/uptime 的 idle 列) */
+#include "rt/rt_latency.h"                                        /* /proc/rtstat：R0 延迟统计 */
+#include "driver/time.h"                                          /* timer_get_ns / TIMER_FREQUENCY_HZ */
+#include "linux/io/epoll.h"                                       /* EPOLLIN/EPOLLOUT：pseudo_poll 的兜底返回值 */
+#include "linux/syscall_trace.h"                                  /* /proc/syscalls */
+#include "debug/backtrace.h"                                      /* /proc/backtrace */
 
 /* ── Urandom LFSR ─────────────────────────────────────────────── */
 static uint64_t g_lfsr = 0xDEADBEEFCAFEBABEULL;
@@ -289,21 +290,61 @@ static int meminfo_read(int nid, uint64_t off, void *buf, size_t len)
     return pfs_copy_out(off, buf, len, tmp, pos);
 }
 
+/* /proc/set_ai_thread：把当前任务标记为 A100 执行类（vendor HMP 同名接口） */
+static int set_ai_thread_write(int nid, const void *buf, size_t len)
+{
+    (void)nid;
+    (void)buf;
+
+    task_t *t = task_current();
+
+    if (t)
+        t->exec_class = 1;
+    return (int)len;
+}
+
 /* /proc/cpuinfo */
+extern int my_vsnprintf(char *buf, int size, const char *fmt, va_list va);
+
+static int cpuinfo_snprintf(char *buf, int size, const char *fmt, ...)
+{
+    va_list va;
+    int r;
+
+    va_start(va, fmt);
+    r = my_vsnprintf(buf, size, fmt, va);
+    va_end(va);
+    return r;
+}
+
 static int cpuinfo_read(int nid, uint64_t off, void *buf, size_t len)
 {
     (void)nid;
-    char tmp[512];
-    size_t pos = 0;
-    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "processor\t: 0\nBogoMIPS\t: 100.00\n");
+    char tmp[1600];
+    int pos = 0;
+
 #if ARCH_AARCH64
-    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "CPU architecture: AArch64\nHardware\t: ARM Cortex-A\n");
+    pos += pfs_puts(tmp, (size_t)pos, sizeof(tmp), "CPU architecture: AArch64\nHardware\t: ARM Cortex-A\n\n");
 #elif ARCH_RISCV64
-    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "CPU architecture: riscv64\nHardware\t: RISC-V\n");
+    pos += pfs_puts(tmp, (size_t)pos, sizeof(tmp), "CPU architecture: riscv64\nHardware\t: RISC-V\n\n");
 #else
-    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "CPU architecture: x86_64\nHardware\t: x86_64\n");
+    pos += pfs_puts(tmp, (size_t)pos, sizeof(tmp), "CPU architecture: x86_64\nHardware\t: x86_64\n\n");
 #endif
-    return pfs_copy_out(off, buf, len, tmp, pos);
+
+    for (uint32_t i = 0; i < g_num_cpus && pos < (int)sizeof(tmp) - 1; i++) {
+        cpu_t *c = &g_cpus[i];
+#if defined(PLATFORM_K3)
+        const char *cls = c->has_h ? "x100" : "a100";
+#else
+        const char *cls = "generic";
+#endif
+        pos += cpuinfo_snprintf(tmp + pos, (int)(sizeof(tmp) - (size_t)pos),
+                                "processor\t: %u\nhart\t\t: %llu\nclass\t\t: %s\nhas_h\t\t: %u\nvlenb\t\t: %llu\n\n",
+                                (unsigned)i, (unsigned long long)c->hw_id, cls, (unsigned)c->has_h,
+                                (unsigned long long)c->vlenb);
+    }
+
+    return pfs_copy_out(off, buf, len, tmp, (size_t)pos);
 }
 
 /* ── 节点表 ───────────────────────────────────────────────────── */
@@ -464,6 +505,7 @@ static const pseudo_node_t g_nodes[] = {
     { "/proc/backtrace", PSEUDO_REG, MODE_REG, 0, backtrace_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/meminfo", PSEUDO_REG, MODE_REG, 0, meminfo_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/cpuinfo", PSEUDO_REG, MODE_REG, 0, cpuinfo_read, NULL, NULL, NULL, NULL, NULL, NULL },
+    { "/proc/set_ai_thread", PSEUDO_REG, MODE_REG, 0, NULL, set_ai_thread_write, NULL, NULL, NULL, NULL, NULL },
     { "/proc/sys/kernel/pid_max", PSEUDO_REG, MODE_REG, 0, pid_max_read, NULL, NULL, NULL, NULL, NULL, NULL },
 };
 

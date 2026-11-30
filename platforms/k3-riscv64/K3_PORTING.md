@@ -174,6 +174,29 @@ VLEN=1024、带 IME/TCM）。内核用 `SMP=16` 把 16 颗全部拉起，`cpu_id
 注意 VMM/KVM 相关任务只能跑在 X100（A100 没有 H），后续做执行类调度时
 必须把这类任务钉在 0–7。
 
+### 3.7 执行类（X100 / A100 绑核）
+
+用户态写一次 `/proc/set_ai_thread` 把**当前任务**标成 A100 类；之后它
+**fork/clone 出来的子任务**在创建时落到 A100（8–15），运行中的任务
+**不迁移**。默认类不限制（VMM/RT/控制面留在 X100）。用法：
+
+```sh
+echo 1 > /proc/set_ai_thread   # 标记当前进程
+ai-test 16                     # 验证：父进程留在 X100，worker 在 8–15
+cat /proc/cpuinfo              # 每核 class / has_h / vlenb
+```
+
+实现要点（详见 [K3_EXEC_CLASS.md](../../docs/hetero/K3_EXEC_CLASS.md)）：
+
+- `task_t.exec_class` + `sched_pick_class_cpu()`，只在 **fork/clone 创建时**
+  选核，不改调度器 enqueue/unblock；
+- A100 没有 H：`exception.S`、`switch.S` 的 `arch_switch_to_user` 和
+  `arch_fork_resume_user` 三处 `hstatus` 访问都要按 `g_cpu_has_h`
+  运行时跳过 —— **最后一处（fork 返回用户态）最容易漏**，漏了就是
+  `ls` 这种 fork/exec 才崩；
+- 早期 Linux 式 `sched_setaffinity` 运行时迁移已放弃：idle 任务被搬走、
+  `on_cpu` 任务改目标核都会在压力下踩栈。
+
 ## 4. 移植时踩到的坑
 
 1. **U-Boot 的 `go` 不清 cache 也不执行 `fence.i`**
