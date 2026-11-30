@@ -43,12 +43,13 @@
 | `qemu-virt-riscv64` | RISC-V 64 | QEMU (TCG) | 基线 | PLIC、H 扩展 G-stage guest |
 | `rk3588-aarch64` | AArch64 | RK3588 真板 | 已上板 | GICv3、**NPU 透传给 aarch64 guest**（vNPU） |
 | `sg2002-riscv64` | RISC-V 64 | SG2002 真板 | 已上板 | SD 卡 rootfs（sdblk）、单核、无 H 扩展 |
-| `k3-riscv64` | RISC-V 64 | **SpacemiT K3 CoM260 IFX**（8 × X100，RVA23） | 已上板 | AIA（APLIC+IMSIC，**无 PLIC**）、**8/8 SMP**、ramblk rootfs、guest Linux 可跑；当前用 2GiB RAM 窗口，内核启动时自动关闭看门狗 |
+| `k3-riscv64` | RISC-V 64 | **SpacemiT K3 CoM260 IFX**（8 × X100，RVA23） | 已上板 | AIA（APLIC+IMSIC，**无 PLIC**）、**8/8 SMP**、ramblk rootfs、guest Linux 可跑；当前用 2GiB RAM 窗口；内核启动时自动关闭看门狗、风扇（CTF2301 @ I2C6）自动降速 |
 
 真板上板资料：
 
 - **K3**：[K3_QUICKSTART.md](platforms/k3-riscv64/K3_QUICKSTART.md)（串口 / U-Boot / 关看门狗 / 启动）、
-  [K3_PORTING.md](platforms/k3-riscv64/K3_PORTING.md)（内存布局、AIA、已知缺口）
+  [K3_PORTING.md](platforms/k3-riscv64/K3_PORTING.md)（内存布局、AIA、风扇、已知缺口）、
+  [K3 风扇/I2C 调试记录](docs/bugfix/hardware/K3_FAN_I2C_BRINGUP_NOTES.md)
 - **RK3588**：[RK3588_PORTING.md](platforms/rk3588-aarch64/RK3588_PORTING.md)、
   [AARCH64_GUEST_NPU.md](docs/vmm/AARCH64_GUEST_NPU.md)
 - **SG2002**：[SG2002 Busybox Bring-up](docs/bugfix/hardware/SG2002_BUSYBOX_BRINGUP_NOTES.md)
