@@ -92,9 +92,13 @@ def parse_platform_conf(path):
     conf['MEM_ROOTFS_SIZE'] = _find_num(rootfs, 'size', '0x08000000')
     conf['ROOTFS_SIZE_MB']  = _find_num(rootfs, 'mb',   '128')
 
-    # kernel 块：平台相关的内核链接地址（高半虚拟地址）
+    # kernel 块：平台相关的内核链接地址（高半虚拟地址），以及可选的内核
+    # **物理加载地址**（RV 用；U-Boot fatload 的目标，必须和链接脚本的
+    # KERNEL_LOAD_BASE 一致）。没写 load 时 RV 仍按 RAM 基址 + OpenSBI
+    # 保留区推导，保持 QEMU/SG2002 的旧行为。
     kernel = _extract_block(text, 'kernel')
     conf['KERNEL_LINK_ADDR'] = _find_num(kernel, 'link', '0xffff000040080000')
+    conf['MEM_KERNEL_LOAD_BASE'] = _find_num(kernel, 'load', '')
 
     # PMM reserves: { name="...", start=0x..., stop=0x... }
     resv_block = _extract_block(mem, 'reserves')
@@ -203,6 +207,7 @@ UART_SRC_MAP = {
 IRQ_SRC_MAP = {
     'gicv2': 'driver/irq/gicv2.c',
     'gicv3': 'driver/irq/gicv3.c',
+    'aia':   'driver/irq/aia.c',
     'none':  '',
 }
 
@@ -234,6 +239,8 @@ def write_platform_mk(conf, path):
         f"MEM_RAM_SIZE        := {conf.get('MEM_RAM_SIZE', '0x80000000')}\n",
         f"MEM_ROOTFS_BASE     := {conf.get('MEM_ROOTFS_BASE', '0x60000000')}\n",
         f"MEM_ROOTFS_SIZE     := {conf.get('MEM_ROOTFS_SIZE', '0x08000000')}\n",
+        # 空值表示"平台没指定，按架构默认推导"（riscv64: RAM_BASE + OpenSBI）。
+        f"MEM_KERNEL_LOAD_BASE := {conf.get('MEM_KERNEL_LOAD_BASE', '')}\n",
         f"KERNEL_LINK_ADDR    := {conf.get('KERNEL_LINK_ADDR', '0xffff000040080000')}\n",
         f"ROOTFS_PHYS_ADDR    := {hex(rootfs_base)}\n",
         f"ROOTFS_SIZE_MB      := {rootfs_mb}\n",

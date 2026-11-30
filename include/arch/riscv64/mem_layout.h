@@ -43,12 +43,22 @@
 #define RV_KERNEL_HIGH_INDEX(pa) (RV_KERNEL_L1_BASE_INDEX + ((pa) >> RV_LEVEL_SHIFT(2)))
 
 /*
-   低地址两个 1GiB MMIO 窗口。QEMU virt 与 SG2002 都使用
-   0x00000000..0x7fffffff 这段(UART/PLIC 等), 保持恒等映射。
+   低地址三个 1GiB MMIO 窗口, 保持恒等映射:
+
+     0x00000000..0x3fffffff  QEMU virt / SG2002 的 UART、PLIC 等
+     0x40000000..0x7fffffff  SG2002 的 CLKGEN/ETH/TPU 等
+     0xc0000000..0xffffffff  SpacemiT K3 的外设区: UART0(0xd4017000)、
+                             APLIC(0xe0804000)、IMSIC(0xe0400000)、
+                             CLINT(0xe081c000)
+
+   第三段在 QEMU virt 上会和 RAM1(0xc0000000 起)重叠, 但 MAP_LIST 里
+   RAM 条目在后, 会覆盖同一下标, 所以不影响现有平台。K3 的 RAM 从
+   0x100000000 开始, 两者不冲突。
 */
 #define RV_KERNEL_MAP_MMIO(X) \
     X(0x00000000, RV_PTE_ATTR_IOREMAP); \
-    X(0x40000000, RV_PTE_ATTR_IOREMAP);
+    X(0x40000000, RV_PTE_ATTR_IOREMAP); \
+    X(0xC0000000, RV_PTE_ATTR_IOREMAP);
 
 /*
    RAM：从平台 RAM 基址起每个 1GiB 一条。
