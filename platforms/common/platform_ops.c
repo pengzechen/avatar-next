@@ -210,6 +210,14 @@ static void platform_reboot_impl(void)
 {
     arch_irq_disable();
 
+    /*
+       平台专用复位优先：K3 的 vendor OpenSBI 在 SRST COLD_REBOOT 上会
+       挂死在 M-mode（实测：执行 reboot 后整机无响应、也不复位），所以
+       K3 先用看门狗把自己复位掉；其它平台这个弱符号是空实现，直接落到
+       下面的固件标准复位。
+    */
+    platform_watchdog_force_reset();
+
 #if ARCH_AARCH64
     /* PSCI SYSTEM_RESET（SMC32，function id 0x84000009） */
     register unsigned long x0 __asm__("x0") = 0x84000009UL;
@@ -225,8 +233,7 @@ static void platform_reboot_impl(void)
     outb(0x64, 0xFE); /* 8042 keyboard controller reset */
 #endif
 
-    platform_watchdog_force_reset();
-
+    /* 固件复位也返回了：没有别的办法了，停机 */
     while (1) {
 #if ARCH_AARCH64
         __asm__ volatile("wfe");

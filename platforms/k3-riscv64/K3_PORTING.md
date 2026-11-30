@@ -114,6 +114,9 @@ go 0x140000000
 / #
 ```
 
+进 shell 后 `/bin/reboot` 可以重启（走看门狗复位，回到 U-Boot）；
+`/bin/poweroff` 走 SBI SRST SHUTDOWN，尚未验证。
+
 ## 4. 移植时踩到的坑
 
 1. **U-Boot 的 `go` 不清 cache 也不执行 `fence.i`**
@@ -140,8 +143,10 @@ go 0x140000000
 
 1. **APLIC + IMSIC 外部中断**（`driver/irq/aia.c`）：接上 UART RX、
    SD、USB 中断。当前控制台轮询、rootfs 走 ramblk。
-2. **reboot**：`reboot(2)` 已接上（SBI SRST COLD_REBOOT；不生效时用
-   `platform_watchdog_force_reset()` 让看门狗复位），待上板验证。
+2. **reboot**：已可用。`/bin/reboot` 调 reboot(2)，K3 上直接走看门狗
+   重启序列（vendor OpenSBI 的 SBI SRST COLD_REBOOT 会挂死在 M-mode，
+   见 `platform_watchdog_force_reset()`）。`poweroff` 仍走 SBI SRST
+   SHUTDOWN，未上板验证（可能同样挂）。
 3. **>2GiB DRAM**：`mem_layout.h` 的 RAM 窗口目前最多两条（2GiB）。
    要用满 8GiB，需要按 `PLATFORM_MEM_RAM_SIZE` 展开 N 条 1GiB 窗口。
 4. **Zicbom**：`-march=rv64gc` 没带 `_zicbom`，`rvplatform.h` 会退化成

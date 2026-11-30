@@ -86,6 +86,7 @@ fi
 install_bin "${VMM_RUN_BIN:-}" vmm-run
 install_bin "${EPOLL_PERF_BIN:-}" epoll_perf
 install_bin "${RACETEST_BIN:-}" racetest
+install_bin "${REBOOT_BIN:-}" reboot
 install_bin "${RTPS_BIN:-}" rtps
 install_bin "${RTCTL_BIN:-}" rtctl
 install_bin "${RTEVENT_BIN:-}" rt-event-test
@@ -94,6 +95,11 @@ install_bin "${TASKIPC_BIN:-}" task-ipc
 install_bin "${TASKCOMP_BIN:-}" task-completion
 install_bin "${DMATEST_BIN:-}" dmatest
 install_bin "${DRMTEST_BIN:-}" drmtest
+
+# poweroff 复用同一个二进制，按 argv[0] 区分
+if [ -f "$ROOTFS_STAGE/bin/reboot" ]; then
+    ln -sf reboot "$ROOTFS_STAGE/bin/poweroff"
+fi
 
 # 安装 nginx（如果存在对应架构的静态 musl 构建）
 if [ -n "${NGINX_BIN:-}" ] && [ -f "$NGINX_BIN" ]; then
