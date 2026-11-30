@@ -558,6 +558,9 @@ task_t *process_create(const char *name, uint64_t user_entry, uint64_t user_code
     /* 初始化完成后才发布为 READY, 避免查找/信号路径看到半初始化 TCB。 */
     task->state = TASK_READY;
 
+    /* 默认类（X100）在创建时定核；AI 类任务由 fork/clone 继承后落 A100 */
+    task->cpu_affinity = sched_pick_class_cpu(0U);
+
     /* 加入就绪队列 */
     sched_enqueue(task);
 
@@ -655,6 +658,8 @@ static task_t *task_create_internal(const char *name, void (*entry)(void *), voi
     task->state = TASK_READY;
 
     /* 入队之前定好核(见本函数上方注释：入队后再改有窗口) */
+    if (cpu_affinity == CPU_AFFINITY_ANY)
+        cpu_affinity = sched_pick_class_cpu(0U); /* K3: 默认落 X100；其它平台保持 ANY */
     task->cpu_affinity = cpu_affinity;
 
     /* 加入就绪队列, 等待调度 */

@@ -438,14 +438,23 @@ uint32_t sched_pick_class_cpu(uint32_t exec_class)
 {
 #if defined(PLATFORM_K3)
     uint32_t n = g_num_cpus ? g_num_cpus : 1U;
+    uint32_t lo, hi;
 
-    if (exec_class != 1U || n <= 8U)
+    if (exec_class == 1U) {
+        lo = 8U;
+        hi = (n < 16U) ? n : 16U;
+    } else {
+        /* 默认类固定落 X100：A100 只留给 AI 类任务 */
+        lo = 0U;
+        hi = (n < 8U) ? n : 8U;
+    }
+
+    if (lo >= hi)
         return CPU_AFFINITY_ANY;
 
-    uint32_t hi = (n < 16U) ? n : 16U;
-    static uint32_t class_rr;
+    static uint32_t class_rr[2];
 
-    return 8U + (__atomic_fetch_add(&class_rr, 1U, __ATOMIC_RELAXED) % (hi - 8U));
+    return lo + (__atomic_fetch_add(&class_rr[exec_class & 1U], 1U, __ATOMIC_RELAXED) % (hi - lo));
 #else
     (void)exec_class;
     return CPU_AFFINITY_ANY;

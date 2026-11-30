@@ -39,13 +39,14 @@ bug：
 ## 2. 模型：mark-then-spawn（标记后 spawn）
 
 - 每个任务有 `exec_class`：
-  - `0` = 默认类（**不限制**，调度器照常摊核）；
+  - `0` = 默认类：**创建时固定落到 X100（0–7）**，A100 只留给 AI 类；
   - `1` = A100 类（K3 上固定 8–15）。
 - 用户态写一次 `/proc/set_ai_thread`，把**当前任务**标成 A100 类。
 - 标记**不会迁移当前任务**；之后由它 **fork/clone 出来的子任务**继承
   `exec_class`，在创建时选择一个 A100 CPU 作为初始 `cpu_affinity`，
   然后正常入队。
-- 运行中的任务**永不迁移**；默认类任务（VMM/RT/控制面）不受任何影响。
+- 运行中的任务**永不迁移**；默认类任务（VMM/RT/控制面）在创建时就落
+  X100，因此不会被调度到 A100。
 - 结果：父进程（主线程）留在 X100，只有新 spawn 的 worker 落到 A100。
 
 这正好对应 AI 运行时的典型用法：主线程/控制线程负责调度和 I/O，
@@ -59,7 +60,8 @@ bug：
 | --- | --- |
 | `include/task/task.h` `task_t.exec_class` | 每任务执行类；`is_idle` 标记 idle |
 | `fs/pseudofs/pseudofs.c` `/proc/set_ai_thread` | 写（任意内容）→ 当前任务 `exec_class=1` |
-| `kernel/task/sched.c` `sched_pick_class_cpu()` | K3：`exec_class=1` → 8..15 round-robin；其它平台返回 `CPU_AFFINITY_ANY` |
+| `kernel/task/sched.c` `sched_pick_class_cpu()` | K3：class 0 → 0..7、class 1 → 8..15，各自 round-robin；其它平台返回 `CPU_AFFINITY_ANY` |
+| `kernel/task/task.c` | `task_create_internal()` / `process_create()` 在创建时把 `CPU_AFFINITY_ANY` 收敛到默认类（X100） |
 | `kernel/linux/core/proc_lifecycle.c` | fork/clone 继承 `exec_class`；class=1 时先设 `child->cpu_affinity` 再 `sched_enqueue` |
 | `include/task/cpu.h` `cpu_t.has_h / vlenb` | 每核 H 能力与 VLEN |
 | `kernel/task/riscv64/cpu_startup.c` | 次级核 bootstrap 同步 `g_cpu_has_h[]`、记录 vlenb |
