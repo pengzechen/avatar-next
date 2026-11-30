@@ -49,11 +49,14 @@ extern uint8_t dw_uart_reg_shift;
    dw_reg_r8 / dw_reg_w8 — 寄存器读写辅助(自动适配 reg_shift)
      reg_shift=0 → read8/write8(8-bit)
      reg_shift=2 → read32/write32(32-bit, 有效数据在低 8 位)
+     SG2002 / K3 → 即使 reg_shift=2 也用 byte 访问：地址仍然按 4 字节步进，
+       但总线只做 8-bit 读写（两块板上的 DW APB UART 都实测可用；与
+       SG2002 走同一条已验证的路径，不依赖 32-bit 读的字节 lane 约定）。
 */
 #include "mmio.h"
 static inline uint8_t dw_reg_r8(uintptr_t abs_addr)
 {
-#if ARCH_RISCV64 && defined(PLATFORM_SG2002)
+#if (ARCH_RISCV64 && defined(PLATFORM_SG2002)) || defined(PLATFORM_K3)
     return read8((void *)abs_addr);
 #else
     if (dw_uart_reg_shift == 2)
@@ -63,7 +66,7 @@ static inline uint8_t dw_reg_r8(uintptr_t abs_addr)
 }
 static inline void dw_reg_w8(uint8_t val, uintptr_t abs_addr)
 {
-#if ARCH_RISCV64 && defined(PLATFORM_SG2002)
+#if (ARCH_RISCV64 && defined(PLATFORM_SG2002)) || defined(PLATFORM_K3)
     write8(val, (void *)abs_addr);
 #else
     if (dw_uart_reg_shift == 2)

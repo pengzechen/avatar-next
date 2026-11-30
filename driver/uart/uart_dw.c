@@ -219,6 +219,15 @@ static void dw_uart_wait_idle(void)
 
 void dw_uart_early_init(void)
 {
+#if defined(PLATFORM_K3)
+    /*
+       K3：完全不碰 UART。U-Boot 已经把它配成 115200 并在用它；这里写
+       FCR(CLEAR_XMIT) 会把 U-Boot 还没发完的 "## Starting application..."
+       连同早期打点一起从 FIFO 清掉，现象是串口正好断在半行上。
+       （实测 K3 的 FIFO/中断状态由 U-Boot 配好即可轮询收发，不需要重配。）
+    */
+    return;
+#else
     /* 基址/reg_shift 由 probe 从设备表设置（或 vm_early 的早期覆盖） */
 
     /*
@@ -237,6 +246,7 @@ void dw_uart_early_init(void)
 
     /* 使能 FIFO 并清空收发缓冲 */
     dw_reg_w8(DW_UART_FCR_ENABLE_FIFO | DW_UART_FCR_CLEAR_RCVR | DW_UART_FCR_CLEAR_XMIT, DW_UART_FCR);
+#endif /* !PLATFORM_K3 */
 }
 
 void dw_uart_init(void)
@@ -371,6 +381,21 @@ bool dw_uart_getchar_nb(char *c)
    early init 的时候会阻塞到发送完成 (等待时间未知)
    int init 后会使用缓冲区和中断, 一次失败仍会多次尝试 (可以设置重试次数)
 */
+/*
+   等 THRE，但**有上限**：LSR 读不到（UART 型号/访问宽度不对）时不能让
+   整个内核在第一行日志上自旋死。超时就直接写，115200 下 klog 的输出
+   速率远低于 FIFO 排空速率。
+*/
+static bool dw_uart_wait_thre(void)
+{
+    for (uint32_t i = 0; i < 200000U; i++) {
+        if (dw_uart_lsr_thre_ready(NULL))
+            return true;
+        timer_spin(1);
+    }
+    return false;
+}
+
 void dw_uart_putchar(char c)
 {
 #if ARCH_RISCV64 && defined(PLATFORM_SG2002)
@@ -384,14 +409,12 @@ void dw_uart_putchar(char c)
     if (!dw_uart_initialized) {
         /* 如果是 '\n', 先发送 '\r' */
         if (c == '\n') {
-            while (!dw_uart_lsr_thre_ready(NULL))
-                timer_spin(1);
+            dw_uart_wait_thre();
             dw_reg_w8('\r', DW_UART_THR);
         }
 
-        /* 等待并发送字符 */
-        while (!dw_uart_lsr_thre_ready(NULL))
-            timer_spin(1);
+        /* 等待并发送字符（超时也继续） */
+        dw_uart_wait_thre();
         dw_reg_w8((uint8_t)c, DW_UART_THR);
         return;
     }

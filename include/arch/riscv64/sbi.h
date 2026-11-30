@@ -105,6 +105,29 @@ static inline long sbi_hart_start(uint64_t hartid, uint64_t start_addr, uint64_t
 }
 
 /*
+   sbi_hart_get_status - HSM 扩展: 查询某个 hart 的状态
+   @hartid: 目标 hart
+   @state:  输出, SBI_HSM_STATE_STARTED / STOPPED / ...
+   返回: SBI 返回码, 0 = 成功
+
+   用途: U-Boot 的 `go` 按 RISC-V C ABI 调 entry(argc, argv)，a0 是 argc
+   而不是 hartid（只有 booti 才传 hartid）。用它反查真正的 BSP ——
+   当前 hart 是 STARTED，其余被 OpenSBI 停在 STOPPED。
+*/
+static inline long sbi_hart_get_status(uint64_t hartid, uint64_t *state)
+{
+    register uint64_t a0 __asm__("a0") = hartid;
+    register uint64_t a1 __asm__("a1");
+    register uint64_t a6 __asm__("a6") = SBI_HSM_HART_GET_STATUS;
+    register uint64_t a7 __asm__("a7") = SBI_EXT_HSM;
+
+    __asm__ volatile("ecall" : "+r"(a0), "=r"(a1) : "r"(a6), "r"(a7) : "memory");
+    if (state != NULL)
+        *state = a1;
+    return (long)a0;
+}
+
+/*
    sbi_send_ipi - IPI 扩展: 向单个 hart 发软件中断
    @hartid: 目标 hart 的硬件号
 

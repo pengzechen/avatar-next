@@ -1,8 +1,7 @@
 # SpacemiT K3 移植笔记（k3-riscv64）
 
-状态：**平台骨架已入库，能在 QEMU 之外编译出 kernel/rootfs；尚未上板**。
-硬件参数已用板上的 vendor Linux 6.18 + vendor U-Boot 2022.10 实测确认；
-剩下的未知项都在「上板后要验证」的小节里。
+状态：**已上板跑通**。内核启动到 busybox shell，`SMP=8` 时 8 核全部在线，
+rootfs 从 ramblk 挂载成功；`vmm-run -c 4` 能把 RISC-V guest Linux 跑起来。
 
 ## 1. 硬件事实
 
@@ -19,21 +18,7 @@
 | 中断控制器 | **AIA：APLIC 0xE0804000 + IMSIC 0xE0400000 —— 没有 PLIC** | Linux dmesg `riscv-aplic` / `riscv-imsic` |
 | OpenSBI | 1.6（SBI v2.0：TIME/IPI/RFENCE/HSM/SRST/DBCN 都有） | Linux dmesg |
 | 存储 | 板载 UFS（`c0e00000.ufshc`）；SD 是 `mmc 0`，p1 = **ext4** | dmesg / U-Boot `ls mmc 0:1` |
-
-关键差异（相对 SG2002）：
-
-1. **没有 PLIC**。K3 是 RVA23 + AIA，外部中断走 APLIC → IMSIC 的 MSI 通路。
-   `driver/irq/plic.c` 在这块板子上一条寄存器都写不进去。
-   本平台新增 `driver/irq/aia.c`，目前**只接管 S 模式 timer/IPI**，
-   APLIC/IMSIC 的 MSI 通路是 TODO。
-2. **DRAM 在 4GiB 以上，且低 32MiB 被 vendor firmware 占用**
-   （`mmode_resv0` / `rcpu0` / `rcpu1` / `vdev` / `rpmi` / `dpu_reserved`）。
-   启动页表按 1GiB 粒度最多铺两条 RAM 窗口，所以 platform.conf 先只声明
-   前 2GiB，并把 0x100000000 起的一整段用 extra reserve 排除掉。
-3. 外设区在 **0xC0000000..0xFFFFFFFF**（UART/APLIC/IMSIC/CLINT），
-   `mem_layout.h` 为此补了第三个 1GiB MMIO 窗口。
-4. SD 卡 p1 是 **ext4**（板上之前用过的 rootfs），所以 U-Boot 侧用
-   `load` / `ext4load`，**不是 `fatload`**。
+| 看门狗 | **`watchdog@d4014000`，U-Boot 以 60s 超时启动并自己喂** | U-Boot 日志 `WDT: Started ... (60s timeout)` |
 
 ## 2. 当前实现
 
@@ -41,14 +26,17 @@
 | --- | --- |
 | `platforms/k3-riscv64/platform.conf` | 内存/设备画像；`kernel.load = 0x140000000` |
 | `platforms/k3-riscv64/platform.c` | 复用 `platforms/common/platform_ops.c` |
-| `driver/irq/aia.c` | AIA 后端：timer + IPI；外部中断 TODO |
+| `driver/irq/aia.c` | AIA 后端：timer + IPI；APLIC/IMSIC 外部中断 TODO |
 | `include/arch/riscv64/mem_layout.h` | 增加 0xC0000000 1GiB MMIO 窗口 |
+| `driver/uart/uart_dw.{c,h}` | K3 走 byte 访问；`early_init` 不碰 IER/FCR；THRE 等待有上限 |
+| `boot/riscv64/boot.S` | `_start` 第一条补 `fence.i`（U-Boot `go` 不刷 cache） |
+| `kernel/task/riscv64/cpu_startup.c` | 用 SBI HSM `hart_get_status` 反查 BSP hart |
 | `tools/gen_platform.py` / `mk/toolchain.mk` | 支持 `kernel.load`（RISC-V 物理加载基址） |
 
 构建：
 
 ```sh
-make PLATFORM=k3-riscv64 LOG=info kernel -j8
+make PLATFORM=k3-riscv64 LOG=info SMP=8 kernel -j8
 make PLATFORM=k3-riscv64 rootfs
 ls -l build/k3-riscv64/kernel_riscv64.bin build/k3-riscv64/rootfs-riscv64.img
 ```
@@ -58,10 +46,6 @@ ls -l build/k3-riscv64/kernel_riscv64.bin build/k3-riscv64/rootfs-riscv64.img
 
 ## 3. 上板启动（不动 UFS 上的原系统）
 
-思路与 SG2002 相同：把 kernel/rootfs 放进 SD 卡，用板上 vendor U-Boot
-加载进内存，再 `go` 过去。UFS/eMMC 上的 vendor Linux 完全不动，
-断电重上电就回到原系统。
-
 ### 3.1 进 U-Boot 命令行
 
 上电时**按住 `s` 约 10 秒**（串口终端或 USB 键盘）打断 autoboot，得到 `=>`。
@@ -69,64 +53,85 @@ ls -l build/k3-riscv64/kernel_riscv64.bin build/k3-riscv64/rootfs-riscv64.img
 ### 3.2 把文件放进 SD 卡
 
 SD 卡是 `mmc 0`，p1 是 ext4（板子之前用过的 rootfs）。在板子的 vendor
-Linux 里直接挂载拷进去即可（也可以把卡插到开发机上拷）：
+Linux 里挂载拷进去（也可以把卡插到开发机上拷）：
 
 ```sh
-mkdir -p /mnt/sd
-mount /dev/mmcblk0p1 /mnt/sd
-mkdir -p /mnt/sd/k3
-cp kernel_riscv64.bin  /mnt/sd/k3/
-cp rootfs-riscv64.img  /mnt/sd/k3/
-sync
-umount /mnt/sd
+mount /dev/mmcblk0p1 /mnt
+mkdir -p /mnt/k3
+cp kernel_riscv64.bin rootfs-riscv64.img /mnt/k3/
+sync && umount /mnt
 ```
 
-`rootfs-riscv64.img` 是 256MiB 的裸 ext4（**文件**，不是分区镜像），
-里面带 busybox/LTP/guest 镜像，所以比 SG2002 那份大。
+`rootfs-riscv64.img` 是 256MiB 的裸 ext4（**文件**，不是分区镜像）。
 
-### 3.3 U-Boot 里启动
+### 3.3 先关掉 U-Boot 拉起的看门狗
+
+**这一步是必须的**：vendor U-Boot 会用 60s 超时启动
+`watchdog@d4014000` 并自己喂狗；`go` 之后没人喂，60 秒后整机复位
+（没有任何 panic 输出，看起来像"自己重启"）。
 
 ```text
-load mmc 0:1 0x140000000 k3/kernel_riscv64.bin
-load mmc 0:1 0x160000000 k3/rootfs-riscv64.img
+wdt list
+wdt dev <列出的设备名>
+wdt stop
+```
+
+有两个看门狗（SoC + PMIC）时都要 stop。
+
+### 3.4 启动
+
+```text
+load mmc 0:1 0x140000000 /k3/kernel_riscv64.bin
+load mmc 0:1 0x160000000 /k3/rootfs-riscv64.img
 go 0x140000000
 ```
 
-如果 SD 卡不是 `mmc 0`，先用 `mmc list` / `ls mmc 0:1` 确认。
-U-Boot 里没有 `load` 时用 `ext4load`（参数相同）。
+预期（`SMP=8` 构建）：
 
-预期输出：
+```text
+[INFO] ... === Avatar OS Kernel riscv64 build ... ===
+[INFO] PMM: base=0x100000000 size=2048MB ...
+[INFO] [aia] RISC-V AIA backend: timer/IPI only, APLIC/IMSIC external IRQs TODO
+[INFO] [fs] Root filesystem mounted successfully at '/'
+[INFO] [cpu] RISC-V BSP hart=0 (a0 hint=1)
+[INFO] [cpu] SMP: 8/8 CPU(s) online
+[INFO] Preemptive scheduling enabled
+/ #
+```
 
-1. 首先出现 **`K`**（`_start` 第一条，验证 `go` 真的跳进来了），
-   紧跟着 **`M`**（`mmu_init` 之后，验证已切到本内核页表）。这两个是
-   `boot/riscv64/boot.S` 里 `PLATFORM_K3` 的早期打点，直接写 UART0，
-   不依赖本内核任何初始化。**TODO(k3): 跑通 shell 之后删掉。**
-2. 然后是 klog 的 `=== Avatar OS Kernel riscv64 build ... ===`，
-   以及 PMM / driver / timer 的初始化日志。
-3. 如果 rootfs 加载地址/大小对不上，会看到 `[fs] ext4_mount failed`。
+## 4. 移植时踩到的坑
 
-首次上板的排障判据：
+1. **U-Boot 的 `go` 不清 cache 也不执行 `fence.i`**
+   （upstream `cmd/boot.c` 的 `do_go_exec` 就是直接 `entry()`；
+   RISC-V 的 `flush_dcache_all()` 是空实现）。镜像刚 `load` 完就跳，
+   取指可能看到旧内容。`boot.S` 的 `_start` 第一条补 `fence.i` 解决。
+2. **`go` 的 `a0` 是 argc，不是 hartid**。RISC-V C ABI 的
+   `entry(argc, argv)`；只有 `booti` 才按 Linux 协议传 hartid。
+   直接拿 a0 当 hartid 会让 `cpu_bring_up_all()` 去启动 BSP 自己，
+   第一次 `hart_start` 就失败，其余核全起不来。
+   现在用 SBI HSM 的 `hart_get_status` 反查：当前 hart = STARTED，
+   其余 = STOPPED。
+3. **UART 走 byte 访问**（地址仍按 reg-shift=2 步进，与 SG2002 同一条
+   已验证路径）。THRE 等待加了上限：LSR 万一读不到也不会把第一行日志
+   卡死。
+4. **`dw_uart_early_init()` 在 K3 上不写 IER/FCR**：写 FCR 的
+   `CLEAR_XMIT` 会把 U-Boot 还没发完的 `## Starting application ...`
+   和早期打点一起从 FIFO 清掉，串口会正好断在半行上。
+5. **看门狗**：见 3.3。后续可以在内核里做掉（启动时 stop，或定时喂），
+   这样就不用每次在 U-Boot 里敲命令。
 
-| 现象 | 说明 |
-| --- | --- |
-| 连 `K` 都没有 | `go` 没跳到内核（看 U-Boot 是否打印 `Starting application at 0x140000000`），或 UART0 不是这个基址 |
-| 有 `K`、没有 `M` | 卡在 `mmu_init`（页表映射/satp 切换） |
-| `K`、`M` 都有、没有 klog | 卡在 `clear_bss` / `kernel_main` 早期，优先查加载地址和 RAM 窗口 |
-| 有横幅、`ext4_mount failed` | rootfs 没加载到 `0x160000000`，或大小与 `MEM_ROOTFS_SIZE` 不一致 |
+## 5. 已知缺口 / 下一步
 
-## 4. 已知缺口 / 下一步
-
-1. **APLIC + IMSIC 外部中断**（`driver/irq/aia.c`）：接上 UART RX、SD、USB
-   中断。当前控制台轮询、rootfs 走 ramblk。
-2. **>2GiB DRAM**：`mem_layout.h` 的 RAM 窗口目前最多两条（2GiB）。
+1. **APLIC + IMSIC 外部中断**（`driver/irq/aia.c`）：接上 UART RX、
+   SD、USB 中断。当前控制台轮询、rootfs 走 ramblk。
+2. **看门狗**：目前靠 U-Boot 侧 `wdt stop`，应移到内核（启动时关或定时喂）。
+3. **>2GiB DRAM**：`mem_layout.h` 的 RAM 窗口目前最多两条（2GiB）。
    要用满 8GiB，需要按 `PLATFORM_MEM_RAM_SIZE` 展开 N 条 1GiB 窗口。
-3. **Zicbom**：`-march=rv64gc` 没带 `_zicbom`，`rvplatform.h` 会退化成
+4. **Zicbom**：`-march=rv64gc` 没带 `_zicbom`，`rvplatform.h` 会退化成
    `RV_CMO_NONE`。SD/USB 这类 DMA 设备接上之前要补 `-march`。
-4. **存储**：UFS 没有驱动；SD 走 `sdblk` 需要先在 1 里补中断。
-5. **SMP**：第一次先 `SMP=1`；跑通后再 `SMP=8`（SBI HSM + IPI 已在
-   aia 后端里实现）。
+5. **存储**：UFS 没有驱动；SD 走 `sdblk` 需要先在 1 里补中断。
 
-## 5. 串口/工具
+## 6. 串口/工具
 
 - 串口：UART0，**115200 8N1**，3.3V USB-TTL（GND 必须接）。
 - vendor Linux 上查硬件：
@@ -135,6 +140,6 @@ U-Boot 里没有 `load` 时用 `ext4load`（参数相同）。
 cat /proc/device-tree/model; echo
 free -h
 cat /proc/cmdline
-dmesg | grep -iE "opensbi|sbi|ufs|mmc|sdhci|spacemit|aplic|imsic"
+dmesg | grep -iE "opensbi|sbi|ufs|mmc|sdhci|spacemit|aplic|imsic|wdt"
 cat /proc/iomem | head -40
 ```
