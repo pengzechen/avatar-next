@@ -73,6 +73,73 @@ static uint64_t riscv_detect_bsp_hart(uint64_t a0_hint)
     return (started == 1) ? only : a0_hint;
 }
 
+#if defined(PLATFORM_K3)
+/*
+   K3 A100（hart 8–15）上线探测。
+
+   A100 和 X100 在同一个 SoC 里，但：
+     - 没有 H 扩展（kernel 的 hstatus 访问要后处理）；
+     - VLEN=1024（X100 是 256）。
+   所以第一步只做“能启动 + 能读到 vlenb”，启动后停在 WFI，不接调度器。
+   探测入口是 boot.S 的 k3_ai_probe_entry（hart >= 8 时由次级核入口直接
+   跳过去），结果写在 .data.boot 的 k3_ai_probe_state 里，并带一个最小
+   trap 向量：异常只记录 scause/sepc，不会把整机带挂。
+*/
+struct k3_ai_probe_state {
+    uint64_t hart;
+    uint64_t vlenb;
+    uint64_t reached;
+    uint64_t done;
+    uint64_t trap_hit;
+    uint64_t trap_cause;
+    uint64_t trap_pc;
+};
+
+/* .rodata 里存的是 k3_ai_probe_state 的物理地址（低地址区） */
+extern const uint64_t k3_ai_probe_state_phys;
+
+static volatile struct k3_ai_probe_state *k3_ai_state(void)
+{
+    return (volatile struct k3_ai_probe_state *)phys_to_virt(k3_ai_probe_state_phys);
+}
+
+#define K3_AI_FIRST_HART 8U
+
+static void k3_probe_ai_harts(void)
+{
+    volatile struct k3_ai_probe_state *p = k3_ai_state();
+    uint64_t hart = K3_AI_FIRST_HART;
+    uint64_t state = 0;
+    long ret;
+
+    p->hart = 0;
+    p->vlenb = 0;
+    p->reached = 0;
+    p->done = 0;
+    p->trap_hit = 0;
+    p->trap_cause = 0;
+    p->trap_pc = 0;
+    wmb();
+
+    sbi_hart_get_status(hart, &state);
+    ret = sbi_hart_start(hart, riscv64_secondary_start_phys, hart);
+    KLOG_INFO("[ai] hart=%llu start ret=%ld state_before=%llu\n", (unsigned long long)hart, ret,
+              (unsigned long long)state);
+
+    for (uint64_t spin = 0; spin < 200000000ULL; spin++) {
+        if (p->done)
+            break;
+        __asm__ volatile("nop");
+    }
+
+    sbi_hart_get_status(hart, &state);
+    KLOG_INFO("[ai] hart=8 state=%llu reached=%llu done=%llu trap=%llu cause=0x%llx pc=0x%llx vlenb=%llu\n",
+              (unsigned long long)state, (unsigned long long)p->reached, (unsigned long long)p->done,
+              (unsigned long long)p->trap_hit, (unsigned long long)p->trap_cause, (unsigned long long)p->trap_pc,
+              (unsigned long long)p->vlenb);
+}
+#endif
+
 uint64_t arch_cpu_bsp_hw_id(void)
 {
     static bool detected;
@@ -173,6 +240,11 @@ void cpu_bring_up_all(void)
     }
 
     KLOG_SMP("[cpu] RISC-V SMP bringup done: %u CPU(s) online\n", (unsigned)g_num_cpus);
+
+#if defined(PLATFORM_K3)
+    /* X100 起来之后，探测 A100（hart 8–15） */
+    k3_probe_ai_harts();
+#endif
 }
 
 /* ── SMP 自检的 RISC-V 部分 ─────────────────────────────── */
