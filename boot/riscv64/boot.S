@@ -143,6 +143,17 @@ FUNCS(_riscv64_secondary_start)
     add     sp, sp, t3
 
     mv      a0, s0
+
+#if defined(PLATFORM_K3)
+    /* K3：hart 8–15 是 A100，走独立探测入口（不碰调度器/H 相关状态） */
+    li      t1, 8
+    bltu    a0, t1, .Lk3_normal_secondary
+    lla     t0, .Lk3_ai_probe_ptr
+    ld      t0, 0(t0)
+    jr      t0
+.Lk3_normal_secondary:
+#endif
+
     lla     t0, .Lcpu_secondary_bootstrap_ptr
     ld      t0, 0(t0)
     jr      t0
@@ -151,6 +162,60 @@ FUNCE(_riscv64_secondary_start)
 .align 3
 .Lcpu_secondary_bootstrap_ptr:
     .dword cpu_secondary_bootstrap
+
+#if defined(PLATFORM_K3)
+    .align 3
+.Lk3_ai_probe_ptr:
+    .dword k3_ai_probe_entry
+
+/*
+   A100 探测入口（a0 = hart id）。
+   不初始化调度器/中断/H 相关状态，只把结果写进 k3_ai_probe_state
+   （.data.boot，低地址，可被这里的 PC 相对寻址直接访问）：
+     +0  hart, +8 vlenb, +16 reached, +24 done,
+     +32 trap_hit, +40 trap_cause, +48 trap_pc
+   然后 WFI 停泊。异常会落到最小 trap 向量，记录后停泊，不会挂整机。
+*/
+    .align 2
+    .global k3_ai_probe_entry
+k3_ai_probe_entry:
+    la      t0, k3_ai_probe_state
+    sd      a0, 0(t0)
+    li      t1, 1
+    sd      t1, 16(t0)            /* reached */
+
+    lla     t0, k3_ai_probe_trap_vec
+    csrw    stvec, t0
+
+    csrr    t0, sstatus           /* S-mode 只能访问 sstatus，mstatus 会非法指令 */
+    li      t1, ~(3 << 9)
+    and     t0, t0, t1
+    li      t1, (1 << 9)          /* sstatus.VS = Initial */
+    or      t0, t0, t1
+    csrw    sstatus, t0
+
+    csrr    t0, 0xc22             /* vlenb */
+    la      t1, k3_ai_probe_state
+    sd      t0, 8(t1)
+
+    li      t0, 1
+    sd      t0, 24(t1)            /* done */
+5:  wfi
+    j       5b
+
+    .align 4
+k3_ai_probe_trap_vec:
+    la      t1, k3_ai_probe_state
+    csrr    t0, scause
+    sd      t0, 40(t1)
+    csrr    t0, sepc
+    sd      t0, 48(t1)
+    li      t0, 1
+    sd      t0, 32(t1)            /* trap_hit */
+    sd      t0, 24(t1)            /* done */
+6:  wfi
+    j       6b
+#endif
 
 
 LFUNCS(clear_bss)
@@ -196,7 +261,21 @@ stack_top:
 .align 12
 .global secondary_boot_stacks
 secondary_boot_stacks:
-    .space (CONFIG_SMP_CPUS * RISCV64_SECONDARY_STACK_SIZE)
+    .space (CONFIG_MAX_CPUS * RISCV64_SECONDARY_STACK_SIZE)
+
+#if defined(PLATFORM_K3)
+.section .data.boot
+.align 3
+.global k3_ai_probe_state
+k3_ai_probe_state:
+    .space 56
+
+.section .rodata
+.align 3
+.global k3_ai_probe_state_phys
+k3_ai_probe_state_phys:
+    .dword k3_ai_probe_state
+#endif
 
 .section .rodata
 .align 3

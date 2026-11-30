@@ -37,8 +37,12 @@
 #error "Unsupported architecture for cpu_impl.h"
 #endif
 
+#ifndef CONFIG_MAX_CPUS
+#define CONFIG_MAX_CPUS 16U
+#endif
+
 #ifndef AVATAR_MAX_CPUS
-#define AVATAR_MAX_CPUS 8U
+#define AVATAR_MAX_CPUS CONFIG_MAX_CPUS
 #endif
 
 #ifndef CONFIG_SMP_CPUS
