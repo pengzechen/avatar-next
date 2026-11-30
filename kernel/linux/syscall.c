@@ -32,6 +32,7 @@
 
 #include "linux/fs/fd/fd_pool.h"
 #include "linux/fs/path/path.h"
+#include "platform/platform_ops.h" /* platform_reboot / platform_shutdown */
 
 #ifdef TASK_INFRA_TEST
 #include "spinlock.h"
@@ -651,12 +652,54 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 334:
         *nr = X86_SYS_RSEQ;
         break; /* rseq */
+    case 169:
+        *nr = LINUX_SYS_REBOOT;
+        break; /* reboot */
     /* 其他：保持原号(会落到 default: 返回 ENOSYS) */
     default:
         break;
     }
 }
 #endif /* ARCH_X86_64 */
+
+/* ─────────────────────────────────────────────────────────────────
+   reboot(2)
+   ─────────────────────────────────────────────────────────────────
+   参数和 Linux 一致：(magic1, magic2, cmd, arg)。
+   busybox 的 reboot/poweroff 就是这条；CMD_RESTART 走固件复位，
+   CMD_POWER_OFF 走已有的 platform_shutdown()。
+*/
+#define LINUX_REBOOT_MAGIC1        0xfee1deadU
+#define LINUX_REBOOT_MAGIC2        672274793U /* 0x28121969 */
+#define LINUX_REBOOT_MAGIC2A       85072278U  /* 0x05121996 */
+#define LINUX_REBOOT_MAGIC2B       369367448U /* 0x16041998 */
+#define LINUX_REBOOT_CMD_RESTART   0x01234567U
+#define LINUX_REBOOT_CMD_POWER_OFF 0x4321fedcU
+
+static void reboot_handler(uint64_t regs[9])
+{
+    uint32_t magic1 = (uint32_t)regs[0];
+    uint32_t magic2 = (uint32_t)regs[1];
+    uint32_t cmd = (uint32_t)regs[2];
+
+    if (magic1 != LINUX_REBOOT_MAGIC1 ||
+        (magic2 != LINUX_REBOOT_MAGIC2 && magic2 != LINUX_REBOOT_MAGIC2A && magic2 != LINUX_REBOOT_MAGIC2B)) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+
+    if (cmd == LINUX_REBOOT_CMD_RESTART) {
+        KLOG_INFO("[reboot] restart requested\n");
+        platform_reboot();
+    }
+
+    if (cmd == LINUX_REBOOT_CMD_POWER_OFF) {
+        KLOG_INFO("[reboot] poweroff requested\n");
+        platform_shutdown();
+    }
+
+    regs[0] = (uint64_t)(int64_t)-EINVAL;
+}
 
 /* ─────────────────────────────────────────────────────────────────
    Main syscall dispatcher
@@ -777,6 +820,10 @@ void syscall_handler(trap_frame_t *frame)
 
     case LINUX_SYS_EXIT_GROUP:
         exit_group_handler(regs);
+        break;
+
+    case LINUX_SYS_REBOOT:
+        reboot_handler(regs);
         break;
 
     case LINUX_SYS_CLONE:
