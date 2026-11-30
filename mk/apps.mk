@@ -41,6 +41,11 @@ TASKIPC_BIN      := $(BUILD_DIR)/task-ipc
 TASKCOMP_CC      := $(ARCH)-linux-musl-gcc
 TASKCOMP_BIN     := $(BUILD_DIR)/task-completion
 
+# reboot / poweroff：直接调 reboot(2)，装进 /bin/reboot、/bin/poweroff。
+# busybox 的 reboot applet 在 Avatar 上不生效，用这个小工具代替。
+REBOOT_CC      := $(ARCH)-linux-musl-gcc
+REBOOT_BIN     := $(BUILD_DIR)/reboot
+
 # rtps：/proc/<pid>/status 的 RT 任务观察器（apps/c/rtps.c）。
 # 静态链接，装进 /bin/rtps；busybox ps 看不到 Policy/RtPrio，用这个看。
 RTPS_CC          := $(ARCH)-linux-musl-gcc
@@ -150,6 +155,11 @@ task-completion: $(TASKCOMP_BIN)
 $(TASKCOMP_BIN): apps/c/task_completion_test.c
 	$(TASKCOMP_CC) -O2 -Wall -Wextra -static $< -o $@
 	@echo "task-completion app created: $@"
+
+# reboot / poweroff：静态链接，装进 /bin
+$(REBOOT_BIN): apps/c/reboot.c
+	$(REBOOT_CC) -O2 -Wall -Wextra -static $< -o $@
+	@echo "reboot app created: $@"
 
 # §11c-2  rtps：/proc/<pid>/status 的 RT 任务观察器，静态链接
 rtps: $(RTPS_BIN)

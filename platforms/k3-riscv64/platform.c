@@ -22,10 +22,11 @@
    写 WCR=1 重装计数器，再写 WMER(0xB8)=0 关闭。这样上板不需要再手动
    敲 `wdt stop`。TODO: 拿到 K3 vendor 驱动后改成“保留看门狗 + 定时喂”。
 
-   二、reboot 兜底
+   二、reboot 的硬件复位路径
    ────────────────────────────────────────────────────────────────
-   `platform_watchdog_force_reset()` 在 SBI SRST 没生效时，把 timeout
-   调到最小、重新使能“计数 + 复位”，等硬件自己复位。
+   vendor OpenSBI 的 SBI SRST COLD_REBOOT 在 K3 上会挂死在 M-mode，所以
+   `platform_reboot()` 先调用 `platform_watchdog_force_reset()`：把 timeout
+   调到最小、重新使能“计数 + 复位”，让看门狗把整机复位。
 */
 
 #include "mmio.h"
@@ -43,6 +44,10 @@ static const char platform_marker[] __attribute__((unused)) = "k3-riscv64";
 #define K3_WDT_STATUS  0xC0U /* WSR：写 0 清状态 */
 #define K3_WDT_WCR     0xC8U /* WCR：K1 上写 1 = 重装计数器（K3 不生效） */
 #define K3_WDT_COUNTER 0xCCU /* WVR：当前计数值 */
+
+#define K3_MPMU_BASE      0xD4050000UL /* vendor DT 的第二个 reg */
+#define K3_MPMU_APRR      0x1020U
+#define K3_MPMU_APRR_WDTR (1U << 4) /* negate hardware reset to the WDT */
 
 static uintptr_t g_k3_wdt_base;
 
@@ -81,21 +86,31 @@ void platform_watchdog_init(void)
 }
 
 /*
-   platform_watchdog_force_reset — reboot 的兜底
+   platform_watchdog_force_reset — reboot 的硬件复位路径
 
-   SBI SRST 没生效时，把 timeout 改到最小、重新使能“计数 + 复位”，然后
-   等硬件复位。WMER 的写是验证过能生效的（`wdt stop` 就是它），WMR 与之
-   同属受保护寄存器，尽力而为。
+   vendor OpenSBI 的 SBI SRST COLD_REBOOT 在 K3 上会挂死在 M-mode（实测：
+   执行 reboot 后整机无响应、也不复位），所以 platform_reboot() 把平台
+   复位放在最前面：K3 直接走看门狗复位，不再碰 SBI SRST。
+
+   序列与 vendor Linux 的 spa_wdt_restart_handler() 一致：
+     WSR=0（清状态）→ WMR=1（最小超时）→ WMER=3（计数+复位）→
+     WCR=1（重装）→ MPMU_APRR |= WDTR（不要屏蔽 WDT 复位）→ 等复位。
 */
 void platform_watchdog_force_reset(void)
 {
+    uintptr_t mpmu;
+
     if (g_k3_wdt_base == 0)
         g_k3_wdt_base = device_mmio(K3_WDT_BASE);
+    mpmu = device_mmio(K3_MPMU_BASE);
 
     k3_wdt_write(K3_WDT_STATUS, 0);
     k3_wdt_write(K3_WDT_TIMEOUT, 0x1); /* 最小超时 */
     k3_wdt_write(K3_WDT_ENABLE, 0x3);  /* 计数 + 复位/中断 */
     k3_wdt_write(K3_WDT_WCR, 0x1);     /* 重装计数器 */
+
+    write32(read32((const volatile void *)(mpmu + K3_MPMU_APRR)) | K3_MPMU_APRR_WDTR,
+            (volatile void *)(mpmu + K3_MPMU_APRR));
 
     for (;;)
         __asm__ volatile("wfi" ::: "memory");
