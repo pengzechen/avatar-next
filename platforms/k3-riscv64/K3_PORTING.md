@@ -8,7 +8,7 @@ rootfs 从 ramblk 挂载成功；`vmm-run -c 4` 能把 RISC-V guest Linux 跑起
 | 项目 | 值 | 来源 |
 | --- | --- | --- |
 | 板子 | **SpacemiT K3 CoM260 IFX**（Firefly 载板） | `/proc/device-tree/model` |
-| SoC / 核 | SpacemiT K3，8 × X100（RVA23，含 H/V/Sstc/Smaia/Ssaia） | upstream k3.dtsi |
+| SoC / 核 | SpacemiT K3：**8 × X100（0–7，RVA23，含 H，VLEN=256）+ 8 × A100（8–15，无 H，VLEN=1024）** | upstream k3.dtsi / A100 DT `cpu-ai` |
 | DRAM | **0x1_0200_0000..0x2_FFFF_FFFF（8GiB）** | U-Boot `bdinfo` |
 | U-Boot 重定位 | 0x2_FDE9_F000；LMB reserved 自 0x2_FBD81_000 起 | `bdinfo` |
 | `kernel_addr_r` | **0x1_4000_0000** | `printenv` |
@@ -145,6 +145,34 @@ pin7/pin8 = function 6）。vendor Linux 空载时 `PWM_VALUE(0x4C)=60`。
 > 状态，表现为“同样的代码时好时坏”。遇到这种情况先拔电重启，再怀疑驱动。
 > 完整调试记录（含 I2C 时序、时钟、pinctrl 的可复用细节）见
 > [docs/bugfix/hardware/K3_FAN_I2C_BRINGUP_NOTES.md](../../docs/bugfix/hardware/K3_FAN_I2C_BRINGUP_NOTES.md)。
+
+### 3.6 A100（hart 8–15）
+
+K3 是混合拓扑：0–7 是 X100（有 H、VLEN=256），8–15 是 A100（**没有 H**、
+VLEN=1024、带 IME/TCM）。内核用 `SMP=16` 把 16 颗全部拉起，`cpu_id` 与
+`hartid` 恒等（0–7 X100，8–15 A100）。
+
+关键点：
+
+- `cpu_t.has_h`：X100 为 true、A100 为 false；次级核 bootstrap 把它同步到
+  `g_cpu_has_h[]`，并打印每核 `vlenb`（X100=32 → VLEN=256，A100=128 →
+  VLEN=1024）；
+- **`hstatus` 保护**：`exception.S`（陷阱返回）和 `switch.S`（首次进用户态）
+  里访问 `hstatus` 前先查 `g_cpu_has_h[cpu_id]`，A100 上直接跳过 —— 否则
+  A100 一跑用户态就非法指令（实测 `cause=0x2`）。panic 路径里的
+  `READ_HSTATUS()` 也做了同样保护；
+- 预期日志：
+
+```text
+[cpu] cpu1  hart=1  has_h=1 vlenb=32
+...
+[cpu] cpu8  hart=8  has_h=0 vlenb=128
+...
+[cpu] SMP: 16/16 CPU(s) online
+```
+
+注意 VMM/KVM 相关任务只能跑在 X100（A100 没有 H），后续做执行类调度时
+必须把这类任务钉在 0–7。
 
 ## 4. 移植时踩到的坑
 

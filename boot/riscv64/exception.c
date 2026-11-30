@@ -223,8 +223,14 @@ void handle_exception(void *frame_ptr)
             /* 注意：这里必须是 0x600。写符号名 hstatus 会被汇编成
                0x200(vsstatus), 印出来的 SPV/SPVP 就是别的寄存器的位 ——
                详见 include/arch/riscv64/hext.h 顶部的警告。
+               K3 的 A100（hart 8–15）没有 H 扩展，读 hstatus 会非法指令；
+               这种 hart 上故障时 hstatus 打 0 即可。
             */
-            uint64_t hstatus_val = READ_HSTATUS();
+            uint64_t hstatus_val = 0;
+            struct cpu *self = arch_cpu_self_get();
+
+            if (self != NULL && self->cpu_id < AVATAR_MAX_CPUS && g_cpu_has_h[self->cpu_id])
+                hstatus_val = READ_HSTATUS();
             KLOG_ERROR(
                 "%s PF: pc=0x%lx va=0x%lx sstatus=0x%lx(SPP=%u) hstatus=0x%lx(SPV=%u SPVP=%u) satp=0x%lx(PPN=0x%lx)\n",
                 fault_type, frame->sepc, frame->stval, sstatus_val, (unsigned)((sstatus_val >> 8) & 1), hstatus_val,
