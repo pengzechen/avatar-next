@@ -64,11 +64,16 @@ sync && umount /mnt
 
 `rootfs-riscv64.img` 是 256MiB 的裸 ext4（**文件**，不是分区镜像）。
 
-### 3.3 先关掉 U-Boot 拉起的看门狗
+### 3.3 看门狗（当前内核自动喂）
 
-**这一步是必须的**：vendor U-Boot 会用 60s 超时启动
-`watchdog@d4014000` 并自己喂狗；`go` 之后没人喂，60 秒后整机复位
-（没有任何 panic 输出，看起来像"自己重启"）。
+vendor U-Boot 会用 60s 超时启动 `watchdog@d4014000` 并自己喂狗；`go`
+之后没人喂的话，60 秒后整机复位（没有 panic，看起来像"自己重启"）。
+
+**当前内核已经接管**：`platforms/k3-riscv64/platform.c` 在启动早期先喂
+一次，之后由 timer tick 每秒喂一次（限频 1s，硬件超时 60s）。正常启动
+**不需要**再在 U-Boot 里敲 `wdt stop`。
+
+只有用没有这段代码的**旧内核**时，才需要手动关：
 
 ```text
 wdt list
@@ -76,7 +81,7 @@ wdt dev <列出的设备名>
 wdt stop
 ```
 
-有两个看门狗（SoC + PMIC）时都要 stop。
+（SoC 的 `watchdog@d4014000` 和 PMIC 的看门狗如果都在，都要 stop。）
 
 ### 3.4 启动
 
@@ -117,15 +122,14 @@ go 0x140000000
 4. **`dw_uart_early_init()` 在 K3 上不写 IER/FCR**：写 FCR 的
    `CLEAR_XMIT` 会把 U-Boot 还没发完的 `## Starting application ...`
    和早期打点一起从 FIFO 清掉，串口会正好断在半行上。
-5. **看门狗**：见 3.3。后续可以在内核里做掉（启动时 stop，或定时喂），
-   这样就不用每次在 U-Boot 里敲命令。
+5. **看门狗**：内核已接管（`platform_watchdog_init()` + timer tick 里的
+   `platform_watchdog_kick()`），见 3.3；旧内核才需要手动 `wdt stop`。
 
 ## 5. 已知缺口 / 下一步
 
 1. **APLIC + IMSIC 外部中断**（`driver/irq/aia.c`）：接上 UART RX、
    SD、USB 中断。当前控制台轮询、rootfs 走 ramblk。
-2. **看门狗**：目前靠 U-Boot 侧 `wdt stop`，应移到内核（启动时关或定时喂）。
-3. **>2GiB DRAM**：`mem_layout.h` 的 RAM 窗口目前最多两条（2GiB）。
+2. **>2GiB DRAM**：`mem_layout.h` 的 RAM 窗口目前最多两条（2GiB）。
    要用满 8GiB，需要按 `PLATFORM_MEM_RAM_SIZE` 展开 N 条 1GiB 窗口。
 4. **Zicbom**：`-march=rv64gc` 没带 `_zicbom`，`rvplatform.h` 会退化成
    `RV_CMO_NONE`。SD/USB 这类 DMA 设备接上之前要补 `-march`。
