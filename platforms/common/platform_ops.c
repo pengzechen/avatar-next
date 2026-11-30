@@ -144,8 +144,22 @@ void platform_conf_init(void)
 
    必须在任何 KLOG_* 之前调用; 此时异常向量/中断控制器可以尚未初始化。
 */
+/* 平台看门狗钩子的默认实现：没有看门狗的平台直接跳过 */
+__attribute__((weak)) void platform_watchdog_init(void)
+{}
+
+__attribute__((weak)) void platform_watchdog_kick(void)
+{}
+
 void platform_early_init(void)
 {
+    /*
+       先喂一次狗再初始化串口：vendor U-Boot 可能已经拉起一个 60s 的
+       硬件看门狗，从 `go` 到这里只用掉几毫秒，但先喂一次最稳。
+       没有看门狗的平台是空操作。
+    */
+    platform_watchdog_init();
+
     /*
        最早的一步：串口驱动 probe。klog 依赖 uart_putchar，所以必须发生在
        任何 KLOG 之前。具体后端由 driver/ 的构建选择决定，这里不再知道

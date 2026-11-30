@@ -9,6 +9,7 @@
 
 #include "driver/time.h"
 #include "driver/irq.h"
+#include "platform/platform_ops.h" /* platform_watchdog_kick */
 #include "arch/riscv64/sysreg.h"
 #include "klog.h"
 #include "exception.h" /* trap_frame_t (handler 里读 sstatus) */
@@ -217,6 +218,9 @@ void timer_handler(void *frame)
     g_timer_stats.total_interrupts++;
     g_timer_stats.last_interrupt_time = timer_get_uptime_ms();
     g_timer_stats.total_seconds = g_uptime_seconds;
+
+    /* 平台看门狗喂狗（弱符号；没有平台的实现是空操作，K3 自己限频 1s） */
+    platform_watchdog_kick();
 
     /* 调度下一个tick */
     timer_schedule_next_tick();
