@@ -529,6 +529,16 @@ static const pseudo_node_t g_nodes[] = {
     { "/dev/rtctl", PSEUDO_CHR, MODE_CHRW, (10U << 8) | 201U, NULL, null_write, rtctl_dev_ioctl, NULL, NULL, NULL,
       NULL },
 
+#if defined(PLATFORM_K3)
+    /*
+       /dev/tcm：K3 TCM，3 MiB / 8×384 KiB。Phase 1 只做 info + mmap；
+       mmap 的特殊路径在 kernel/linux/mm/mmap.c（按 block 逐块映射，
+       因为 cluster1 的物理地址在 0x2000000，和 cluster0 不连续）。
+    */
+    { "/dev/tcm", PSEUDO_CHR, MODE_CHRW, (10U << 8) | 202U, NULL, null_write, tcm_dev_ioctl, NULL, NULL, NULL,
+      NULL },
+#endif
+
     /* ── /proc 条目 ────────────────────────────────────── */
     { "/proc/self/exe", PSEUDO_LNK, MODE_LNK, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/self/maps", PSEUDO_REG, MODE_REG, 0, maps_read, NULL, NULL, NULL, NULL, NULL, NULL },
