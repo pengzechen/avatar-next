@@ -126,6 +126,46 @@ static int rand_read(int nid, uint64_t off, void *buf, size_t len)
     return (int)len;
 }
 
+/*
+   /proc/self/auxv —— Linux 的 ELF auxv 二进制接口。
+
+   ncnn 在非 Android 平台上**不调用 getauxval()**，而是直接 fopen
+   /proc/self/auxv 扫 AT_HWCAP（见 ncnn/src/cpu.cpp
+   get_elf_hwcap_from_proc_self_auxv）。没有这个文件时 g_hwcaps=0，
+   cpu_support_riscv_v() 返回 false，cpu_riscv_vlenb() 返回 0，
+   RVV 卷积内核会拿 packn=0 继续算 —— 表现是 SIGSEGV @ Mat::fill。
+
+   K3 的 X100/A100 都有 V/F/D/C；A100 还多 IME，但 IME 没有对应的
+   HWCAP 位，这里不声明。
+*/
+static int auxv_read(int nid, uint64_t off, void *buf, size_t len)
+{
+    (void)nid;
+#if ARCH_RISCV64
+    /* Linux RISC-V: 每个 ISA 字母映射成 (1 << (letter - 'A')) */
+    const uint64_t hwcap = (1UL << ('i' - 'a')) | (1UL << ('m' - 'a')) |
+                           (1UL << ('a' - 'a')) | (1UL << ('f' - 'a')) |
+                           (1UL << ('d' - 'a')) | (1UL << ('c' - 'a')) |
+                           (1UL << ('v' - 'a'));
+#else
+    const uint64_t hwcap = 0;
+#endif
+    static const uint64_t auxv[] = {
+        6, 4096,      /* AT_PAGESZ */
+        17, 100,      /* AT_CLKTCK */
+        16, 0,        /* AT_HWCAP  (占位, 下面按架构替换) */
+        26, 0,        /* AT_HWCAP2 */
+        0, 0,         /* AT_NULL */
+    };
+    uint64_t tmp[sizeof(auxv) / sizeof(auxv[0])];
+
+    for (size_t i = 0; i < sizeof(auxv) / sizeof(auxv[0]); i++)
+        tmp[i] = auxv[i];
+    tmp[5] = hwcap;
+
+    return pfs_copy_out(off, buf, len, (const char *)tmp, sizeof(tmp));
+}
+
 /* /proc/self/maps — musl 启动时读取, 空文件即可 */
 static int maps_read(int nid, uint64_t off, void *buf, size_t len)
 {
@@ -492,6 +532,7 @@ static const pseudo_node_t g_nodes[] = {
     /* ── /proc 条目 ────────────────────────────────────── */
     { "/proc/self/exe", PSEUDO_LNK, MODE_LNK, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/self/maps", PSEUDO_REG, MODE_REG, 0, maps_read, NULL, NULL, NULL, NULL, NULL, NULL },
+    { "/proc/self/auxv", PSEUDO_REG, MODE_REG, 0, auxv_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/self/stat", PSEUDO_REG, MODE_REG, 0, stat_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/self/status", PSEUDO_REG, MODE_REG, 0, status_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/version", PSEUDO_REG, MODE_REG, 0, version_read, NULL, NULL, NULL, NULL, NULL, NULL },

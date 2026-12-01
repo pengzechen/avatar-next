@@ -130,8 +130,9 @@ pthread_create(&th, NULL, infer_worker, ...);
 ### 4.3 约束
 
 - **不要**给 VMM、KVM、依赖 H 扩展的线程标记 AI 类（它们必须在 X100）；
-- 内核目前**没有保存向量上下文**（trap frame 只保存 f0–f31），
-  用户态暂时不要用 RVV/IME；这是下一步的工作；
+- 向量上下文：**已在任务切换点保存/恢复 v0–v31**（`kernel/task/riscv64/vec*.{c,S}`），
+  所以 A100 上可以正常跑 ncnn 这类多线程 RVV 负载；但**信号处理帧仍不保存
+  向量状态**，信号 handler 里不要用 RVV。详见 [K3_YOLO.md](K3_YOLO.md) 第 5 节；
 - 没有跨类负载均衡：AI 类任务固定摊在 8–15，默认类不限制；
 - 标记是单向的（没有“取消 AI 类”的接口）。
 
@@ -160,8 +161,8 @@ for i in 1 2 3 4 5; do ls / > /dev/null; done
 1. **运行时迁移 / 跨类负载均衡**：当前只有 mark-then-spawn；如果将来要
    支持“运行中改类”，必须先解决 `on_cpu` 与 `wake_pending` 的锁竞争，
    不能简单改 `cpu_affinity`；
-2. **向量状态**：VLEN 256/1024 不同，trap frame 还没有 V 寄存器保存，
-   用户 RVV/IME 之前要补；
+2. **向量状态**：v0–v31 已在调度切换点保存/恢复；剩余缺口是信号帧
+   （`sigframe`/`ucontext`）和跨 VLEN 迁移，见 [K3_YOLO.md](K3_YOLO.md)；
 3. **A100 的 OPP/频率、TCM/DMA、IME、ORT EP**：都还没接入内核；
 4. **VMM 强制约束**：未来应在调度器里强制“VCPU 任务只能 X100”，
    而不是依赖用户态自觉；

@@ -911,6 +911,14 @@ void sched_schedule(void)
     /* 页表参数由架构决定(RISC-V 的首次用户进入/内核任务特例在 arch 实现里) */
     uint64_t **prev_pgd_save = arch_sched_prev_pgd_slot(prev);
     uint64_t *next_pgd_for_switch = arch_sched_next_pgd(next);
+#if ARCH_RISCV64
+    /*
+       向量上下文必须在切栈之前处理：save 读的是当前硬件里的 v0–v31，
+       load 之后到 arch_task_switch 之间内核不执行任何向量指令。
+       本核此时已关中断，不会被嵌套切换打断。
+    */
+    riscv_vec_switch(prev, next);
+#endif
     arch_task_switch(&prev->sp, switch_sp, prev_pgd_save, next_pgd_for_switch, &prev->switch_done);
 
     /* prev 被恢复后恢复其中断状态 */

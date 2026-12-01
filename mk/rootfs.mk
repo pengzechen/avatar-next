@@ -16,6 +16,15 @@ endif
 FAT_PART_MB      ?= 16
 ROOTFS_IMG       := $(BUILD_DIR)/rootfs$(if $(filter 1,$(ROOTFS_MBR)),-mbr,)-$(ARCH).img
 ROOTFS_STAGE     := $(BUILD_DIR)/rootfs-stage-$(ARCH)
+# ── AI rootfs（K3 YOLO）────────────────────────────────────────────────────────
+# AI_ROOTFS=1：跳过 LTP 与 guest 镜像（K3 上省 ~130 MiB），额外装
+# /bin/yolo-detect 和 /models/{*.param,*.bin,*.ppm}。构建/转换步骤见
+# docs/hetero/K3_YOLO.md。
+AI_ROOTFS        ?= 0
+YOLO_DETECT_BIN  ?= $(BUILD_DIR)/yolo-detect
+YOLO_MODEL_PARAM ?= $(abspath build/models/y8n.param)
+YOLO_MODEL_BIN   ?= $(abspath build/models/y8n.bin)
+YOLO_TEST_IMAGE  ?= $(abspath build/models/bus.ppm)
 
 LTP_BIN_DIR      := tests/ltp/bin/$(ARCH)
 LTP_BINS         := $(wildcard $(LTP_BIN_DIR)/*)
@@ -161,6 +170,11 @@ $(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs
 	 DMATEST_BIN="$(DMATEST_BIN)" \
 	 DRMTEST_BIN="$(DRMTEST_BIN)" \
 	 NGINX_BIN="$(NGINX_BIN)" \
+	 AI_ROOTFS="$(AI_ROOTFS)" \
+	 YOLO_DETECT_BIN="$(YOLO_DETECT_BIN)" \
+	 YOLO_MODEL_PARAM="$(YOLO_MODEL_PARAM)" \
+	 YOLO_MODEL_BIN="$(YOLO_MODEL_BIN)" \
+	 YOLO_TEST_IMAGE="$(YOLO_TEST_IMAGE)" \
 	 RISCV_GUEST_SMP_DTBS="$(RISCV_GUEST_SMP_DTBS)" \
 	 GUEST_LINUX_DTB_SRC="$(GUEST_LINUX_DTB_SRC)" \
 	 GUEST_LINUX_BASE_DTB_SRC="$(GUEST_LINUX_BASE_DTB_SRC)" \

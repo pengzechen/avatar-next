@@ -116,16 +116,13 @@ void cpu_init_bsp(void)
     */
     c->hw_id = arch_cpu_bsp_hw_id();
     c->has_h = true;
-#if defined(PLATFORM_K3)
-    {
-        uint64_t ss, vb = 0;
-
-        __asm__ volatile("csrr %0, sstatus" : "=r"(ss));
-        ss = (ss & ~(3UL << 9)) | (1UL << 9);
-        __asm__ volatile("csrw sstatus, %0" ::"r"(ss));
-        __asm__ volatile("csrr %0, 0xc22" : "=r"(vb));
-        c->vlenb = vb;
-    }
+#if ARCH_RISCV64
+    /*
+       运行时探测 V：有 V 的核（K3 的 X100/A100、带 v=true 的 QEMU）打开
+       sstatus.VS 并记录 vlenb；没有 V 的核（SG2002/C906）返回 0，
+       后续向量上下文代码全部跳过。
+    */
+    c->vlenb = riscv_vec_probe();
 #endif
     c->current_task = NULL;
     c->idle_task = NULL;
