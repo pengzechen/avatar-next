@@ -1525,34 +1525,71 @@ void syscall_handler(trap_frame_t *frame)
         break;
     }
 
-    case 123:   /* riscv64/aarch64 __NR_sched_setaffinity */
-    case 122: { /* riscv64/aarch64 __NR_sched_getaffinity */
-        /*
-           用户态 runtime（ncnn / ORT EP / libstdc++）会用它算 CPU 数并给
-           线程挑核。以前这里一律返回 {0}，等于告诉运行时“只有 1 颗核”，
-           std::thread::hardware_concurrency() 会退化成 1。
+    /*
+       riscv64 的编号（aarch64 相同）：
+         122 = sched_setaffinity
+         123 = sched_getaffinity
 
-           按执行类返回掩码：K3（16 核）上 class 0 -> 0..7、class 1 -> 8..15；
-           其它平台/核数不足 16 时返回全部在线核。setaffinity 仍然不做
-           运行时迁移（见 docs/hetero/K3_EXEC_CLASS.md），只校验并返回 0。
-        */
+       之前这两个写反了：用户态调 setaffinity 实际走到 getaffinity，
+       把 128 字节掩码写进 cpu_set_t 并返回 len=128；tcm-probe 里
+       看到的 "pin failed rc=128 errno=0" 就是这个。这里一并修正，
+       并让 setaffinity 真正记录目标核（调度器在任务阻塞/唤醒时按
+       cpu_affinity 入队；用户态再 sleep 一下即可完成迁移）。
+    */
+    case 122:   /* __NR_sched_setaffinity */
+    case 123: { /* __NR_sched_getaffinity */
         uint64_t len = regs[1];
         uint8_t *umask = (uint8_t *)regs[2];
 
-        if (syscall_num == 123) {
+        if (syscall_num == 122) {
             uint8_t tmp[128];
 
-            if (!umask && len > 0) {
-                regs[0] = (uint64_t)(int64_t)-EFAULT;
+            if (!current || !umask || len == 0) {
+                regs[0] = (uint64_t)(int64_t)-EINVAL;
                 break;
             }
             if (len > sizeof(tmp))
                 len = sizeof(tmp);
-            if (len > 0 && copy_from_user_bytes(tmp, umask, len) < 0) {
+            /* 签名是 (usrc, kdst, len)：用户掩码 -> 内核栈。 */
+            if (copy_from_user_bytes(umask, tmp, len) < 0) {
                 regs[0] = (uint64_t)(int64_t)-EFAULT;
                 break;
             }
-            /* 执行类模型不做运行中迁移；接受请求但保持创建时选好的核 */
+
+            uint32_t target = UINT32_MAX;
+            uint64_t mask = 0;
+
+            for (uint32_t c = 0; c < len * 8U; c++) {
+                if ((tmp[c / 8] & (uint8_t)(1u << (c % 8))) == 0)
+                    continue;
+                if (target == UINT32_MAX)
+                    target = c;
+                if (c < 64)
+                    mask |= (1ULL << c);
+            }
+
+            if (target == UINT32_MAX || target >= g_num_cpus) {
+                regs[0] = (uint64_t)(int64_t)-EINVAL;
+                break;
+            }
+
+            /* 执行类隔离：class 0 只能 0–7，class 1 只能 8–15 */
+            if (g_num_cpus >= 16) {
+                if (current->exec_class == 1) {
+                    if (target < 8 || target > 15) {
+                        regs[0] = (uint64_t)(int64_t)-EINVAL;
+                        break;
+                    }
+                } else {
+                    if (target > 7) {
+                        regs[0] = (uint64_t)(int64_t)-EINVAL;
+                        break;
+                    }
+                }
+            }
+
+            current->cpu_affinity = target;
+            current->affinity_mask = mask;
             regs[0] = 0;
             break;
         }
