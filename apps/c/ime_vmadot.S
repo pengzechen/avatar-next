@@ -73,3 +73,117 @@ ime_vmadot_tile_a100:
     .word   0x02066027              /* vse32.v v0, (a2) */
     ret
     .size ime_vmadot_tile_a100, .-ime_vmadot_tile_a100
+
+/*
+   Bench loops：连续处理 ntiles 个已打包的 tile。
+   x100: A/B 32B/tile, C 64B/tile, 128 MAC/tile
+   a100: A/B 128B/tile, C 256B/tile, 1024 MAC/tile
+*/
+    .align 3
+    .globl ime_tile_loop_x100
+    .type ime_tile_loop_x100, @function
+ime_tile_loop_x100:
+    beqz    a3, 2f
+1:
+    li      t0, 16
+    .word   0x0d12f357              /* vsetvli e32,m2 */
+    .word   0x2e000057              /* vxor.vv v0,v0,v0 */
+    li      t0, 32
+    .word   0x0c02f357              /* vsetvli e8,m1 */
+    .word   0x02050107              /* vle8.v v2,(a0) */
+    .word   0x02058207              /* vle8.v v4,(a1) */
+    .word   0xe241302b              /* vmadot v0,v2,v4 */
+    li      t0, 16
+    .word   0x0d12f357              /* vsetvli e32,m2 */
+    .word   0x02066027              /* vse32.v v0,(a2) */
+    addi    a0, a0, 32
+    addi    a1, a1, 32
+    addi    a2, a2, 64
+    addi    a3, a3, -1
+    bnez    a3, 1b
+2:
+    ret
+    .size ime_tile_loop_x100, .-ime_tile_loop_x100
+
+    .align 3
+    .globl ime_tile_loop_a100
+    .type ime_tile_loop_a100, @function
+ime_tile_loop_a100:
+    beqz    a3, 4f
+3:
+    li      t0, 64
+    .word   0x0d12f357              /* vsetvli e32,m2 */
+    .word   0x2e000057              /* vxor.vv v0,v0,v0 */
+    li      t0, 128
+    .word   0x0c02f357              /* vsetvli e8,m1 */
+    .word   0x02050107              /* vle8.v v2,(a0) */
+    .word   0x02058207              /* vle8.v v4,(a1) */
+    .word   0xe241302b              /* vmadot v0,v2,v4 */
+    li      t0, 64
+    .word   0x0d12f357              /* vsetvli e32,m2 */
+    .word   0x02066027              /* vse32.v v0,(a2) */
+    addi    a0, a0, 128
+    addi    a1, a1, 128
+    addi    a2, a2, 256
+    addi    a3, a3, -1
+    bnez    a3, 3b
+4:
+    ret
+    .size ime_tile_loop_a100, .-ime_tile_loop_a100
+
+/*
+   GEMM 单输出 tile 的 K 累加内核：
+   一个输出 tile 只清一次 v0/v1、循环 K 个 tile 做 vmadot、最后写一次 C。
+   A/B 是预打包的 ktiles 个连续 tile。
+   x100: A/B 32B, C 64B, K tile 8
+   a100: A/B 128B, C 256B, K tile 16
+*/
+    .align 3
+    .globl ime_gemm_tile_x100
+    .type ime_gemm_tile_x100, @function
+ime_gemm_tile_x100:
+    li      t0, 16
+    .word   0x0d12f357              /* vsetvli e32,m2 */
+    .word   0x2e000057              /* vxor.vv v0,v0,v0 */
+    li      t0, 32
+    .word   0x0c02f357              /* vsetvli e8,m1 */
+    beqz    a3, 2f
+1:
+    .word   0x02050107              /* vle8.v v2,(a0) */
+    .word   0x02058207              /* vle8.v v4,(a1) */
+    .word   0xe241302b              /* vmadot */
+    addi    a0, a0, 32
+    addi    a1, a1, 32
+    addi    a3, a3, -1
+    bnez    a3, 1b
+2:
+    li      t0, 16
+    .word   0x0d12f357              /* vsetvli e32,m2 */
+    .word   0x02066027              /* vse32.v v0,(a2) */
+    ret
+    .size ime_gemm_tile_x100, .-ime_gemm_tile_x100
+
+    .align 3
+    .globl ime_gemm_tile_a100
+    .type ime_gemm_tile_a100, @function
+ime_gemm_tile_a100:
+    li      t0, 64
+    .word   0x0d12f357              /* vsetvli e32,m2 */
+    .word   0x2e000057              /* vxor.vv v0,v0,v0 */
+    li      t0, 128
+    .word   0x0c02f357              /* vsetvli e8,m1 */
+    beqz    a3, 4f
+3:
+    .word   0x02050107              /* vle8.v v2,(a0) */
+    .word   0x02058207              /* vle8.v v4,(a1) */
+    .word   0xe241302b              /* vmadot */
+    addi    a0, a0, 128
+    addi    a1, a1, 128
+    addi    a3, a3, -1
+    bnez    a3, 3b
+4:
+    li      t0, 64
+    .word   0x0d12f357              /* vsetvli e32,m2 */
+    .word   0x02066027              /* vse32.v v0,(a2) */
+    ret
+    .size ime_gemm_tile_a100, .-ime_gemm_tile_a100
