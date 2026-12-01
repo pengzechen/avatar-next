@@ -164,3 +164,17 @@ ime-conv1x1 1
 - pack 从 0.913 降到 0.05 ms（并行 max），达标；
 - kernel 从 39 单核到 243–246（8 线程），接近 250 目标；
 - 细节与踩坑见 [K3_IME_PITFALLS.md](K3_IME_PITFALLS.md) §10。
+
+---
+
+## 10. ncnn 1×1 IME 整网结果（2026-12-02）
+
+`y8n-ime.param`：24 个 1×1 Convolution 换成 ConvolutionIME，
+39 个 3×3 保持 ncnn；X100，单线程。
+
+```text
+baseline A100 ncnn fp32 : 1975 ms / 0.51 FPS
+1x1 IME X100 single     :  505 ms / 1.98 FPS  (约 4x)
+```
+
+检测框基本一致（person 0.879/0.878/0.849、bus 0.840）。

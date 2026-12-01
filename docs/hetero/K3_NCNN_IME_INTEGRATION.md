@@ -193,3 +193,35 @@ patch 由 `git format-patch` 生成，构建脚本在 pinned checkout 上应用�
 ncnn 的 persistent worker 生命周期不能靠 `_exit` 规避，需在接 ncnn 前
 把这两个内核问题修掉，或至少让 worker 池只创建一次、不在每个模型
 forward 后销毁。
+
+---
+
+## 11. 第一版实机结果（2026-12-02）
+
+```text
+/bin/yolo-ime /models/y8n-ime.param /models/y8n.bin /models/bus.ppm 1 1
+
+yolo: IME model, stay on X100
+yolo: IME mode (ConvolutionIME), X100
+yolo: warmup 0 550.01 ms
+yolo: warmup 1 513.52 ms
+yolo: iter 0 505.31 ms fps=1.98 objects=5
+yolo: person 0.879 [109 235 115 301]
+yolo: person 0.878 [211 241 71 265]
+yolo: person 0.849 [477 223 83 298]
+yolo: bus    0.840 [97 135 452 322]
+yolo: person 0.321 [79 327 36 185]
+```
+
+对照基线：A100 + ncnn fp32 单线程 **1975 ms / 0.51 FPS**。
+第一版 1×1 IME（24/63 层，单线程，3×3 仍走 ncnn X100）已经到
+**505 ms / 1.98 FPS**，约 **4×**；检测框和原模型基本一致
+（1–2 px 偏差来自层内 int8 量化）。
+
+## 12. 下一步
+
+1. **profile**：24 个 1×1 IME 层 vs 39 个 3×3 ncnn 层各占多少；
+2. **8 个 X100 persistent worker** 接进 `ConvolutionIME`；
+3. **3×3 IME**（4×8×4 的 slide 变体或 im2col+GEMM）；
+4. 量化校准/精度（当前是 per-tensor 输入 + per-channel 权重，无校准集）；
+5. 内核侧两个已知问题（pthread 退出、匿名 mmap）在 ncnn 多线程前处理。

@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include "net.h"
+#include "convolution_ime.h"
 
 #define YOLO_INPUT 640
 #define MAX_OBJECTS 256
@@ -368,6 +369,16 @@ static void *worker(void *arg)
     ncnn::Net net;
     net.opt.num_threads = j->threads;
     net.opt.use_vulkan_compute = false;
+
+    const bool use_ime = strstr(j->param_path, "ime") != NULL;
+    if (use_ime) {
+        net.opt.use_packing_layout = false;
+        if (net.register_custom_layer("ConvolutionIME", ConvolutionIME_create) != 0) {
+            printf("yolo: register ConvolutionIME failed\n");
+            return NULL;
+        }
+        printf("yolo: IME mode (ConvolutionIME), X100\n");
+    }
     net.opt.use_fp16_packed = false;
     net.opt.use_fp16_storage = false;
     net.opt.use_fp16_arithmetic = false;
@@ -447,10 +458,14 @@ int main(int argc, char **argv)
     j.nms_threshold = 0.45f;
 
     printf("yolo: main cpu=%d, marking AI...\n", cur_cpu());
-    if (mark_ai() != 0) {
-        printf("yolo: WARN /proc/set_ai_thread failed, running on X100\n");
+    if (strstr(j.param_path, "ime") == NULL) {
+        if (mark_ai() != 0) {
+            printf("yolo: WARN /proc/set_ai_thread failed, running on X100\n");
+        } else {
+            printf("yolo: marked AI class (children -> A100 8..15)\n");
+        }
     } else {
-        printf("yolo: marked AI class (children -> A100 8..15)\n");
+        printf("yolo: IME model, stay on X100\n");
     }
 
     if (ppm_read(argv[3], &j.img) != 0)
