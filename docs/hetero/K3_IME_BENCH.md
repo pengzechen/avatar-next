@@ -116,3 +116,30 @@ ime-gemm a100 8
 - [K3_IME_PITFALLS.md](K3_IME_PITFALLS.md)
 - [K3_TCM_IME_PLAN.md](K3_TCM_IME_PLAN.md)
 - [SpacemiT 官方 IME 文档](https://github.com/spacemit-com/docs-ai/blob/main/en/architecture/ime_extension.md)
+
+---
+
+## 8. 1×1 conv 原型（2026-12-02）
+
+`ime-conv1x1`：W[64][64] × X[64][4096]，int8，X100 4×8×4。
+
+```text
+ime-conv1x1: correctness PASS (0 mismatches)
+ime-conv1x1: pack 0.913 ms  (A+B 260.0 KiB, 0.3 GB/s)
+ime-conv1x1: kernel 0.425 ms  39.45 GOPS
+```
+
+- 映射：A = W[4][8]，B = X^T[4 空间][8 通道]，C = 4×4 int32；
+- correctness 与标量参考 0 mismatch；
+- kernel 39.45 GOPS，和 GEMM 单核 44.8 同量级；
+- **pack 是下一个瓶颈**：260 KiB 用 0.913 ms，只有 0.3 GB/s。
+
+pack 慢的原因不是算术，而是 **NCHW 布局**：
+
+- 当前按 `jt`（4 个空间点）外层循环，每个 tile 从 8 个通道各读 4 字节；
+- 每个通道地址相隔 N=4096，8 次读落在 8 条不同 cache line；
+- 一个 32 B 的 B tile 实际拉进 ~512 B，放大 16×。
+
+下一步 pack 必须按 **空间 block** 重排（例如一次 16/32 个空间点），
+让每个通道的 cache line 被多个 tile 复用；否则 ncnn 的 1×1 层会被
+pack 吃掉，而不是 IME。
