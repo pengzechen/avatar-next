@@ -143,3 +143,24 @@ pack 慢的原因不是算术，而是 **NCHW 布局**：
 下一步 pack 必须按 **空间 block** 重排（例如一次 16/32 个空间点），
 让每个通道的 cache line 被多个 tile 复用；否则 ncnn 的 1×1 层会被
 pack 吃掉，而不是 IME。
+
+---
+
+## 9. 1×1 conv 最终稳定结果（2026-12-02）
+
+```text
+ime-conv1x1 8（连续 3 次）
+  correctness cpu=0 PASS
+  pack（并行 max）    0.044–0.051 ms
+  kernel wall         0.068–0.069 ms
+  kernel total        243.0–245.8 GOPS
+  layer pack+kernel   0.112–0.120 ms
+
+ime-conv1x1 1
+  kernel 39.0 GOPS
+  pack   0.243 ms
+```
+
+- pack 从 0.913 降到 0.05 ms（并行 max），达标；
+- kernel 从 39 单核到 243–246（8 线程），接近 250 目标；
+- 细节与踩坑见 [K3_IME_PITFALLS.md](K3_IME_PITFALLS.md) §10。

@@ -187,3 +187,11 @@ ime_gemm_tile_a100:
     .word   0x02066027              /* vse32.v v0,(a2) */
     ret
     .size ime_gemm_tile_a100, .-ime_gemm_tile_a100
+
+    .align 3
+    .globl ime_vstart_zero
+    .type ime_vstart_zero, @function
+ime_vstart_zero:
+    .word   0x00801073              /* csrw vstart, zero */
+    ret
+    .size ime_vstart_zero, .-ime_vstart_zero

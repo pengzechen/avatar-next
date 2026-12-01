@@ -247,3 +247,152 @@ ime-test: a100 cpu=8 PASS (0/64 mismatches)
 - [SpacemiT 官方 IME 文档](https://github.com/spacemit-com/docs-ai/blob/main/en/architecture/ime_extension.md)
 - [SpacemiT IME spec](https://github.com/spacemit-com/riscv-ime-extension-spec)
 - [K3_TCM_IME_PLAN.md](K3_TCM_IME_PLAN.md)
+
+---
+
+## 10. 1×1 conv benchmark 的坑（2026-12-02）
+
+### 坑 10：总 GOPS 公式把 worker 数乘错
+
+`ime-conv1x1` 最初按 `it` 切分，每个 worker 只做 1/8 的 tile，但 total 用了：
+
+```text
+macs * ok / wall
+```
+
+于是打印出 **976 GOPS**。实际每个 worker 只算了一部分，正确是
+`macs / wall`（全部 worker 合起来覆盖完整矩阵），第一次修正后是 **122.6**。
+
+### 坑 11：按输出通道切分导致 B 被 8 个 worker 各读一遍
+
+按 `it` 切分时，每个 worker 为了自己的输出通道，都要读**全部 B（输入）**：
+
+```text
+8 个 worker × 256 KiB B = 2 MiB 重复读
+```
+
+改为按**空间 `jt` 切分**：
+
+- 每个 worker 只读自己那 128 个 jt 的 B（32 KiB）；
+- A（权重）只有 4 KiB，共享；
+- 总 B 读从 8× 降到 1×；
+- 内核从 122 提到 **189**，main-as-worker 后到 **235**。
+
+### 坑 12：main + 8 worker = 9 个线程抢 8 个核
+
+一开始 main 只负责 barrier，创建 8 个 worker（cpu0–7）。
+但 main 也在 X100 上自旋，和 worker0 抢 CPU0：
+
+```text
+per-worker 0.055 ms，wall 0.088 ms
+```
+
+改成 **7 个 helper + main 自己算 jt[0,128)** 后：
+
+```text
+wall 0.071 ms → 235 GOPS
+```
+
+### 坑 13：NCHW pack B 的 cache line 放大
+
+最初每 4 个空间点一个 tile，每个 tile 从 8 个通道各读 4 字节，
+8 次读落在 8 条不同 cache line：
+
+```text
+32 B 的 B tile 实际拉进 ~512 B，放大 16×
+260 KiB pack 用 0.913 ms，0.3 GB/s
+```
+
+优化：
+
+1. 按 64 个空间 tile 一块处理，每个通道读 256 B；
+2. 每个通道一次 32-bit load，拼 4 个 uint64 写 B；
+3. pack 按 worker 的 jt 范围并行。
+
+结果：
+
+```text
+0.913 → 0.504 → 0.240 → 0.044–0.051 ms（并行 max）
+5–6 GB/s
+```
+
+### 坑 14：`csrw vstart, zero` 放进 per-tile 热路径
+
+为了修“第二次运行 correctness 失败”，在每个 `ime_gemm_tile_x100`
+入口加了：
+
+```text
+csrw vstart, zero
+```
+
+但它是**每个输出 tile 调一次**，8 线程每 worker 约 2000 次，CSR 写 +
+序列化把 kernel 从 0.055 拖到 0.080 ms。
+
+改为：
+
+- 新增 `ime_vstart_zero()`；
+- 只在每个 worker 的 `run_ime_jt_range` 开头调用一次；
+- per-tile 里不再写 vstart。
+
+correctness 保持 PASS，kernel 回到 0.054–0.057 ms/worker。
+
+### 坑 15：8 线程 bench 结束后 `pc=0 / ra=0` SIGSEGV
+
+现象：
+
+```text
+pc=0x0 ra=0x0 sp=0x6ffff940
+...
+nanosleep / 一堆 sched_yield / SIGSEGV
+```
+
+发生在 bench 打印完之后，**不是 IME 计算错**。
+高度怀疑内核 pthread 退出/栈复用路径：`pthread_join` 或 libc 线程清理
+时返回地址被清成 0。
+
+临时规避：
+
+- helper 线程 `pthread_detach`，不再 join；
+- bench 打印完直接 `_exit(0)`，不返回 libc 清理；
+- 进程由 `exit_group` 收尾。
+
+**这是 workaround，不是修复**。长期要做 ncnn persistent worker，就必须
+单独查内核线程退出/栈复用路径。
+
+### 坑 16：匿名 mmap 并发竞态
+
+两个线程同时 `mmap` 匿名区会拿到同一个 VA：
+
+```text
+[mmap] anon non-fixed overlaps existing PTE
+```
+
+bench 已改为**主线程预分配所有缓冲**绕开；ncnn 多线程 `malloc` 前必须
+修内核的 `mmap_next` 原子预约。
+
+---
+
+## 11. 当前稳定结果（2026-12-02）
+
+连续 3 次 `ime-conv1x1 8`：
+
+```text
+correctness cpu=0 PASS
+pack（并行 max）   0.044–0.051 ms
+kernel wall        0.068–0.069 ms
+kernel total       243.0–245.8 GOPS
+layer（pack+kernel）0.112–0.120 ms
+```
+
+单线程：
+
+```text
+kernel 39.0 GOPS
+pack   0.243 ms
+```
+
+结论：
+
+- pack 目标 <0.1 ms 已达成（并行 max）；
+- kernel 目标 250–300 GOPS，当前 243–246，差 2–3%；
+- 1×1 conv 的 layout/kernel/并行/pack 已足以进 ncnn custom layer。
