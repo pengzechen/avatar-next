@@ -91,8 +91,23 @@ uint64_t arch_cpu_bsp_hw_id(void)
 void cpu_secondary_bootstrap(uint32_t cpu_id)
 {
     cpu_t *c = &g_cpus[cpu_id];
+    uint64_t vlenb = 0;
 
     arch_cpu_self_set(c);
+
+    /* 汇编里的 hstatus 保护读这个数组 */
+    g_cpu_has_h[cpu_id] = c->has_h ? 1U : 0U;
+
+#if ARCH_RISCV64
+    /*
+       运行时探测 V（K3 有；带 v=true 的 QEMU 有；SG2002/C906 没有）。
+       probe 会先把 sstatus.VS 置 Initial，用户态向量指令才不会非法。
+    */
+    vlenb = riscv_vec_probe();
+    c->vlenb = vlenb;
+#endif
+    KLOG_INFO("[cpu] cpu%u hart=%llu has_h=%u vlenb=%llu\n", (unsigned)cpu_id, (unsigned long long)c->hw_id,
+              (unsigned)c->has_h, (unsigned long long)vlenb);
     CSR_SET(sstatus, 1UL << 18); /* SUM */
     WRITE_STVEC((uint64_t)trap_vector);
 
@@ -130,13 +145,24 @@ void cpu_bring_up_all(void)
 
     for (uint32_t i = 1; i < CONFIG_SMP_CPUS && i < AVATAR_MAX_CPUS; i++) {
         cpu_t *c = &g_cpus[i];
-        uint64_t hartid = i - 1U;
+        uint64_t hartid;
+#if defined(PLATFORM_K3)
+        /* K3：cpu_id 与 hartid 恒等（0–7 = X100，8–15 = A100） */
+        hartid = i;
+#else
+        hartid = i - 1U;
         if (hartid == riscv64_boot_hartid)
             hartid = CONFIG_SMP_CPUS - 1U;
+#endif
 
         memset(c, 0, sizeof(*c));
         c->cpu_id = i;
         c->hw_id = hartid;
+#if defined(PLATFORM_K3)
+        c->has_h = (hartid < 8U); /* A100 没有 H 扩展 */
+#else
+        c->has_h = true;
+#endif
         c->online = false;
         sched_rq_init(c);
         spinlock_irq_init(&c->rq_lock);

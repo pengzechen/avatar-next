@@ -80,6 +80,12 @@ typedef enum {
 #define TASK_STACK_MAGIC 0xA5u
 #define TASK_NAME_LEN    16u  /* 任务名最大长度(含 NUL) */
 #define TASK_MAX         64u  /* 最大并发任务数(不含 idle) */
+/*
+   每任务 RVV 上下文缓冲区：32 个向量寄存器（K3 A100 VLEN=1024 = 128 字节/个）
+   + 64 字节元数据（vlenb/vtype/vl/vstart/vcsr）。布局由
+   kernel/task/riscv64/vec.S 固定，别只改这里。
+*/
+#define TASK_VEC_STATE_BYTES 4160u
 #define TASK_CWD_LEN     128u /* 当前工作目录最大长度 */
 #define TASK_EXE_LEN     128u /* 可执行文件路径最大长度 */
 #define TASK_MAX_FD      256u /* 每进程最大文件描述符数 */
@@ -233,6 +239,26 @@ typedef struct task {
     int exit_status;        /* 退出状态(wait4 使用) */
     int exit_signal;        /* 被信号杀死时的信号号(0=正常退出) */
     uint32_t wait_pid;      /* 等待的子进程 PID(-1=任意) */
+
+    /*
+       执行类：0 = 默认（K3 上 = X100 0–7），1 = A100（8–15）。
+       调度器只在入队/唤醒时按它选核，**不迁移正在运行的任务**；
+       用户态通过 /proc/set_ai_thread 写入（vendor HMP 同名接口）。
+    */
+    uint8_t exec_class;
+
+    /* idle 任务：绑定本核，绝不参与执行类选核（否则会把 idle 挪走） */
+    bool is_idle;
+
+    /*
+       RVV 用户态上下文（riscv64；其它架构 vec_state 恒为 NULL）。
+       vec_state 指向 task.c 里的静态池，按 TCB 槽位分配；vec_len 是保存
+       时的 vlenb，vec_valid=1 表示缓冲区里有一份可恢复的寄存器快照。
+       只有 TASK_DOMAIN_USER 任务参与保存/恢复，内核线程不碰向量。
+    */
+    void *vec_state;    /* TASK_VEC_STATE_BYTES 字节，64 字节对齐 */
+    uint32_t vec_len;   /* 保存时的 vlenb（0 = 从未保存） */
+    uint8_t vec_valid;  /* 1 = vec_state 里有有效快照 */
 
     /* === 大数组/冷数据：放到结构体尾部，别挤占热区 === */
     uint32_t groups[TASK_GROUPS_MAX];       /* 附加组列表(getgroups/setgroups) */
@@ -503,6 +529,19 @@ uint32_t task_alloc_id(void);
    task_current - 返回当前正在运行的任务指针
 */
 task_t *task_current(void);
+
+#if ARCH_RISCV64
+/*
+   RISC-V 向量（RVV）上下文，实现见 kernel/task/riscv64/vec.c
+
+   riscv_vec_probe() 在 BSP/次级核初始化时调用：打开 sstatus.VS 并返回
+   vlenb（0 = 本核没有 V）。riscv_vec_switch() 只在 sched_schedule() 的
+   切换点调用；riscv_vec_reset() 给 execve 成功后清空旧映像的向量状态。
+*/
+uint64_t riscv_vec_probe(void);
+void riscv_vec_switch(task_t *prev, task_t *next);
+void riscv_vec_reset(void);
+#endif
 
 /*
    task_block - 阻塞当前任务

@@ -23,16 +23,17 @@
 #include "string.h"
 #include "mm/pmm.h"
 #include "task/task.h"
-#include "driver/dma_buf.h"      /* dma_heap_dev_ioctl / dma_buf_present */
-#include "driver/ion.h"          /* ion_present */
-#include "driver/tpu.h"          /* tpu_present */
-#include "driver/npu.h"          /* npu_present */
-#include "task/cpu.h"            /* g_cpus / g_num_cpus / AVATAR_MAX_CPUS(/proc/uptime 的 idle 列) */
-#include "rt/rt_latency.h"       /* /proc/rtstat：R0 延迟统计 */
-#include "driver/time.h"         /* timer_get_ns / TIMER_FREQUENCY_HZ */
-#include "linux/io/epoll.h"      /* EPOLLIN/EPOLLOUT：pseudo_poll 的兜底返回值 */
-#include "linux/syscall_trace.h" /* /proc/syscalls */
-#include "debug/backtrace.h"     /* /proc/backtrace */
+#include "driver/dma_buf.h" /* dma_heap_dev_ioctl / dma_buf_present */
+#include "driver/ion.h"     /* ion_present */
+#include "driver/tpu.h"     /* tpu_present */
+#include "driver/npu.h"     /* npu_present */
+#include "task/cpu.h"
+#include "arg.h" /* va_list（/proc/cpuinfo 的 per-CPU 格式化） */ /* g_cpus / g_num_cpus / AVATAR_MAX_CPUS(/proc/uptime 的 idle 列) */
+#include "rt/rt_latency.h"                                        /* /proc/rtstat：R0 延迟统计 */
+#include "driver/time.h"                                          /* timer_get_ns / TIMER_FREQUENCY_HZ */
+#include "linux/io/epoll.h"                                       /* EPOLLIN/EPOLLOUT：pseudo_poll 的兜底返回值 */
+#include "linux/syscall_trace.h"                                  /* /proc/syscalls */
+#include "debug/backtrace.h"                                      /* /proc/backtrace */
 
 /* ── Urandom LFSR ─────────────────────────────────────────────── */
 static uint64_t g_lfsr = 0xDEADBEEFCAFEBABEULL;
@@ -123,6 +124,46 @@ static int rand_read(int nid, uint64_t off, void *buf, size_t len)
     for (size_t i = 0; i < len; i++)
         dst[i] = lfsr_byte();
     return (int)len;
+}
+
+/*
+   /proc/self/auxv —— Linux 的 ELF auxv 二进制接口。
+
+   ncnn 在非 Android 平台上**不调用 getauxval()**，而是直接 fopen
+   /proc/self/auxv 扫 AT_HWCAP（见 ncnn/src/cpu.cpp
+   get_elf_hwcap_from_proc_self_auxv）。没有这个文件时 g_hwcaps=0，
+   cpu_support_riscv_v() 返回 false，cpu_riscv_vlenb() 返回 0，
+   RVV 卷积内核会拿 packn=0 继续算 —— 表现是 SIGSEGV @ Mat::fill。
+
+   K3 的 X100/A100 都有 V/F/D/C；A100 还多 IME，但 IME 没有对应的
+   HWCAP 位，这里不声明。
+*/
+static int auxv_read(int nid, uint64_t off, void *buf, size_t len)
+{
+    (void)nid;
+#if ARCH_RISCV64
+    /* Linux RISC-V: 每个 ISA 字母映射成 (1 << (letter - 'A')) */
+    const uint64_t hwcap = (1UL << ('i' - 'a')) | (1UL << ('m' - 'a')) |
+                           (1UL << ('a' - 'a')) | (1UL << ('f' - 'a')) |
+                           (1UL << ('d' - 'a')) | (1UL << ('c' - 'a')) |
+                           (1UL << ('v' - 'a'));
+#else
+    const uint64_t hwcap = 0;
+#endif
+    static const uint64_t auxv[] = {
+        6, 4096,      /* AT_PAGESZ */
+        17, 100,      /* AT_CLKTCK */
+        16, 0,        /* AT_HWCAP  (占位, 下面按架构替换) */
+        26, 0,        /* AT_HWCAP2 */
+        0, 0,         /* AT_NULL */
+    };
+    uint64_t tmp[sizeof(auxv) / sizeof(auxv[0])];
+
+    for (size_t i = 0; i < sizeof(auxv) / sizeof(auxv[0]); i++)
+        tmp[i] = auxv[i];
+    tmp[5] = hwcap;
+
+    return pfs_copy_out(off, buf, len, (const char *)tmp, sizeof(tmp));
 }
 
 /* /proc/self/maps — musl 启动时读取, 空文件即可 */
@@ -289,21 +330,61 @@ static int meminfo_read(int nid, uint64_t off, void *buf, size_t len)
     return pfs_copy_out(off, buf, len, tmp, pos);
 }
 
+/* /proc/set_ai_thread：把当前任务标记为 A100 执行类（vendor HMP 同名接口） */
+static int set_ai_thread_write(int nid, const void *buf, size_t len)
+{
+    (void)nid;
+    (void)buf;
+
+    task_t *t = task_current();
+
+    if (t)
+        t->exec_class = 1;
+    return (int)len;
+}
+
 /* /proc/cpuinfo */
+extern int my_vsnprintf(char *buf, int size, const char *fmt, va_list va);
+
+static int cpuinfo_snprintf(char *buf, int size, const char *fmt, ...)
+{
+    va_list va;
+    int r;
+
+    va_start(va, fmt);
+    r = my_vsnprintf(buf, size, fmt, va);
+    va_end(va);
+    return r;
+}
+
 static int cpuinfo_read(int nid, uint64_t off, void *buf, size_t len)
 {
     (void)nid;
-    char tmp[512];
-    size_t pos = 0;
-    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "processor\t: 0\nBogoMIPS\t: 100.00\n");
+    char tmp[1600];
+    int pos = 0;
+
 #if ARCH_AARCH64
-    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "CPU architecture: AArch64\nHardware\t: ARM Cortex-A\n");
+    pos += pfs_puts(tmp, (size_t)pos, sizeof(tmp), "CPU architecture: AArch64\nHardware\t: ARM Cortex-A\n\n");
 #elif ARCH_RISCV64
-    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "CPU architecture: riscv64\nHardware\t: RISC-V\n");
+    pos += pfs_puts(tmp, (size_t)pos, sizeof(tmp), "CPU architecture: riscv64\nHardware\t: RISC-V\n\n");
 #else
-    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "CPU architecture: x86_64\nHardware\t: x86_64\n");
+    pos += pfs_puts(tmp, (size_t)pos, sizeof(tmp), "CPU architecture: x86_64\nHardware\t: x86_64\n\n");
 #endif
-    return pfs_copy_out(off, buf, len, tmp, pos);
+
+    for (uint32_t i = 0; i < g_num_cpus && pos < (int)sizeof(tmp) - 1; i++) {
+        cpu_t *c = &g_cpus[i];
+#if defined(PLATFORM_K3)
+        const char *cls = c->has_h ? "x100" : "a100";
+#else
+        const char *cls = "generic";
+#endif
+        pos += cpuinfo_snprintf(tmp + pos, (int)(sizeof(tmp) - (size_t)pos),
+                                "processor\t: %u\nhart\t\t: %llu\nclass\t\t: %s\nhas_h\t\t: %u\nvlenb\t\t: %llu\n\n",
+                                (unsigned)i, (unsigned long long)c->hw_id, cls, (unsigned)c->has_h,
+                                (unsigned long long)c->vlenb);
+    }
+
+    return pfs_copy_out(off, buf, len, tmp, (size_t)pos);
 }
 
 /* ── 节点表 ───────────────────────────────────────────────────── */
@@ -448,9 +529,20 @@ static const pseudo_node_t g_nodes[] = {
     { "/dev/rtctl", PSEUDO_CHR, MODE_CHRW, (10U << 8) | 201U, NULL, null_write, rtctl_dev_ioctl, NULL, NULL, NULL,
       NULL },
 
+#if defined(PLATFORM_K3)
+    /*
+       /dev/tcm：K3 TCM，3 MiB / 8×384 KiB。Phase 1 只做 info + mmap；
+       mmap 的特殊路径在 kernel/linux/mm/mmap.c（按 block 逐块映射，
+       因为 cluster1 的物理地址在 0x2000000，和 cluster0 不连续）。
+    */
+    { "/dev/tcm", PSEUDO_CHR, MODE_CHRW, (10U << 8) | 202U, NULL, null_write, tcm_dev_ioctl, NULL, NULL, NULL,
+      NULL },
+#endif
+
     /* ── /proc 条目 ────────────────────────────────────── */
     { "/proc/self/exe", PSEUDO_LNK, MODE_LNK, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/self/maps", PSEUDO_REG, MODE_REG, 0, maps_read, NULL, NULL, NULL, NULL, NULL, NULL },
+    { "/proc/self/auxv", PSEUDO_REG, MODE_REG, 0, auxv_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/self/stat", PSEUDO_REG, MODE_REG, 0, stat_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/self/status", PSEUDO_REG, MODE_REG, 0, status_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/version", PSEUDO_REG, MODE_REG, 0, version_read, NULL, NULL, NULL, NULL, NULL, NULL },
@@ -464,6 +556,7 @@ static const pseudo_node_t g_nodes[] = {
     { "/proc/backtrace", PSEUDO_REG, MODE_REG, 0, backtrace_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/meminfo", PSEUDO_REG, MODE_REG, 0, meminfo_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/cpuinfo", PSEUDO_REG, MODE_REG, 0, cpuinfo_read, NULL, NULL, NULL, NULL, NULL, NULL },
+    { "/proc/set_ai_thread", PSEUDO_REG, MODE_REG, 0, NULL, set_ai_thread_write, NULL, NULL, NULL, NULL, NULL },
     { "/proc/sys/kernel/pid_max", PSEUDO_REG, MODE_REG, 0, pid_max_read, NULL, NULL, NULL, NULL, NULL, NULL },
 };
 

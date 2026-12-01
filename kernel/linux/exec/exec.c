@@ -155,6 +155,21 @@ static int elf_setup_stack(void *pgd, uint64_t stack_top, uint64_t entry, const 
     PUSH64(0);
     PUSH64(at_random_uaddr);
     PUSH64(25); /* AT_RANDOM */
+#if ARCH_RISCV64
+    /*
+       AT_HWCAP：Linux RISC-V 把 ISA 字符串的每个字母映射成一位
+       (1 << (letter - 'A'))。ncnn 的 cpu_support_riscv_v() 用
+       HWCAP 的 V/F 位判断要不要走 RVV 内核；没有这一项时
+       cpu_riscv_vlenb() 返回 0，卷积内核会用 packn=0 越界。
+       这里至少给出 i/m/a/f/d/c/v；Zfh/Zvfh 不声明（内核没有单独探测）。
+    */
+    PUSH64(0);
+    PUSH64(26); /* AT_HWCAP2 */
+    PUSH64((1UL << ('i' - 'a')) | (1UL << ('m' - 'a')) | (1UL << ('a' - 'a')) |
+           (1UL << ('f' - 'a')) | (1UL << ('d' - 'a')) | (1UL << ('c' - 'a')) |
+           (1UL << ('v' - 'a')));
+    PUSH64(16); /* AT_HWCAP */
+#endif
     PUSH64(4096);
     PUSH64(6); /* AT_PAGESZ */
     PUSH64(entry);
@@ -498,6 +513,15 @@ int task_execve(const char *pathname, uint8_t *file_data, uint64_t file_size, ui
 
     KLOG_DEBUG("[exec] pid=%u '%s' entry=0x%llx sp=0x%llx pgd=0x%llx\n", current->id, current->name, exec_entry,
                user_sp, pgd_phys);
+
+#if ARCH_RISCV64
+    /*
+       exec 是原地替换、不经过 sched_schedule()，所以不会触发
+       riscv_vec_switch 的“新任务清零”路径；这里必须显式清掉旧程序的
+       v0–v31，否则新程序可能读到旧舍入/量化数据。
+    */
+    riscv_vec_reset();
+#endif
 
     /*
        用户进程：改写 trap frame, 按原路(syscall 返回)回到新程序的入口。

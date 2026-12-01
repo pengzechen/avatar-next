@@ -24,6 +24,9 @@
 #include "fs/vfs.h"
 #include "driver/npu.h"
 #include "rt/rt_worker.h" /* /dev/rtctl 共享页：mmap offset = worker_id << PAGE_SHIFT */
+#if defined(PLATFORM_K3)
+#include "driver/tcm.h"
+#endif
 
 extern task_t g_task_pool[];
 extern bool g_slot_occupied[];
@@ -193,6 +196,41 @@ static int map_contiguous_buf(task_t *current, void *pgd, uint64_t map_addr, uin
     return 0;
 }
 
+#if defined(PLATFORM_K3)
+/*
+   把 TCM 的逻辑连续窗口映射进用户地址空间。
+
+   用户看到 block i 在 offset i*0x60000；物理上 cluster0 的 4 个 block
+   在 0x0..0x180000，cluster1 的 4 个 block 在 0x2000000..0x2180000。
+   所以不能像普通 dma-buf 那样“一个 pa + 连续长度”，必须逐 block
+   计算物理地址。TCM 不是 RAM，页归 TCM 硬件所有，统一打 PTE_KEEP。
+*/
+static int map_tcm_buf(task_t *current, void *pgd, uint64_t map_addr, uint64_t map_size,
+                       uint64_t offset, uint64_t flags)
+{
+    for (uint64_t page_off = 0; page_off < map_size; page_off += PAGE_SIZE) {
+        uint64_t va = map_addr + page_off;
+        uint64_t logical = offset + page_off;
+        uint32_t block = (uint32_t)(logical / K3_TCM_BLOCK_SIZE);
+        uint64_t block_off = logical % K3_TCM_BLOCK_SIZE;
+
+        if (block >= K3_TCM_BLOCK_NUM)
+            return -1;
+        uint64_t pa = g_k3_tcm_phys[block] + block_off;
+
+        if ((flags & MAP_FIXED) != 0 && mm_vm_get_paddr(pgd, va) != 0)
+            vm_unmap_user_range((uint64_t)current->mm->pgd, va, PAGE_SIZE);
+        if (mm_vm_map_pages(pgd, va, pa, 1, VM_PERM_USER) != 0)
+            return -1;
+        mm_vm_set_pte_keep(pgd, va);
+    }
+
+    if ((flags & MAP_FIXED) == 0)
+        sync_shared_mmap_next(current, map_addr + map_size);
+    return 0;
+}
+#endif
+
 /*
    sys_mprotect - 够用的页保护实现
 
@@ -296,6 +334,32 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
                 sync_shared_mmap_next(current, map_addr + map_size);
             return map_addr;
         }
+
+#if defined(PLATFORM_K3)
+        /*
+           /dev/tcm：offset 是 TCM 逻辑字节偏移（必须页对齐），
+           整个窗口 3 MiB。只允许 root；Phase 2 再做 per-job 配额。
+        */
+        if (fobj && fobj->type == FDT_VFS && fd_obj_file(fobj) &&
+            fd_obj_file(fobj)->kind == VFS_FILE_PSEUDO &&
+            strcmp(fd_obj_file(fobj)->path, "/dev/tcm") == 0) {
+            if (current->uid != 0)
+                return (uint64_t)(int64_t)-EPERM;
+            if ((offset & (PAGE_SIZE - 1)) != 0 || offset >= K3_TCM_SIZE ||
+                map_size > K3_TCM_SIZE - offset) {
+                KLOG_WARN("[mmap] tcm bad range: off=0x%llx len=0x%llx\n",
+                          (unsigned long long)offset, (unsigned long long)map_size);
+                return (uint64_t)(int64_t)-EINVAL;
+            }
+            int rc = map_tcm_buf(current, pgd, map_addr, map_size, offset, flags);
+            if (rc != 0)
+                return (uint64_t)(int64_t)rc;
+            KLOG_SYSCALL("[mmap] tcm fd=%d off=0x%llx 0x%llx-0x%llx\n", fd,
+                         (unsigned long long)offset, (unsigned long long)map_addr,
+                         (unsigned long long)(map_addr + map_size));
+            return map_addr;
+        }
+#endif
 
         if (fobj && fobj->ops && fobj->ops->get_phys) {
             uint64_t pa = 0;

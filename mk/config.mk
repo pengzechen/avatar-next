@@ -19,8 +19,8 @@ LOG ?= info
 # 既传给 QEMU 的 -smp，也经 -DCONFIG_SMP_CPUS 传给内核。
 # 默认 1：此时 cpu_bring_up_all() 直接返回，从核不启动，内核单核运行。
 SMP ?= 1
-ifeq ($(filter $(SMP),1 2 3 4 5 6 7 8),)
-$(error Invalid SMP value '$(SMP)'. Use SMP=1..8)
+ifeq ($(filter $(SMP),1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16),)
+$(error Invalid SMP value '$(SMP)'. Use SMP=1..16)
 endif
 
 # vNPU：RK3588 NPU 寄存器透传给 guest（kernel/vmm/vdev/npu/vnpu.c）。

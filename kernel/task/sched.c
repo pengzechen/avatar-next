@@ -430,6 +430,37 @@ void task_kick(task_t *task)
 /* SMP 分发计数器：atomic round-robin，CPU_AFFINITY_ANY 的任务按它摊核。 */
 static uint32_t g_rr_counter;
 
+/*
+   按执行类选初始 CPU：只用于 fork/clone 创建时给子任务定亲和性，
+   不参与运行中任务的迁移。
+*/
+uint32_t sched_pick_class_cpu(uint32_t exec_class)
+{
+#if defined(PLATFORM_K3)
+    uint32_t n = g_num_cpus ? g_num_cpus : 1U;
+    uint32_t lo, hi;
+
+    if (exec_class == 1U) {
+        lo = 8U;
+        hi = (n < 16U) ? n : 16U;
+    } else {
+        /* 默认类固定落 X100：A100 只留给 AI 类任务 */
+        lo = 0U;
+        hi = (n < 8U) ? n : 8U;
+    }
+
+    if (lo >= hi)
+        return CPU_AFFINITY_ANY;
+
+    static uint32_t class_rr[2];
+
+    return lo + (__atomic_fetch_add(&class_rr[exec_class & 1U], 1U, __ATOMIC_RELAXED) % (hi - lo));
+#else
+    (void)exec_class;
+    return CPU_AFFINITY_ANY;
+#endif
+}
+
 void sched_enqueue(task_t *task)
 {
     /*
@@ -880,6 +911,14 @@ void sched_schedule(void)
     /* 页表参数由架构决定(RISC-V 的首次用户进入/内核任务特例在 arch 实现里) */
     uint64_t **prev_pgd_save = arch_sched_prev_pgd_slot(prev);
     uint64_t *next_pgd_for_switch = arch_sched_next_pgd(next);
+#if ARCH_RISCV64
+    /*
+       向量上下文必须在切栈之前处理：save 读的是当前硬件里的 v0–v31，
+       load 之后到 arch_task_switch 之间内核不执行任何向量指令。
+       本核此时已关中断，不会被嵌套切换打断。
+    */
+    riscv_vec_switch(prev, next);
+#endif
     arch_task_switch(&prev->sp, switch_sp, prev_pgd_save, next_pgd_for_switch, &prev->switch_done);
 
     /* prev 被恢复后恢复其中断状态 */

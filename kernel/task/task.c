@@ -45,6 +45,15 @@ task_t g_task_pool[TASK_MAX];
 */
 uint8_t g_task_stacks[TASK_MAX][TASK_STACK_SIZE] __attribute__((aligned(16)));
 
+#if ARCH_RISCV64
+/*
+   每任务 RVV 上下文池，按 TCB 槽位一一对应（task_alloc_slot 里挂到
+   task->vec_state）。只在 riscv64 上编译：其它架构没有向量状态，
+   不要为它们白占 256 KiB BSS。
+*/
+static uint8_t g_vec_states[TASK_MAX][TASK_VEC_STATE_BYTES] __attribute__((aligned(64)));
+#endif
+
 /*
    槽位是否已被认领。任务池是 BSS 清零的，空闲槽的 state 恰为 0 == TASK_READY，
    所以“空闲/已占用”不能从 state 推断，只能看这里。
@@ -175,6 +184,9 @@ task_t *task_alloc_slot(void)
         memset(task, 0, sizeof(*task));
         task->state = TASK_ALLOCATING;
         task->stack_base = g_task_stacks[i];
+#if ARCH_RISCV64
+        task->vec_state = g_vec_states[i];
+#endif
         /* 0 是合法 CPU；用哨兵区分“从未运行过”，避免首次运行被算成迁移。 */
         task->last_run_cpu = (uint32_t)-1;
 
@@ -208,6 +220,7 @@ task_t *task_alloc_slot(void)
            调用方(如 vcpu_task_create)可在 enqueue 前覆盖。
         */
         task->cpu_affinity = CPU_AFFINITY_ANY;
+        task->exec_class = 0;
         return task;
     }
     spin_unlock_irqrestore(&g_task_pool_lock, flags);
@@ -557,6 +570,9 @@ task_t *process_create(const char *name, uint64_t user_entry, uint64_t user_code
     /* 初始化完成后才发布为 READY, 避免查找/信号路径看到半初始化 TCB。 */
     task->state = TASK_READY;
 
+    /* 默认类（X100）在创建时定核；AI 类任务由 fork/clone 继承后落 A100 */
+    task->cpu_affinity = sched_pick_class_cpu(0U);
+
     /* 加入就绪队列 */
     sched_enqueue(task);
 
@@ -654,6 +670,8 @@ static task_t *task_create_internal(const char *name, void (*entry)(void *), voi
     task->state = TASK_READY;
 
     /* 入队之前定好核(见本函数上方注释：入队后再改有窗口) */
+    if (cpu_affinity == CPU_AFFINITY_ANY)
+        cpu_affinity = sched_pick_class_cpu(0U); /* K3: 默认落 X100；其它平台保持 ANY */
     task->cpu_affinity = cpu_affinity;
 
     /* 加入就绪队列, 等待调度 */

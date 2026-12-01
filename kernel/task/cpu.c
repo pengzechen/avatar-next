@@ -99,10 +99,15 @@ void cpu_bump_local_ticks(void)
 }
 
 /* ── BSP 初始化 ─────────────────────────────────────────── */
+uint8_t g_cpu_has_h[AVATAR_MAX_CPUS];
+
 void cpu_init_bsp(void)
 {
     cpu_t *c = &g_cpus[0];
+
     memset(c, 0, sizeof(*c));
+    /* 默认所有 hart 都有 H；K3 在 bring-up 时把 A100（8–15）改成 0 */
+    memset(g_cpu_has_h, 1, sizeof(g_cpu_has_h));
 
     c->cpu_id = 0;
     /*
@@ -110,6 +115,15 @@ void cpu_init_bsp(void)
        x86=LAPIC ID。差异收在 arch_cpu_bsp_hw_id()。
     */
     c->hw_id = arch_cpu_bsp_hw_id();
+    c->has_h = true;
+#if ARCH_RISCV64
+    /*
+       运行时探测 V：有 V 的核（K3 的 X100/A100、带 v=true 的 QEMU）打开
+       sstatus.VS 并记录 vlenb；没有 V 的核（SG2002/C906）返回 0，
+       后续向量上下文代码全部跳过。
+    */
+    c->vlenb = riscv_vec_probe();
+#endif
     c->current_task = NULL;
     c->idle_task = NULL;
     c->need_resched = false;
@@ -155,6 +169,7 @@ void cpu_idle_task_init(cpu_t *c)
     memset(idle, 0, sizeof(*idle));
 
     idle->state = TASK_RUNNING;
+    idle->is_idle = true;
     idle->on_cpu = true; /* 本核此刻就在 idle(boot)上下文上执行 */
     idle->id = task_alloc_id();
     idle->tgid = idle->id; /* idle 自成线程组，不挂到 tgid 0 上 */

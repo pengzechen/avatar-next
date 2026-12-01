@@ -8,7 +8,7 @@ rootfs 从 ramblk 挂载成功；`vmm-run -c 4` 能把 RISC-V guest Linux 跑起
 | 项目 | 值 | 来源 |
 | --- | --- | --- |
 | 板子 | **SpacemiT K3 CoM260 IFX**（Firefly 载板） | `/proc/device-tree/model` |
-| SoC / 核 | SpacemiT K3，8 × X100（RVA23，含 H/V/Sstc/Smaia/Ssaia） | upstream k3.dtsi |
+| SoC / 核 | SpacemiT K3：**8 × X100（0–7，RVA23，含 H，VLEN=256）+ 8 × A100（8–15，无 H，VLEN=1024）** | upstream k3.dtsi / A100 DT `cpu-ai` |
 | DRAM | **0x1_0200_0000..0x2_FFFF_FFFF（8GiB）** | U-Boot `bdinfo` |
 | U-Boot 重定位 | 0x2_FDE9_F000；LMB reserved 自 0x2_FBD81_000 起 | `bdinfo` |
 | `kernel_addr_r` | **0x1_4000_0000** | `printenv` |
@@ -145,6 +145,81 @@ pin7/pin8 = function 6）。vendor Linux 空载时 `PWM_VALUE(0x4C)=60`。
 > 状态，表现为“同样的代码时好时坏”。遇到这种情况先拔电重启，再怀疑驱动。
 > 完整调试记录（含 I2C 时序、时钟、pinctrl 的可复用细节）见
 > [docs/bugfix/hardware/K3_FAN_I2C_BRINGUP_NOTES.md](../../docs/bugfix/hardware/K3_FAN_I2C_BRINGUP_NOTES.md)。
+
+### 3.6 A100（hart 8–15）
+
+K3 是混合拓扑：0–7 是 X100（有 H、VLEN=256），8–15 是 A100（**没有 H**、
+VLEN=1024、带 IME/TCM）。内核用 `SMP=16` 把 16 颗全部拉起，`cpu_id` 与
+`hartid` 恒等（0–7 X100，8–15 A100）。
+
+关键点：
+
+- `cpu_t.has_h`：X100 为 true、A100 为 false；次级核 bootstrap 把它同步到
+  `g_cpu_has_h[]`，并打印每核 `vlenb`（X100=32 → VLEN=256，A100=128 →
+  VLEN=1024）；
+- **`hstatus` 保护**：`exception.S`（陷阱返回）和 `switch.S`（首次进用户态）
+  里访问 `hstatus` 前先查 `g_cpu_has_h[cpu_id]`，A100 上直接跳过 —— 否则
+  A100 一跑用户态就非法指令（实测 `cause=0x2`）。panic 路径里的
+  `READ_HSTATUS()` 也做了同样保护；
+- 预期日志：
+
+```text
+[cpu] cpu1  hart=1  has_h=1 vlenb=32
+...
+[cpu] cpu8  hart=8  has_h=0 vlenb=128
+...
+[cpu] SMP: 16/16 CPU(s) online
+```
+
+注意 VMM/KVM 相关任务只能跑在 X100（A100 没有 H），后续做执行类调度时
+必须把这类任务钉在 0–7。
+
+### 3.7 执行类（X100 / A100 绑核）
+
+用户态写一次 `/proc/set_ai_thread` 把**当前任务**标成 A100 类；之后它
+**fork/clone 出来的子任务**在创建时落到 A100（8–15），运行中的任务
+**不迁移**。默认类不限制（VMM/RT/控制面留在 X100）。用法：
+
+```sh
+echo 1 > /proc/set_ai_thread   # 标记当前进程
+ai-test 16                     # 验证：父进程留在 X100，worker 在 8–15
+cat /proc/cpuinfo              # 每核 class / has_h / vlenb
+```
+
+实现要点（详见 [K3_EXEC_CLASS.md](../../docs/hetero/K3_EXEC_CLASS.md)）：
+
+- `task_t.exec_class` + `sched_pick_class_cpu()`，只在 **fork/clone 创建时**
+  选核，不改调度器 enqueue/unblock；
+- A100 没有 H：`exception.S`、`switch.S` 的 `arch_switch_to_user` 和
+  `arch_fork_resume_user` 三处 `hstatus` 访问都要按 `g_cpu_has_h`
+  运行时跳过 —— **最后一处（fork 返回用户态）最容易漏**，漏了就是
+  `ls` 这种 fork/exec 才崩；
+- 早期 Linux 式 `sched_setaffinity` 运行时迁移已放弃：idle 任务被搬走、
+  `on_cpu` 任务改目标核都会在压力下踩栈。
+
+### 3.8 YOLO 识别（musl + ncnn + RVV）
+
+不依赖 glibc / 厂商 EP 的检测 demo：ncnn 静态链接 + YOLOv8n，跑在 A100 上。
+
+```sh
+# 构建（需要 Zig 0.13 + ncnn 源码，见 docs/hetero/K3_YOLO.md）
+tools/build_yolo_ncnn.sh k3-riscv64
+make PLATFORM=k3-riscv64 LOG=info SMP=16 AI_ROOTFS=1 rootfs
+
+# 上板后
+/bin/yolo-detect /models/y8n.param /models/y8n.bin /models/bus.ppm 8 10
+```
+
+`AI_ROOTFS=1` 会跳过 LTP/guest（省 ~130 MiB），并安装
+`/bin/yolo-detect` + `/models/{y8n.param,y8n.bin,bus.ppm}`。
+
+内核侧同时补了 **RVV 用户态上下文**（任务切换点保存/恢复 v0–v31），
+否则 ncnn 的 worker 数大于 A100 核数时会互相踩向量寄存器。设计、
+输出格式、解码公式、性能基线和排障见
+[docs/hetero/K3_YOLO.md](../../docs/hetero/K3_YOLO.md)。
+
+> 目前只用到 RVV；SpacemiT IME / TCM 还没有接进 ncnn。bandwidth/IME
+> 是后续把 FPS 往上推的主要手段。
 
 ## 4. 移植时踩到的坑
 

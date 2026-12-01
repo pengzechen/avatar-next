@@ -1525,19 +1525,101 @@ void syscall_handler(trap_frame_t *frame)
         break;
     }
 
-    case 123:   /* riscv64/aarch64 __NR_sched_setaffinity */
-    case 122: { /* riscv64/aarch64 __NR_sched_getaffinity */
+    /*
+       riscv64 的编号（aarch64 相同）：
+         122 = sched_setaffinity
+         123 = sched_getaffinity
+
+       之前这两个写反了：用户态调 setaffinity 实际走到 getaffinity，
+       把 128 字节掩码写进 cpu_set_t 并返回 len=128；tcm-probe 里
+       看到的 "pin failed rc=128 errno=0" 就是这个。这里一并修正，
+       并让 setaffinity 真正记录目标核（调度器在任务阻塞/唤醒时按
+       cpu_affinity 入队；用户态再 sleep 一下即可完成迁移）。
+    */
+    case 122:   /* __NR_sched_setaffinity */
+    case 123: { /* __NR_sched_getaffinity */
+        uint64_t len = regs[1];
+        uint8_t *umask = (uint8_t *)regs[2];
+
         if (syscall_num == 122) {
-            uint8_t *mask = (uint8_t *)regs[2];
-            uint64_t len = regs[1];
-            if (mask && len > 0) {
-                memset(mask, 0, len);
-                mask[0] = 1;
+            uint8_t tmp[128];
+
+            if (!current || !umask || len == 0) {
+                regs[0] = (uint64_t)(int64_t)-EINVAL;
+                break;
             }
-            regs[0] = len;
-        } else {
+            if (len > sizeof(tmp))
+                len = sizeof(tmp);
+            /* 签名是 (usrc, kdst, len)：用户掩码 -> 内核栈。 */
+            if (copy_from_user_bytes(umask, tmp, len) < 0) {
+                regs[0] = (uint64_t)(int64_t)-EFAULT;
+                break;
+            }
+
+            uint32_t target = UINT32_MAX;
+            uint64_t mask = 0;
+
+            for (uint32_t c = 0; c < len * 8U; c++) {
+                if ((tmp[c / 8] & (uint8_t)(1u << (c % 8))) == 0)
+                    continue;
+                if (target == UINT32_MAX)
+                    target = c;
+                if (c < 64)
+                    mask |= (1ULL << c);
+            }
+
+            if (target == UINT32_MAX || target >= g_num_cpus) {
+                regs[0] = (uint64_t)(int64_t)-EINVAL;
+                break;
+            }
+
+            /* 执行类隔离：class 0 只能 0–7，class 1 只能 8–15 */
+            if (g_num_cpus >= 16) {
+                if (current->exec_class == 1) {
+                    if (target < 8 || target > 15) {
+                        regs[0] = (uint64_t)(int64_t)-EINVAL;
+                        break;
+                    }
+                } else {
+                    if (target > 7) {
+                        regs[0] = (uint64_t)(int64_t)-EINVAL;
+                        break;
+                    }
+                }
+            }
+
+            current->cpu_affinity = target;
+            current->affinity_mask = mask;
             regs[0] = 0;
+            break;
         }
+
+        if (!umask || len == 0) {
+            regs[0] = 0;
+            break;
+        }
+        if (len > 128)
+            len = 128;
+
+        uint8_t k[128];
+        memset(k, 0, sizeof(k));
+
+        uint32_t lo = 0, hi = g_num_cpus ? (g_num_cpus - 1) : 0;
+        if (g_num_cpus >= 16 && current && current->exec_class == 1) {
+            lo = 8;
+            hi = 15;
+        } else if (g_num_cpus >= 16) {
+            lo = 0;
+            hi = 7;
+        }
+        for (uint32_t c = lo; c <= hi && c < 128 * 8; c++)
+            k[c / 8] |= (uint8_t)(1u << (c % 8));
+
+        if (copy_to_user_bytes(k, umask, len) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            break;
+        }
+        regs[0] = len;
         break;
     }
 

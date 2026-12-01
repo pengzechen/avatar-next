@@ -55,6 +55,14 @@ void sched_init(task_t *idle_task);
 void sched_enqueue(task_t *task);
 
 /*
+   sched_pick_class_cpu - 按执行类选一个初始 CPU（只在 fork/clone 创建时用）
+
+   K3：exec_class=1（A100）返回 8..15 里的 round-robin；其它情况返回
+   CPU_AFFINITY_ANY（不干预）。不做任何迁移。
+*/
+uint32_t sched_pick_class_cpu(uint32_t exec_class);
+
+/*
    sched_dequeue - 将任务从就绪队列中移除
    @task: 要移除的任务(若不在队列中则无操作)
 */

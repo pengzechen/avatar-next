@@ -87,6 +87,9 @@ install_bin "${VMM_RUN_BIN:-}" vmm-run
 install_bin "${EPOLL_PERF_BIN:-}" epoll_perf
 install_bin "${RACETEST_BIN:-}" racetest
 install_bin "${REBOOT_BIN:-}" reboot
+install_bin "${AI_TEST_BIN:-}" ai-test
+install_bin "${TCM_PROBE_BIN:-}" tcm-probe
+install_bin "${IME_PROBE_BIN:-}" ime-probe
 install_bin "${RTPS_BIN:-}" rtps
 install_bin "${RTCTL_BIN:-}" rtctl
 install_bin "${RTEVENT_BIN:-}" rt-event-test
@@ -123,6 +126,8 @@ if [ -n "${NGINX_BIN:-}" ] && [ -f "$NGINX_BIN" ]; then
     echo "  [nginx installed → /bin/nginx]"
 fi
 
+# 安装 guest Linux 镜像（AI rootfs 跳过：K3 的 AI 镜像不需要 guest，省 ~21 MiB）
+if [ "${AI_ROOTFS:-0}" != "1" ]; then
 # 安装 guest Linux 镜像（供 GUEST_LINUX 直启 / vmm-run 从 rootfs 加载）
 # 目录名与 include/vmm/guest_loader.h 的 GUEST_LINUX_*_PATH 必须一致。
 if [ "$ARCH" = "riscv64" ]; then
@@ -182,6 +187,8 @@ if [ "$ARCH" = "aarch64" ]; then
     echo "  [AArch64 Linux guest installed → /guests/linux (${GUEST_LINUX_DTB_SRC}; runtime: 1cpu + smp DTBs)]"
 fi
 
+fi
+
 # 安装 Dropbear SSH 服务器
 DROPBEAR_MULTI="apps/dropbear-2024.86/dropbearmulti-$ARCH"
 DROPBEAR_STRIP="$ARCH-linux-musl-strip"
@@ -198,8 +205,20 @@ if [ -f "$DROPBEAR_MULTI" ]; then
     echo "  [dropbear SSH installed]"
 fi
 
-# 安装 LTP 测例（如果已编译）
-if [ -d "$LTP_BIN_DIR" ] &&
+# AI rootfs：yolo-detect + ncnn 模型 + 测试图
+if [ "${AI_ROOTFS:-0}" = "1" ]; then
+    install_bin "${YOLO_DETECT_BIN:-}" yolo-detect
+    mkdir -p "$ROOTFS_STAGE/models"
+    for f in "${YOLO_MODEL_PARAM:-}" "${YOLO_MODEL_BIN:-}" "${YOLO_TEST_IMAGE:-}"; do
+        if [ -n "$f" ] && [ -f "$f" ]; then
+            cp "$f" "$ROOTFS_STAGE/models/"
+            echo "  [ai model $(basename "$f") → /models/]"
+        fi
+    done
+fi
+
+# 安装 LTP 测例（如果已编译）—— AI rootfs 不装（省 ~109 MiB）
+if [ "${AI_ROOTFS:-0}" != "1" ] && [ -d "$LTP_BIN_DIR" ] &&
     [ "$(ls -1 "$LTP_BIN_DIR"/*.sh "$LTP_BIN_DIR"/[a-z]* 2>/dev/null | wc -l)" -gt 1 ]; then
     mkdir -p "$ROOTFS_STAGE/ltp"
     cp "$LTP_BIN_DIR"/* "$ROOTFS_STAGE/ltp/"

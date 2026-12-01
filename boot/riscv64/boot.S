@@ -153,6 +153,7 @@ FUNCE(_riscv64_secondary_start)
     .dword cpu_secondary_bootstrap
 
 
+
 LFUNCS(clear_bss)
     # 获取 BSS 段低地址别名（由链接器提供）
     la   t0, __bss_start_phys
@@ -196,7 +197,7 @@ stack_top:
 .align 12
 .global secondary_boot_stacks
 secondary_boot_stacks:
-    .space (CONFIG_SMP_CPUS * RISCV64_SECONDARY_STACK_SIZE)
+    .space (CONFIG_MAX_CPUS * RISCV64_SECONDARY_STACK_SIZE)
 
 .section .rodata
 .align 3

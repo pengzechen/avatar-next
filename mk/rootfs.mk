@@ -16,6 +16,17 @@ endif
 FAT_PART_MB      ?= 16
 ROOTFS_IMG       := $(BUILD_DIR)/rootfs$(if $(filter 1,$(ROOTFS_MBR)),-mbr,)-$(ARCH).img
 ROOTFS_STAGE     := $(BUILD_DIR)/rootfs-stage-$(ARCH)
+# ── AI rootfs（K3 YOLO）────────────────────────────────────────────────────────
+# AI_ROOTFS=1：跳过 LTP 与 guest 镜像（K3 上省 ~130 MiB），额外装
+# /bin/yolo-detect 和 /models/{*.param,*.bin,*.ppm}。构建/转换步骤见
+# docs/hetero/K3_YOLO.md。
+AI_ROOTFS        ?= 0
+YOLO_DETECT_BIN  ?= $(BUILD_DIR)/yolo-detect
+YOLO_MODEL_PARAM ?= $(abspath build/models/y8n.param)
+YOLO_MODEL_BIN   ?= $(abspath build/models/y8n.bin)
+YOLO_TEST_IMAGE  ?= $(abspath build/models/bus.ppm)
+TCM_PROBE_BIN    ?= $(BUILD_DIR)/tcm-probe
+IME_PROBE_BIN    ?= $(BUILD_DIR)/ime-probe
 
 LTP_BIN_DIR      := tests/ltp/bin/$(ARCH)
 LTP_BINS         := $(wildcard $(LTP_BIN_DIR)/*)
@@ -138,7 +149,7 @@ QEMU_ROOTFS_FLAGS = -device loader,file=$(ROOTFS_IMG),addr=$(ROOTFS_PHYS_ADDR),f
 # 依赖：Host 已安装 e2fsprogs（mkfs.ext4 >= 1.43 支持 -d 选项）
 # 每次 apps 变动时自动重建；切换架构直接使用各自的镜像文件，无需 make clean。
 # 安装 / guest / LTP / dropbear 等细节在 tools/make_rootfs.sh，配置经环境变量传入。
-$(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
+$(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(AI_TEST_BIN) $(TCM_PROBE_BIN) $(IME_PROBE_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
 	@ARCH="$(ARCH)" \
 	 ROOTFS_STAGE="$(ROOTFS_STAGE)" \
 	 ROOTFS_SIZE_MB="$(ROOTFS_SIZE_MB)" \
@@ -151,6 +162,9 @@ $(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs
 	 EPOLL_PERF_BIN="$(EPOLL_PERF_BIN)" \
 	 RACETEST_BIN="$(RACETEST_BIN)" \
 	 REBOOT_BIN="$(REBOOT_BIN)" \
+	 AI_TEST_BIN="$(AI_TEST_BIN)" \
+	 TCM_PROBE_BIN="$(TCM_PROBE_BIN)" \
+	 IME_PROBE_BIN="$(IME_PROBE_BIN)" \
 	 RTPS_BIN="$(RTPS_BIN)" \
 	 RTCTL_BIN="$(RTCTL_BIN)" \
 	 RTEVENT_BIN="$(RTEVENT_BIN)" \
@@ -160,6 +174,11 @@ $(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs
 	 DMATEST_BIN="$(DMATEST_BIN)" \
 	 DRMTEST_BIN="$(DRMTEST_BIN)" \
 	 NGINX_BIN="$(NGINX_BIN)" \
+	 AI_ROOTFS="$(AI_ROOTFS)" \
+	 YOLO_DETECT_BIN="$(YOLO_DETECT_BIN)" \
+	 YOLO_MODEL_PARAM="$(YOLO_MODEL_PARAM)" \
+	 YOLO_MODEL_BIN="$(YOLO_MODEL_BIN)" \
+	 YOLO_TEST_IMAGE="$(YOLO_TEST_IMAGE)" \
 	 RISCV_GUEST_SMP_DTBS="$(RISCV_GUEST_SMP_DTBS)" \
 	 GUEST_LINUX_DTB_SRC="$(GUEST_LINUX_DTB_SRC)" \
 	 GUEST_LINUX_BASE_DTB_SRC="$(GUEST_LINUX_BASE_DTB_SRC)" \

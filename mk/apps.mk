@@ -46,6 +46,18 @@ TASKCOMP_BIN     := $(BUILD_DIR)/task-completion
 REBOOT_CC      := $(ARCH)-linux-musl-gcc
 REBOOT_BIN     := $(BUILD_DIR)/reboot
 
+# ai-test：/proc/set_ai_thread + 执行类调度验证
+AI_TEST_CC     := $(ARCH)-linux-musl-gcc
+AI_TEST_BIN    := $(BUILD_DIR)/ai-test
+
+# tcm-probe：K3 TCM mmap/ABI 探针（Phase 1）。静态链接，需要 pthread。
+TCM_PROBE_CC   := $(ARCH)-linux-musl-gcc
+TCM_PROBE_BIN  := $(BUILD_DIR)/tcm-probe
+
+# ime-probe：IMEvmadot SIGILL 探针（Phase 0）。静态链接。
+IME_PROBE_CC   := $(ARCH)-linux-musl-gcc
+IME_PROBE_BIN  := $(BUILD_DIR)/ime-probe
+
 # rtps：/proc/<pid>/status 的 RT 任务观察器（apps/c/rtps.c）。
 # 静态链接，装进 /bin/rtps；busybox ps 看不到 Policy/RtPrio，用这个看。
 RTPS_CC          := $(ARCH)-linux-musl-gcc
@@ -160,6 +172,22 @@ $(TASKCOMP_BIN): apps/c/task_completion_test.c
 $(REBOOT_BIN): apps/c/reboot.c
 	$(REBOOT_CC) -O2 -Wall -Wextra -static $< -o $@
 	@echo "reboot app created: $@"
+
+$(AI_TEST_BIN): apps/c/ai_test.c
+	$(AI_TEST_CC) -O2 -Wall -Wextra -static $< -o $@
+	@echo "ai-test app created: $@"
+
+tcm-probe: $(TCM_PROBE_BIN)
+
+$(TCM_PROBE_BIN): apps/c/tcm_probe.c
+	$(TCM_PROBE_CC) -O2 -Wall -Wextra -static -pthread $< -o $@
+	@echo "tcm-probe app created: $@"
+
+ime-probe: $(IME_PROBE_BIN)
+
+$(IME_PROBE_BIN): apps/c/ime_probe.c
+	$(IME_PROBE_CC) -O2 -Wall -Wextra -static -pthread $< -o $@
+	@echo "ime-probe app created: $@"
 
 # §11c-2  rtps：/proc/<pid>/status 的 RT 任务观察器，静态链接
 rtps: $(RTPS_BIN)
