@@ -562,9 +562,20 @@ llama.cpp arch 表是 **X100/A60=IME1、A100=IME2**，以官方 + 实机为准�
 踩坑记录（对齐、编码、累加器、A100 tile）见
 [K3_IME_PITFALLS.md](K3_IME_PITFALLS.md)。
 
-### B.3 下一步
+### B.3 下一步（2026-12-02 bench 后修订）
 
-1. **Phase 3b**：写 bench，分别测 X100 4×8×4、A100 8×16×8 的
-   单核/多核 GOPS 和 TCM staging 收益；
-2. **Phase 1b**：TCM 分配器（`TcmAllocator`）+ refcount/zero-on-free/配额；
-3. 然后进 ncnn 的 TCM allocator / IME conv 后端。
+bench 结果见 [K3_IME_BENCH.md](K3_IME_BENCH.md)：
+
+- X100 8 线程 GEMM **334 GOPS**，接近线性；
+- A100 8 线程只有 **137 GOPS**，4 线程后饱和；
+- **IME 主算核改为 X100 0–7**；
+- **TCM 暂缓主路径**（TCM 在 A100，但 A100 IME 饱和，B 放 TCM 也救不了）；
+  Phase 1 的 TCM 代码保留，作为后续 A100 offload / DMA 的基础设施。
+
+接下来：
+
+1. **ncnn IME 卷积后端，目标 X100**：4×8×4、int8、1×1 优先；
+2. 8 个 X100 worker 的线程池/输出切分；
+3. int8 量化与正确性；
+4. 修内核匿名 mmap 并发竞态（ncnn 多线程 malloc 依赖）；
+5. TCM 主路径暂缓。
