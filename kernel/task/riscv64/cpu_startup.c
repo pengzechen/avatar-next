@@ -98,18 +98,13 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
     /* 汇编里的 hstatus 保护读这个数组 */
     g_cpu_has_h[cpu_id] = c->has_h ? 1U : 0U;
 
-#if defined(PLATFORM_K3)
-    /* 读 vlenb（先开 sstatus.VS=Initial；mstatus 是 M-mode CSR，S 态访问非法）。
-       QEMU/SG2002 不保证有 V，跳过。 */
-    {
-        uint64_t ss;
-
-        __asm__ volatile("csrr %0, sstatus" : "=r"(ss));
-        ss = (ss & ~(3UL << 9)) | (1UL << 9);
-        __asm__ volatile("csrw sstatus, %0" ::"r"(ss));
-        __asm__ volatile("csrr %0, 0xc22" : "=r"(vlenb));
-        c->vlenb = vlenb;
-    }
+#if ARCH_RISCV64
+    /*
+       运行时探测 V（K3 有；带 v=true 的 QEMU 有；SG2002/C906 没有）。
+       probe 会先把 sstatus.VS 置 Initial，用户态向量指令才不会非法。
+    */
+    vlenb = riscv_vec_probe();
+    c->vlenb = vlenb;
 #endif
     KLOG_INFO("[cpu] cpu%u hart=%llu has_h=%u vlenb=%llu\n", (unsigned)cpu_id, (unsigned long long)c->hw_id,
               (unsigned)c->has_h, (unsigned long long)vlenb);

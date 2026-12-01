@@ -1527,17 +1527,62 @@ void syscall_handler(trap_frame_t *frame)
 
     case 123:   /* riscv64/aarch64 __NR_sched_setaffinity */
     case 122: { /* riscv64/aarch64 __NR_sched_getaffinity */
-        if (syscall_num == 122) {
-            uint8_t *mask = (uint8_t *)regs[2];
-            uint64_t len = regs[1];
-            if (mask && len > 0) {
-                memset(mask, 0, len);
-                mask[0] = 1;
+        /*
+           用户态 runtime（ncnn / ORT EP / libstdc++）会用它算 CPU 数并给
+           线程挑核。以前这里一律返回 {0}，等于告诉运行时“只有 1 颗核”，
+           std::thread::hardware_concurrency() 会退化成 1。
+
+           按执行类返回掩码：K3（16 核）上 class 0 -> 0..7、class 1 -> 8..15；
+           其它平台/核数不足 16 时返回全部在线核。setaffinity 仍然不做
+           运行时迁移（见 docs/hetero/K3_EXEC_CLASS.md），只校验并返回 0。
+        */
+        uint64_t len = regs[1];
+        uint8_t *umask = (uint8_t *)regs[2];
+
+        if (syscall_num == 123) {
+            uint8_t tmp[128];
+
+            if (!umask && len > 0) {
+                regs[0] = (uint64_t)(int64_t)-EFAULT;
+                break;
             }
-            regs[0] = len;
-        } else {
+            if (len > sizeof(tmp))
+                len = sizeof(tmp);
+            if (len > 0 && copy_from_user_bytes(tmp, umask, len) < 0) {
+                regs[0] = (uint64_t)(int64_t)-EFAULT;
+                break;
+            }
+            /* 执行类模型不做运行中迁移；接受请求但保持创建时选好的核 */
             regs[0] = 0;
+            break;
         }
+
+        if (!umask || len == 0) {
+            regs[0] = 0;
+            break;
+        }
+        if (len > 128)
+            len = 128;
+
+        uint8_t k[128];
+        memset(k, 0, sizeof(k));
+
+        uint32_t lo = 0, hi = g_num_cpus ? (g_num_cpus - 1) : 0;
+        if (g_num_cpus >= 16 && current && current->exec_class == 1) {
+            lo = 8;
+            hi = 15;
+        } else if (g_num_cpus >= 16) {
+            lo = 0;
+            hi = 7;
+        }
+        for (uint32_t c = lo; c <= hi && c < 128 * 8; c++)
+            k[c / 8] |= (uint8_t)(1u << (c % 8));
+
+        if (copy_to_user_bytes(k, umask, len) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            break;
+        }
+        regs[0] = len;
         break;
     }
 

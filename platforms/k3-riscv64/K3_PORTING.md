@@ -197,6 +197,30 @@ cat /proc/cpuinfo              # 每核 class / has_h / vlenb
 - 早期 Linux 式 `sched_setaffinity` 运行时迁移已放弃：idle 任务被搬走、
   `on_cpu` 任务改目标核都会在压力下踩栈。
 
+### 3.8 YOLO 识别（musl + ncnn + RVV）
+
+不依赖 glibc / 厂商 EP 的检测 demo：ncnn 静态链接 + YOLOv8n，跑在 A100 上。
+
+```sh
+# 构建（需要 Zig 0.13 + ncnn 源码，见 docs/hetero/K3_YOLO.md）
+tools/build_yolo_ncnn.sh k3-riscv64
+make PLATFORM=k3-riscv64 LOG=info SMP=16 AI_ROOTFS=1 rootfs
+
+# 上板后
+/bin/yolo-detect /models/y8n.param /models/y8n.bin /models/bus.ppm 8 10
+```
+
+`AI_ROOTFS=1` 会跳过 LTP/guest（省 ~130 MiB），并安装
+`/bin/yolo-detect` + `/models/{y8n.param,y8n.bin,bus.ppm}`。
+
+内核侧同时补了 **RVV 用户态上下文**（任务切换点保存/恢复 v0–v31），
+否则 ncnn 的 worker 数大于 A100 核数时会互相踩向量寄存器。设计、
+输出格式、解码公式、性能基线和排障见
+[docs/hetero/K3_YOLO.md](../../docs/hetero/K3_YOLO.md)。
+
+> 目前只用到 RVV；SpacemiT IME / TCM 还没有接进 ncnn。bandwidth/IME
+> 是后续把 FPS 往上推的主要手段。
+
 ## 4. 移植时踩到的坑
 
 1. **U-Boot 的 `go` 不清 cache 也不执行 `fence.i`**

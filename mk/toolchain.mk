@@ -106,7 +106,9 @@ else ifeq ($(ARCH),riscv64)
     LDFLAGS += -Wl,--defsym=KERNEL_LOAD_BASE=$(RV_KERNEL_LOAD_BASE)
     LDFLAGS += -Wl,--defsym=KERNEL_VMA_OFF=$(RV_KERNEL_VMA_OFF)
     QEMU          := qemu-system-riscv64
-    QEMU_FLAGS    := -M virt -smp $(SMP) -m 2G -nographic -bios default -kernel $(KERNEL_BIN)
+    # v=true/vlen=1024：让 QEMU 的 virt 机器也有 RVV 1.0，和 K3 A100 对齐。
+    # 没有 V 的内核路径（probe 返回 0）仍然可以在这台机器上跑。
+    QEMU_FLAGS    := -M virt -cpu rv64,v=true,vlen=1024 -smp $(SMP) -m 2G -nographic -bios default -kernel $(KERNEL_BIN)
 endif
 
 # 三架构相同的 QEMU 网络参数。
@@ -118,6 +120,11 @@ QEMU_NET_FLAGS ?= -netdev user,id=net0 -device virtio-net-device,netdev=net0,mac
 #     晚于它 append 的宏不会进 guest_loader.c 的编译命令（实测 nr_vcpus
 #     仍是 1）。
 CFLAGS += -DGUEST_LINUX_NR_VCPUS=$(GUEST_VCPUS)
+
+# RVV 内核上下文（任务切换点保存/恢复 v0–v31）。1=开，0=关。
+# K3 上 S-mode 的 vle8.v 目前会非法指令，先允许 RV_VEC_CTX=0 启动。
+RV_VEC_CTX ?= 1
+CFLAGS += -DRV_VEC_CONTEXT=$(RV_VEC_CTX)
 
 # 内嵌函数符号表（kallsyms）的产物路径。三架构同名不同目录，所以规则只在
 # §11g 写一份。用途和两趟链接的理由见 §11g 顶部注释。

@@ -45,6 +45,15 @@ task_t g_task_pool[TASK_MAX];
 */
 uint8_t g_task_stacks[TASK_MAX][TASK_STACK_SIZE] __attribute__((aligned(16)));
 
+#if ARCH_RISCV64
+/*
+   每任务 RVV 上下文池，按 TCB 槽位一一对应（task_alloc_slot 里挂到
+   task->vec_state）。只在 riscv64 上编译：其它架构没有向量状态，
+   不要为它们白占 256 KiB BSS。
+*/
+static uint8_t g_vec_states[TASK_MAX][TASK_VEC_STATE_BYTES] __attribute__((aligned(64)));
+#endif
+
 /*
    槽位是否已被认领。任务池是 BSS 清零的，空闲槽的 state 恰为 0 == TASK_READY，
    所以“空闲/已占用”不能从 state 推断，只能看这里。
@@ -175,6 +184,9 @@ task_t *task_alloc_slot(void)
         memset(task, 0, sizeof(*task));
         task->state = TASK_ALLOCATING;
         task->stack_base = g_task_stacks[i];
+#if ARCH_RISCV64
+        task->vec_state = g_vec_states[i];
+#endif
         /* 0 是合法 CPU；用哨兵区分“从未运行过”，避免首次运行被算成迁移。 */
         task->last_run_cpu = (uint32_t)-1;
 
