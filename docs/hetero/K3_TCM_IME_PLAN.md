@@ -537,24 +537,34 @@ tcm: PASS 8/8 blocks
 `cpu_affinity`；任务 `usleep` 阻塞再唤醒后由 `sched_unblock` 按新
 affinity 入队到目标核。`tcm-probe` 用 `getcpu()` 校验 actual CPU。
 
-### B.2 IME：`vmadot` 在 X100 和 A100 都存在
+### B.2 IME：`vmadot` 数值对拍 PASS（X100 + A100）
 
 ```text
-ime: x100 cpu=0 vmadot=OK
-ime: a100 cpu=8 vmadot=OK
+ime-test: x100 cpu=0 PASS (0/16 mismatches)
+ime-test: a100 cpu=8 PASS (0/64 mismatches)
 ```
 
-这不是数值正确性/吞吐测试，只说明指令编码不 SIGILL。两个 class 都能
-执行 `vmadot` 是个重要信号：
+关键结论（详见 [K3_IME_PITFALLS.md](K3_IME_PITFALLS.md)）：
 
-- Phase 3 必须分别测 X100 / A100 的 4×4×8 正确性和 GEMM 吞吐；
-- TCM 在 A100，如果 IME 在 X100 更快，就要做“X100 算、A100 喂 TCM”
-  或跨 cluster 的数据流设计；
-- 公开逆向资料说 A100 SIGILL，与本板结果冲突，不能直接照搬它的
-  kernel 假设。
+| 项 | X100 | A100 |
+|---|---|---|
+| 代际 | IME1（A60 同源） | **IME2** |
+| Tile `M×K×N` | **4×8×4** | **8×16×8** |
+| A/B 字节 | 32 each | **128 each** |
+| C int32 | 16 | **64** |
+| 载入 VL / 存 C VL | 32 / 16 | **128 / 64** |
+| `vmadot` 编码 | `0xe241302b` | 同一条 |
+
+同一条 `vmadot` 的 tile 几何由核固定；**不能假设所有核都是 4×8×4**。
+公开逆向资料“IME2 在 X100、A100 SIGILL”与本板不符；官方文档和
+llama.cpp arch 表是 **X100/A60=IME1、A100=IME2**，以官方 + 实机为准。
+
+踩坑记录（对齐、编码、累加器、A100 tile）见
+[K3_IME_PITFALLS.md](K3_IME_PITFALLS.md)。
 
 ### B.3 下一步
 
-1. **Phase 1b**：TCM 分配器（`TcmAllocator`）+ refcount/zero-on-free/配额；
-2. **Phase 3a**：`vmadot` 数值对拍 + X100/A100 GEMM 微基准，决定主算核；
-3. 然后才进 ncnn 的 TCM allocator / IME conv 后端。
+1. **Phase 3b**：写 bench，分别测 X100 4×8×4、A100 8×16×8 的
+   单核/多核 GOPS 和 TCM staging 收益；
+2. **Phase 1b**：TCM 分配器（`TcmAllocator`）+ refcount/zero-on-free/配额；
+3. 然后进 ncnn 的 TCM allocator / IME conv 后端。
