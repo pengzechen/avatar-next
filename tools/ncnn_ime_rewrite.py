@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Rewrite supported 1x1 Convolution layers in an ncnn .param to ConvolutionIME.
+"""Rewrite supported Convolution layers to IME custom layers.
 
-Only: kernel 1x1, stride 1, pad 0, dilation 1, num_output%4==0,
-num_input%8==0. All other lines are unchanged. The .bin is unchanged.
+1x1 s1 p0  -> ConvolutionIME
+3x3 s1/s2 p0/p1 -> ConvolutionIME3x3
+All other lines unchanged. The .bin is unchanged.
 """
 import sys
 
@@ -42,15 +43,29 @@ def rewrite(line):
     pb = geti(d, 16, pt)
     no = geti(d, 0, 0)
     ws = geti(d, 6, 0)
-    if kw != 1 or kh != 1 or sw != 1 or sh != 1 or pl or pr or pt or pb:
-        return line, 'not 1x1/s1/p0'
-    if no <= 0 or no % 4 or ws <= 0 or ws % no:
+    if no <= 0 or no % 4 or ws <= 0:
         return line, 'bad num_output/weight_data_size'
-    ni = ws // no
-    if ni % 8:
-        return line, 'num_input not multiple of 8'
-    parts[0] = 'ConvolutionIME'
-    return ' '.join(parts), None
+
+    if kw == 1 and kh == 1:
+        if sw != 1 or sh != 1 or pl or pr or pt or pb:
+            return line, 'not 1x1/s1/p0'
+        ni = ws // no
+        if ni % 8:
+            return line, 'num_input not multiple of 8'
+        parts[0] = 'ConvolutionIME'
+        return ' '.join(parts), None
+
+    if kw == 3 and kh == 3:
+        if sw < 1 or sw > 2 or sh < 1 or sh > 2:
+            return line, 'unsupported stride'
+        if pl > 1 or pr > 1 or pt > 1 or pb > 1:
+            return line, 'unsupported pad'
+        if ws % (no * 9):
+            return line, 'weight_data_size mismatch'
+        parts[0] = 'ConvolutionIME3x3'
+        return ' '.join(parts), None
+
+    return line, 'not 1x1/3x3'
 
 def main():
     if len(sys.argv) != 3:

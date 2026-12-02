@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,7 @@
 
 #include "net.h"
 #include "convolution_ime.h"
+#include "convolution_ime3x3.h"
 
 #define YOLO_INPUT 640
 #define MAX_OBJECTS 256
@@ -80,6 +82,17 @@ static int cur_cpu(void)
     if (syscall(SYS_getcpu, &cpu, NULL, NULL) != 0)
         return -1;
     return (int)cpu;
+}
+
+static int pin_cpu(int cpu)
+{
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    if (sched_setaffinity(0, sizeof(set), &set) != 0)
+        return -1;
+    usleep(20000);
+    return 0;
 }
 
 static int mark_ai(void)
@@ -364,17 +377,21 @@ static void *worker(void *arg)
     struct job *j = (struct job *)arg;
     static struct object objs[MAX_OBJECTS];
 
-    printf("yolo: worker start cpu=%d\n", cur_cpu());
-
     ncnn::Net net;
     net.opt.num_threads = j->threads;
     net.opt.use_vulkan_compute = false;
 
     const bool use_ime = strstr(j->param_path, "ime") != NULL;
+    if (use_ime && pin_cpu(0) != 0) {
+        printf("yolo: IME pin X100 cpu0 failed\n");
+        return NULL;
+    }
+    printf("yolo: worker start cpu=%d\n", cur_cpu());
     if (use_ime) {
         net.opt.use_packing_layout = false;
-        if (net.register_custom_layer("ConvolutionIME", ConvolutionIME_create) != 0) {
-            printf("yolo: register ConvolutionIME failed\n");
+        if (net.register_custom_layer("ConvolutionIME", ConvolutionIME_create) != 0 ||
+            net.register_custom_layer("ConvolutionIME3x3", ConvolutionIME3x3_create) != 0) {
+            printf("yolo: register ConvolutionIME layers failed\n");
             return NULL;
         }
         printf("yolo: IME mode (ConvolutionIME), X100\n");
@@ -457,6 +474,8 @@ int main(int argc, char **argv)
     j.prob_threshold = 0.25f;
     j.nms_threshold = 0.45f;
 
+    if (strstr(j.param_path, "ime") != NULL && pin_cpu(0) != 0)
+        printf("yolo: WARN IME main pin cpu0 failed\n");
     printf("yolo: main cpu=%d, marking AI...\n", cur_cpu());
     if (strstr(j.param_path, "ime") == NULL) {
         if (mark_ai() != 0) {
@@ -472,11 +491,24 @@ int main(int argc, char **argv)
         return 1;
     printf("yolo: image %dx%d, threads=%d iters=%d\n", j.img.w, j.img.h, j.threads, j.iters);
 
+    /* IME 路径：直接在主线程跑 ncnn，不创建 worker/不 join。
+     * 当前内核的 pthread 退出路径在 worker 线程结束时会把 shell 卡住，
+     * 主线程 _exit(0) 是稳定收尾方式。 */
+    if (strstr(j.param_path, "ime") != NULL) {
+        worker(&j);
+        _exit(0);
+    }
+
     if (pthread_create(&th, NULL, worker, &j) != 0) {
         printf("yolo: pthread_create failed\n");
         return 1;
     }
     pthread_join(th, NULL);
+
+    /* IME 路径：避免内核 pthread 退出路径在进程收尾时崩溃。 */
+    if (strstr(j.param_path, "ime") != NULL)
+        _exit(0);
+
     free(j.img.rgb);
     return 0;
 }

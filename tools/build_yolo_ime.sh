@@ -16,6 +16,7 @@ python3 tools/ncnn_ime_rewrite.py build/models/y8n.param build/models/y8n-ime.pa
     -I"$NCNN_SRC/src" -I"$NCNN_BUILD/src" -I"$ROOT/lib/ncnn-ime/include" \
     apps/c/yolo_detect.cpp \
     lib/ncnn-ime/src/convolution_ime.cpp \
+    lib/ncnn-ime/src/convolution_ime3x3.cpp \
     apps/c/ime_vmadot.S \
     "$NCNN_BUILD/src/libncnn.a" \
     -o "$OUT/yolo-ime" -lpthread -lm
