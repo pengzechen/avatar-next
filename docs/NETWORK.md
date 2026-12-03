@@ -97,34 +97,23 @@ ssh root@192.168.7.1     # 同一 /24，无需 hostfwd
 tap 模式下宿主与 Avatar 同网段，`hostfwd` 不需要；但 Avatar 的默认网关仍是
 它自己（.1），访问其它网段需要在内核里补默认路由。
 
-## 5. 交互式 SSH 的已知问题（PTY）
+## 5. 交互式 SSH（PTY）
 
-`ssh -p 2222 root@127.0.0.1`（客户端请求 PTY）目前会**认证成功但没有任何输出**：
-shell 实际已经启动并执行命令（例如 `echo X > /tmp/f` 能落盘），但 dropbear
-服务端主循环里会话通道的 `channel->readfd` 是 `FD_UNINIT`，没有把 pty master
-放进 select，所以 master 端的数据没人读、输出回不到客户端。
+`ssh -p 2222 root@127.0.0.1` 现在可以直接进交互式 shell（`~ #`），可以连续
+执行命令、`ls`、`sleep` 后继续输出。
 
-**临时办法：不请求 PTY**，`ssh -T` 走的是 pipe 路径，功能完整：
+之前 PTY 会话认证成功但无输出的根因：dropbear 的 `ptycommand` 把
+`channel->bidir_fd` 设成了 0，而 pty master 同时是 readfd 和 writefd。子进程
+退出时 `close_chan_fd(writefd, SHUT_WR)` 走了 `m_close()`，把同一个 fd 的读端
+也关掉，shell 的输出就丢了。修法是 `channel->bidir_fd = 1`（双向 fd，关闭一半
+不销毁）。补丁在 `tools/patches/dropbear-pty-bidir.patch`，重新生成三架构
+二进制用：
 
 ```bash
-ssh -T -p 2222 root@127.0.0.1                 # 得到一个 pipe 版 shell
-ssh -T -p 2222 root@127.0.0.1 'uname -a; id'  # 直接执行命令
+tools/build_dropbear.sh aarch64
+tools/build_dropbear.sh riscv64
+tools/build_dropbear.sh x86_64
 ```
-
-可以写进 `~/.ssh/config`：
-
-```sshconfig
-Host avatar-a64
-    HostName 127.0.0.1
-    Port 2222
-    User root
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
-    RequestTTY no          # 等价于 -T，规避当前 PTY 问题
-```
-
-根因在 pty master 的 fd 与 dropbear 通道 fd 的交互（`channel->readfd` 在
-`setchannelfds()` 里读到的不是 ptycommand 里设置的值），后续继续修。
 
 ## 6. 已知限制
 

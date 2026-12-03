@@ -1,0 +1,11 @@
+--- a/src/svr-chansession.c
++++ b/src/svr-chansession.c
+@@ -909,7 +909,7 @@
+ 		channel->readfd = chansess->master;
+ 		/* don't need to set stderr here */
+ 		ses.maxfd = MAX(ses.maxfd, chansess->master);
+-		channel->bidir_fd = 0;
++		channel->bidir_fd = 1; /* pty master 是双向 fd，不能按单向关闭 */
+ 
+ 		setnonblocking(chansess->master);
+ 

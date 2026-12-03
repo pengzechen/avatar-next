@@ -18,7 +18,7 @@ d84e79b9370011b4e8751a8df70cbcea88ba6b41ae8b3a407f497a8d82f1a9f2 1092268 imgs/gu
 d5335505a68a5548f8518b5fa596e14c9e6fab8fd52c99658d1428d575bd8292 1082024 apps/busybox-dynamic-aarch64 apps--busybox-dynamic-aarch64
 45c22078c1b420061692d501fb35bb3011c5bd195ce19d648257a6bf537dd604 1028728 apps/busybox-dynamic-x86_64 apps--busybox-dynamic-x86_64
 41760730b7b17abbba50a5f78a57a5dce3340cd7114ab5a8bc15c6b7be675002 1024728 apps/busybox-dynamic-riscv64 apps--busybox-dynamic-riscv64
-819508c08d1b29a7fac0aa32582662599889f16851ce9b06f32887ae0b90aa7a 567856 apps/dropbear-2024.86/dropbearmulti-aarch64 apps--dropbear-2024.86--dropbearmulti-aarch64
+b024d64a9e82665fd77136597eddd164a4a46b00e8ee0cfea3717a4ef8db6f6d 541912 apps/dropbear-2024.86/dropbearmulti-aarch64 apps--dropbear-2024.86--dropbearmulti-aarch64
 545afb45cff13589223047fe2d652940de2dbad582afb0977585cd986d51a2f4 5577 imgs/guests/aarch64/linux-gicv3-smp12.dtb imgs--guests--aarch64--linux-gicv3-smp12.dtb
 17b1220323bb901b00fa140827a88fa0e0890a335c9bc35d369fe9766125b9aa 5001 imgs/guests/aarch64/linux-gicv3-smp8.dtb imgs--guests--aarch64--linux-gicv3-smp8.dtb
 6c22081d0738b5ab5921ab778b210aed5e0541dfb59c9f4c4cdde0acd50ff55d 4653 imgs/guests/aarch64/linux-gicv3-npu.dtb imgs--guests--aarch64--linux-gicv3-npu.dtb
@@ -31,5 +31,5 @@ c9ca19c1541ae23cbcd54a30889b6ccce891936a0652420ab4d9a73cbe51b750 3993 imgs/guest
 b68c9f7c31cbf34b4ee75d0a6f4a93cb6f8878959b2c09c6a7f84a4b5747beff 2283 imgs/guests/rv64/linux-smp4.dtb imgs--guests--rv64--linux-smp4.dtb
 27aa7dfbedfaee0c587d44749afebeb5daef5b64d5c0a51da2393e627d8662f2 1779 imgs/guests/rv64/linux-smp2.dtb imgs--guests--rv64--linux-smp2.dtb
 2604eeb1e5233cc2d244269673865cb6e047b2fa191a485fd09d8c3cd20964e8 1519 imgs/guests/rv64/linux.dtb imgs--guests--rv64--linux.dtb
-72ba32aeebce8dcc0e7a630438d3be4c8f73944cad5c16a927d74695418ca9aa 470072 apps/dropbear-2024.86/dropbearmulti-riscv64 apps--dropbear-2024.86--dropbearmulti-riscv64
-0853f4dcac600662e503a81a1eb8769e6149b28b68bc3a16870f4d70fb2ed0ac 387592 apps/dropbear-2024.86/dropbearmulti-x86_64 apps--dropbear-2024.86--dropbearmulti-x86_64
+daad61b3a5944fbfb9374c4a4a220424f3d167f15c204a22a217d001ee1ee786 499680 apps/dropbear-2024.86/dropbearmulti-riscv64 apps--dropbear-2024.86--dropbearmulti-riscv64
+c8bbc66f1c1c827d0e1ae179a80c37100657bde6283d661bdc75b322fc5722af 387592 apps/dropbear-2024.86/dropbearmulti-x86_64 apps--dropbear-2024.86--dropbearmulti-x86_64
