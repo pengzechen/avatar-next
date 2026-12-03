@@ -17,6 +17,7 @@
 #include "spinlock.h"
 #include "klog.h"
 #include "task/task.h"
+#include "linux/fs/char/pty.h"
 
 /*
    池和 fd 表的并发保护。
@@ -91,6 +92,17 @@ int fd_obj_ref(int idx)
 
     if (obj->vfs_file) {
         vfs_ref(obj->vfs_file);
+        /* PTY 的 master/slave 还有独立的引用计数：fork/dup/dup2 复制 fd 时
+           必须同步 +1，否则子进程关掉自己那份副本就会把「另一份还开着」的
+           master 判成已关闭（dropbear 的 session child 正是这样：它继承
+           master fd、关掉后去 open /dev/pts/N，结果 ENOENT，
+           交互式 SSH 登录就卡死）。 */
+        if (obj->vfs_file->kind == VFS_FILE_PTY) {
+            if (obj->vfs_file->u.pty.is_master)
+                pty_ref_master(obj->vfs_file->u.pty.pty_idx);
+            else
+                pty_ref_slave(obj->vfs_file->u.pty.pty_idx);
+        }
         return 0;
     }
     if (obj->ops && obj->ops->dup)

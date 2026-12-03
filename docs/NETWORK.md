@@ -89,7 +89,36 @@ ssh root@192.168.7.1     # 同一 /24，无需 hostfwd
 tap 模式下宿主与 Avatar 同网段，`hostfwd` 不需要；但 Avatar 的默认网关仍是
 它自己（.1），访问其它网段需要在内核里补默认路由。
 
-## 5. 已知限制
+## 5. 交互式 SSH 的已知问题（PTY）
+
+`ssh -p 2222 root@127.0.0.1`（客户端请求 PTY）目前会**认证成功但没有任何输出**：
+shell 实际已经启动并执行命令（例如 `echo X > /tmp/f` 能落盘），但 dropbear
+服务端主循环里会话通道的 `channel->readfd` 是 `FD_UNINIT`，没有把 pty master
+放进 select，所以 master 端的数据没人读、输出回不到客户端。
+
+**临时办法：不请求 PTY**，`ssh -T` 走的是 pipe 路径，功能完整：
+
+```bash
+ssh -T -p 2222 root@127.0.0.1                 # 得到一个 pipe 版 shell
+ssh -T -p 2222 root@127.0.0.1 'uname -a; id'  # 直接执行命令
+```
+
+可以写进 `~/.ssh/config`：
+
+```sshconfig
+Host avatar-a64
+    HostName 127.0.0.1
+    Port 2222
+    User root
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    RequestTTY no          # 等价于 -T，规避当前 PTY 问题
+```
+
+根因在 pty master 的 fd 与 dropbear 通道 fd 的交互（`channel->readfd` 在
+`setchannelfds()` 里读到的不是 ptycommand 里设置的值），后续继续修。
+
+## 6. 已知限制
 
 - `fexecve`（x86 上是 `execveat` 322）未实现：dropbear 启动时会打印
   `Unknown syscall` / `fexecve failed, disabling re-exec`，功能不受影响。
