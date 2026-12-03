@@ -216,6 +216,24 @@ if [ -f "$DROPBEAR_MULTI" ]; then
     ln -sf dropbearmulti "$ROOTFS_STAGE/usr/sbin/dropbear"
     ln -sf ../sbin/dropbearmulti "$ROOTFS_STAGE/usr/bin/dropbearkey"
     echo "  [dropbear SSH installed]"
+
+    # 预置 host key：SSH_HOSTKEY=<path> 显式指定；否则在 x86_64 开发机上用
+    # 仓库里的 dropbearmulti-x86_64 生成一次并缓存在 .ssh_hostkey_ed25519
+    # （gitignore），这样反复 make rootfs 指纹也不变。
+    SSH_HOSTKEY="${SSH_HOSTKEY:-}"
+    if [ -z "$SSH_HOSTKEY" ] && [ "$(uname -m)" = "x86_64" ] && \
+       [ -x "apps/dropbear-2024.86/dropbearmulti-x86_64" ]; then
+        SSH_HOSTKEY="apps/dropbear-2024.86/.ssh_hostkey_ed25519"
+        if [ ! -f "$SSH_HOSTKEY" ]; then
+            apps/dropbear-2024.86/dropbearmulti-x86_64 dropbearkey \
+                -t ed25519 -f "$SSH_HOSTKEY" >/dev/null 2>&1
+        fi
+    fi
+    if [ -n "$SSH_HOSTKEY" ] && [ -f "$SSH_HOSTKEY" ]; then
+        cp "$SSH_HOSTKEY" "$ROOTFS_STAGE/etc/dropbear/dropbear_ed25519_host_key"
+        chmod 600 "$ROOTFS_STAGE/etc/dropbear/dropbear_ed25519_host_key"
+        echo "  [dropbear host key installed]"
+    fi
 fi
 
 # /etc/rcS：kernel/main.c 在进入交互 shell 前执行它（见那里的 bb_argv）。

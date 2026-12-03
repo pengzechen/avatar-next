@@ -62,3 +62,6 @@ __pycache__/
 /apps/dropbear-2024.86/dropbearmulti-*
 # vmm-run 由 make 从 apps/c/vmm_run.c 生成
 /apps/vmm-run-*
+
+# dropbear 预生成 host key（本地缓存，不进仓库）
+/apps/dropbear-2024.86/.ssh_hostkey*

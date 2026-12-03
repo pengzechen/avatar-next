@@ -81,6 +81,11 @@ while read -r sha size path asset; do
         continue
     fi
     mv -f "$dst.part" "$dst"
+    # apps/ 下的工具（busybox/dropbear/nginx）需要可执行位；GitHub 资产不保留
+    # 文件 mode，下载后必须补上。
+    case "$path" in
+        apps/*) chmod +x "$dst" ;;
+    esac
     ok=$((ok + 1))
 done < "$MANIFEST"
 

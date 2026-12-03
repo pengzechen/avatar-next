@@ -59,11 +59,19 @@ make PLATFORM=qemu-virt-aarch64 run-net
 ssh -p 2222 root@127.0.0.1
 ```
 
+- host key 在 **rootfs 构建时预生成并打进镜像**：
+  `apps/dropbear-2024.86/.ssh_hostkey_ed25519`（gitignore 的本地缓存，首次
+  `make rootfs` 时用 `dropbearmulti-x86_64 dropbearkey` 生成一次）。因此
+  反复 `make rootfs`、反复启动 QEMU，指纹都不变。也可以在构建时显式指定：
+  ```bash
+  make PLATFORM=qemu-virt-aarch64 rootfs SSH_HOSTKEY=~/.ssh/dropbear_hostkey
+  ```
+  （用 `dropbearkey -t ed25519 -f ...` 生成；host key 与架构无关。）
 - rootfs 的 `/etc/rcS` 在交互 shell 之前执行：
   ```sh
   /usr/sbin/dropbear -R -B -p 22
   ```
-  `-R` 首次启动生成 host key 到 `/etc/dropbear/`，`-B` 允许空密码。
+  `-R` 在 host key 已存在时不会重新生成；`-B` 允许空密码。
 - 空密码只适合「hostfwd 绑在 127.0.0.1」的本地开发场景。需要公钥登录时，
   在构建 rootfs 时注入：
   ```bash
