@@ -48,7 +48,7 @@ def run(ctx: TestContext, report: Report, arches) -> None:
             try:
                 q.wait_for(
                     [rb"PMM: \d+ reserved regions", rb"PMM: \d+ pages reserved"],
-                    ctx.timeout(120),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} 启动",
                 )

@@ -59,13 +59,13 @@ exec 3<> "$FIFO"          # 保持写端打开，否则 QEMU 立刻看到 EOF
 cleanup() { exec 3>&-; kill $QPID 2>/dev/null; wait $QPID 2>/dev/null; }
 trap cleanup EXIT
 
-# wait_count <模式> <次数> <超时秒>   固定串匹配（默认 -F）
+# wait_count <模式> <次数> <超时秒> [F|E]   默认固定串匹配（-F）
 wait_count() {
-    local pat=$1 want=$2 tmo=$3 i=0 lim
+    local pat=$1 want=$2 tmo=$3 mode=${4:-F} i=0 lim
     lim=$((tmo * 5))
     while [ "$i" -lt "$lim" ]; do
         local n
-        n=$(grep -acF -- "$pat" "$LOG" 2>/dev/null)
+        n=$(grep -ac$mode -- "$pat" "$LOG" 2>/dev/null)
         case "$n" in ''|*[!0-9]*) n=0 ;; esac
         [ "$n" -ge "$want" ] && return 0
         sleep 0.2
@@ -76,7 +76,10 @@ wait_count() {
 
 echo "== DRM 渲染节点 + GEM (P2+P4) 验收 · $ARCH =="
 
-if ! wait_count 'Launching busybox shell' 1 180; then
+# 宿主提示符可能是 `~ #` 也可能是 `/ #`，且不一定带换行：
+# 原来等的 "Launching busybox shell" banner 已从内核删除（见
+# tools/vmm_multivm_regress.sh 里同样的说明），必须用正则。
+if ! wait_count '[~/] # $' 1 180 E; then
     echo "❌ 宿主 shell 没起来（看 $LOG）"
     exit 1
 fi

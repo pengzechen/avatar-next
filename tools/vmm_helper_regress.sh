@@ -156,6 +156,12 @@ for i in $(seq 1 "$N"); do
             # offset **之后**重新出现（= shell 回来了）再喂。
             wait_count_from "$log" "$off" 'stop requested|guest stopping' 1 "$STOP_WAIT"
             wait_count_from "$log" "$off" "$HOSTPROMPT" 1 "$STOP_WAIT" || sleep 2
+            # 宿主提示符回来 ≠ vm 已经回收：stop requested 之后 vcpu 还要退出、
+            # EPT/stage2 还要拆（x86 上 64MB 的 EPT 实测要一会儿），这段时间里
+            # vm 仍是 RUNNING，紧接着的 vmm-run 会 attach 到将死的 vm（不是新建），
+            # 然后立刻 "guest is gone" → 第二次 uname 永远等不到。
+            # 必须等 vm_free() 打出 "vmN freed (slot N)" 再喂第二条命令。
+            wait_count_from "$log" "$off" '\[vmm\] vm[0-9]+ freed \(slot [0-9]+\)' 1 "$STOP_WAIT" || sleep 1
             printf '%s\n' "$VMMCMD" >&3
             wait_count "$log" "$GST" 2 "$GUEST_WAIT" F
             n=$(grep -acF -- "$GST" "$log" 2>/dev/null); case "$n" in ''|*[!0-9]*) n=0 ;; esac

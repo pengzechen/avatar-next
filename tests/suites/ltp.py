@@ -106,7 +106,7 @@ def run(ctx: TestContext, report: Report, arches, subset_name: str = "smoke") ->
                 kvm=ctx.kvm if arch.name == "x86_64" else None,
             )
             try:
-                q.wait_shell(ctx.timeout(180), desc=f"{arch.name} 宿主 shell")
+                q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
                 if subset:
                     # 不要把子集拼成一条长命令：宿主的串口控制台会按终端宽度
                     # 折行，实测会把 `LTP_TESTS="..."` 拆成两行，变量根本没
@@ -134,6 +134,8 @@ def run(ctx: TestContext, report: Report, arches, subset_name: str = "smoke") ->
                     for name in _load_slow_names():
                         _checked(q, f'echo {name} >> /tmp/ltp.skip', ctx.timeout(15))
                     q.send_line("/ltp/run_ltp.sh")
+                # 全量 LTP 有 100+ 用例（含若干秒级 sleep），汇总行出现得
+                # 比单步慢得多，这里显式放宽；默认单步超时是 60s。
                 q.wait_for(
                     rb"LTP Results:", ctx.timeout(1800), desc=f"{arch.name} LTP 汇总"
                 )

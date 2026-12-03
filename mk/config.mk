@@ -23,6 +23,27 @@ ifeq ($(filter $(SMP),1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16),)
 $(error Invalid SMP value '$(SMP)'. Use SMP=1..16)
 endif
 
+# ── VMM：编不编虚拟化子系统（kernel/vmm/）────────────────────────────────────
+#   VMM=1（默认）：编 kernel/vmm/ 全部代码 + fs/pseudofs/vmm_dev.c（/dev/vmm），
+#                  rootfs 装 /bin/vmm-run 与 guest 镜像。
+#   VMM=0：整段不编 —— 没有 VMM、/dev/vmm、guest 直启，rootfs 也不装
+#          vmm-run / guest 镜像（省 ~20-40 MiB）。宿主的 stage-2/G-stage/EPT
+#          页表代码（kernel/mm/）仍在，因为 NPU 驱动要查它；但没有任何 VM
+#          会被创建。
+#
+# 它同时改 CFLAGS（-DCONFIG_VMM）、**源文件列表**和 rootfs 内容，所以必须进
+# _CFG_SIG（见 mk/variants.mk）；否则关掉 VMM 之后 build 目录里的旧 vmm .o
+# 还会被链进去，而 make 完全察觉不到（.d 没有被 -include）。
+#
+# 与其它选项的关系：
+#   - GUEST_LINUX=1 / VMM_TEST=1 需要一个能建 VM 的内核 → VMM=0 时直接报错。
+#   - VNPU=1 只是 VMM 内部的一个透传设备 → VMM=0 时自动降为 0
+#     （命令行显式写 VNPU=1 则报错，免得用户以为透传还会生效）。
+VMM ?= 1
+ifeq ($(filter $(VMM),0 1),)
+$(error Invalid VMM value '$(VMM)'. Use VMM=0 or VMM=1)
+endif
+
 # vNPU：RK3588 NPU 寄存器透传给 guest（kernel/vmm/vdev/npu/vnpu.c）。
 #   VNPU=1（默认）：编 vnpu.c；建 VM 时把 NPU 从宿主驱动手里拿走并注册
 #                  0xFDAB0000 的 MMIO 透传，同时打开 NPU 恒等 DMA 窗口。
@@ -34,6 +55,18 @@ endif
 VNPU ?= 1
 ifeq ($(filter $(VNPU),0 1),)
 $(error Invalid VNPU value '$(VNPU)'. Use VNPU=0 or VNPU=1)
+endif
+
+# VMM=0 时没有 VM，vnpu.c 也不编：默认值静默降为 0（让它进 _CFG_SIG 当
+# 一个普通配置项），但命令行显式给了 VNPU=1 就报错 —— 静默忽略一个显式
+# 选项比报错更糟。
+ifeq ($(VMM),0)
+ifeq ($(origin VNPU),command line)
+ifneq ($(VNPU),0)
+$(error VNPU=$(VNPU) requires VMM=1: there is no guest to pass the NPU through to)
+endif
+endif
+override VNPU := 0
 endif
 
 # guest 的 vCPU 数量（aarch64）。

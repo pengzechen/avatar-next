@@ -140,7 +140,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
         try:
             q.wait_for(
                 rb"=== RT SCHED TEST: PASS ===",
-                ctx.timeout(180),
+                ctx.timeout(),
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} RT 调度自测",
             )
@@ -148,7 +148,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             worker = _parse(
                 q.wait_for(
                     WORKER_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} 模板 worker 自测",
                 )
@@ -157,7 +157,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             obs = _parse(
                 q.wait_for(
                     OBS_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} RT 统计窗口自测",
                 )
@@ -166,7 +166,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             mutex = _parse(
                 q.wait_for(
                     MUTEX_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} mutex/rt_mutex 自测",
                 )
@@ -175,7 +175,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             event = _parse(
                 q.wait_for(
                     EVENT_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} rt_event/event 模板自测",
                 )
@@ -184,7 +184,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             ipc = _parse(
                 q.wait_for(
                     IPC_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} IPC 唤醒延迟自测",
                 )
@@ -193,7 +193,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             throttle = _parse(
                 q.wait_for(
                     THROTTLE_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} RT throttling 自测",
                 )
@@ -202,7 +202,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             cycli = _parse(
                 q.wait_for(
                     CYCLI_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} cyclictest 结果",
                 )
@@ -211,7 +211,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             oslat = _parse(
                 q.wait_for(
                     OSLAT_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} oslat 结果",
                 )
@@ -220,7 +220,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             ping = _parse(
                 q.wait_for(
                     PING_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} RT ping-pong 结果",
                 )
@@ -228,7 +228,7 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             pre = _parse(
                 q.wait_for(
                     PREEMPT_RE,
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} RT 抢占延迟结果",
                 )

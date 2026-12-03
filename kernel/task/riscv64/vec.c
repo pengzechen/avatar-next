@@ -50,6 +50,8 @@
 
 extern void riscv_vec_save_regs(void *buf);
 extern void riscv_vec_load_regs(const void *buf);
+/* vec_regs.S：无 V 时安全返回 0（靠异常处理恢复那一条 csrr，见该文件注释） */
+extern uint64_t riscv_vec_vlenb_probe(void);
 
 static inline uint64_t rv_rd_sstatus(void)
 {
@@ -68,8 +70,13 @@ static inline void rv_wr_sstatus(uint64_t v)
    riscv_vec_probe - 探测 V 扩展并打开用户向量状态
    返回 vlenb（字节）；0 = 本核没有 V（例如 SG2002 的 C906）。
 
-   不能无条件读 0xc22：没有 V 的核上它是非法指令。规范规定 V 未实现时
-   sstatus.VS 是只读 0（WARL），所以先写 Initial 再读回，读回为 0 就跳过。
+   不能无条件读 0xc22：没有 V 的核上它是非法指令。
+
+   先用 sstatus.VS 做快速判断：规范规定 V 未实现时 VS 是只读 0，
+   SG2002/C906 这类真硬件走这条分支就够了。但**不能只靠它** ——
+   QEMU 的 rv64imafdch（有 H、无 V）模型上 VS 可写、读回非 0，会误判。
+   所以最终结论由 riscv_vec_vlenb_probe() 决定：它在 vec_regs.S 里，
+   读 vlenb 的那条 csrr 被异常处理特殊放行，无 V 时返回 0。
 */
 uint64_t riscv_vec_probe(void)
 {
@@ -80,11 +87,20 @@ uint64_t riscv_vec_probe(void)
     rv_wr_sstatus(ss);
     ss2 = rv_rd_sstatus();
 
-    if ((ss2 & RV_SSTATUS_VS_MASK) == 0)
-        return 0;
+    if ((ss2 & RV_SSTATUS_VS_MASK) != 0) {
+        vlenb = riscv_vec_vlenb_probe();
+        if (vlenb != 0)
+            return vlenb;
+    }
 
-    __asm__ volatile("csrr %0, 0xc22" : "=r"(vlenb));
-    return vlenb;
+    /*
+       没有 V：把误写进去的 VS 清回 Off（真硬件上 VS 本来就读作 0，
+       这一步是无害的 no-op）。否则 QEMU 这个模型上会留下一个假的
+       "Initial" 状态，虽然不影响功能，但没有意义。
+    */
+    ss = rv_rd_sstatus();
+    rv_wr_sstatus(ss & ~RV_SSTATUS_VS_MASK);
+    return 0;
 }
 
 static void vec_copy_meta(uint64_t *dst, uint64_t vlenb)

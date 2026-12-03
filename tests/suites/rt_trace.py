@@ -120,23 +120,23 @@ def run(ctx: TestContext, report: Report, arches) -> None:
             try:
                 pre = q.wait_for(
                     PREEMPTOFF_RE,
-                    ctx.timeout(240),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} PREEMPTOFF 自测",
                 )
                 q.wait_for(
                     RT_SCHED_PASS_RE,
-                    ctx.timeout(60),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} RT 自测汇总",
                 )
-                q.wait_shell(ctx.timeout(240), desc=f"{arch.name} 宿主 shell")
+                q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
 
                 since = q.mark()
                 q.send_slow(STATS_CMD1, chunk=1, delay=0.01)
                 q.wait_for(
                     STATS_DONE1,
-                    ctx.timeout(60),
+                    ctx.timeout(),
                     since=since,
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} 第一次 rtstat",
@@ -146,7 +146,7 @@ def run(ctx: TestContext, report: Report, arches) -> None:
                 q.send_slow(STATS_CMD2, chunk=1, delay=0.01)
                 q.wait_for(
                     STATS_DONE2,
-                    ctx.timeout(60),
+                    ctx.timeout(),
                     since=since,
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} 第二次 rtstat",

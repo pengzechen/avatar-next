@@ -29,6 +29,10 @@ from framework.report import Report
 SUITE = "vmm"
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
+# guest Linux 启动（解压内核 + initramfs + init）本身就慢，TCG 下 30-60s
+# 属正常，所以这三处显式放宽；其余单步等待用默认 60s（context.DEFAULT_TIMEOUT）。
+GUEST_BOOT_TIMEOUT = 300.0
+
 GUEST_UNAME = rb"Linux \(none\) 6\.2\.15"
 GUEST_MARK = b"__AVATAR_GUEST_42__"
 HOST_MARK = b"__AVATAR_HOST_42__"
@@ -124,11 +128,11 @@ def _direct(ctx, report, arch):
         try:
             m = q.wait_for(
                 GUEST_UNAME,
-                ctx.timeout(300),
+                ctx.timeout(GUEST_BOOT_TIMEOUT),
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} guest 直启",
             )
-            _wait_guest_shell(q, ctx.timeout(60), since=m.end())
+            _wait_guest_shell(q, ctx.timeout(), since=m.end())
             # 直启模式只验证"boot 到 guest shell"。交互输入的权威测试在
             # vmm-helper：x86 直启的 vpl011 输入路径在 SMP=4 下实测会丢字节
             # （一条 echo 命令随机少字符），那是另一个待查的 VMM bug。
@@ -157,45 +161,53 @@ def _helper(ctx, report, arch):
             kvm=ctx.kvm if arch.name == "x86_64" else None,
         )
         try:
-            # 宿主 busybox shell 起来（内核打的一行）
-            q.wait_for(
-                rb"Launching busybox shell",
-                ctx.timeout(180),
-                forbidden=FORBIDDEN,
-                desc=f"{arch.name} 宿主 shell",
-            )
+            # 宿主 busybox shell 就绪。**不要**等 "Launching busybox shell"：
+            # 那句 banner 已经在 a13d7cb 里从内核删掉了，等它必然超时
+            # （2026-12-03 vmm-helper 的 60s TIMEOUT 就是它）。
+            # wait_shell 发探针并等执行结果，与内核日志文案解耦。
+            q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
             q.send_line("/bin/vmm-run")
             m = q.wait_for(
                 GUEST_UNAME,
-                ctx.timeout(300),
+                ctx.timeout(GUEST_BOOT_TIMEOUT),
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} helper guest 启动",
             )
-            shell_at = _wait_guest_shell(q, ctx.timeout(60), since=m.end())
-            _guest_interactive(q, since=shell_at, timeout=ctx.timeout(60))
+            shell_at = _wait_guest_shell(q, ctx.timeout(), since=m.end())
+            _guest_interactive(q, since=shell_at, timeout=ctx.timeout())
 
-            # ── 停止 → 确认回到宿主 → 再启动 ──
+            # ── 停止 → 确认 VM 真正回收 → 再启动 ──
             q.send(b"\x14k")  # Ctrl+T k
             q.wait_for(
                 [rb"stop requested", rb"guest stopping", rb"exited normally"],
-                ctx.timeout(60),
+                ctx.timeout(),
                 desc=f"{arch.name} guest 停止",
             )
-            _host_ready(q, ctx.timeout(180))
+            # 关键：stop requested 之后 vcpu 还没退出，VM 状态仍是 RUNNING；
+            # 此时内核的 /dev/vmm 会**把新的 vmm-run 接到这个将死的 vm1 上**
+            # （不是新建），随后 guest 销毁 → helper 打印 "guest is gone"，
+            # 第二次 uname 永远等不到（2026-12-03 SMP=4 x86_64 实测）。
+            # 必须等 vm_free() 把槽位还回来再重启。
+            q.wait_for(
+                rb"\[vmm\] vm\d+ freed \(slot \d+\)",
+                ctx.timeout(),
+                desc=f"{arch.name} vm 回收",
+            )
+            _host_ready(q, ctx.timeout())
 
             since = q.mark()
             q.send_line("/bin/vmm-run")
             m = q.wait_for(
                 GUEST_UNAME,
-                ctx.timeout(300),
+                ctx.timeout(GUEST_BOOT_TIMEOUT),
                 since=since,
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} helper 第二次启动",
             )
             shell_at = _wait_guest_shell(
-                q, ctx.timeout(60), since=since + m.end()
+                q, ctx.timeout(), since=since + m.end()
             )
-            _guest_interactive(q, since=shell_at, timeout=ctx.timeout(60))
+            _guest_interactive(q, since=shell_at, timeout=ctx.timeout())
         finally:
             q.stop()
 
@@ -237,6 +249,8 @@ def run_multivm(ctx: TestContext, report: Report, arches) -> None:
                     env=env,
                     stdout=f,
                     stderr=subprocess.STDOUT,
+                    # 整个多 VM 脚本（起 vm1 → detach → vm2 → 两个 uname）
+                    # 是复合场景，不是单步等待，显式放宽到 15 分钟。
                     timeout=ctx.timeout(900),
                 )
             assert proc.returncode == 0, f"多 VM 回归失败，见 {log}"

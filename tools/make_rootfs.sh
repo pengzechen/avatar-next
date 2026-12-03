@@ -44,11 +44,15 @@ mkdir -p "$ROOTFS_STAGE/root" "$ROOTFS_STAGE/tmp" "$ROOTFS_STAGE/etc"
 if [ -f "apps/busybox-$ARCH" ]; then
     cp "apps/busybox-$ARCH" "$ROOTFS_STAGE/busybox"
     chmod +x "$ROOTFS_STAGE/busybox"
+    # 硬链接而不是 cp：busybox 每个架构 5-6 MiB，15 份副本要白吃 ~75-86 MiB
+    # 镜像空间（实测 aarch64 的 /bin 里光这一项就 86 MiB）。硬链接共享同一个
+    # inode，mkfs.ext4 -d 会原样保留（已验证），busybox 靠 argv[0] 认 applet，
+    # 所以 /bin/ls 和 /busybox 同 inode 与原行为完全等价。
+    # 不用符号链接：exec 路径不必依赖 readlink，和原来的独立文件最接近。
     for applet in sh ls cat echo pwd mkdir rm cp mv grep find ps kill dd time; do
-        cp "apps/busybox-$ARCH" "$ROOTFS_STAGE/bin/$applet"
-        chmod +x "$ROOTFS_STAGE/bin/$applet"
+        ln "$ROOTFS_STAGE/busybox" "$ROOTFS_STAGE/bin/$applet"
     done
-    echo "  [busybox + applets installed]"
+    echo "  [busybox + applets installed (hardlinked)]"
 fi
 
 # 安装所有 .bin.elf 优先于裸 .bin
@@ -126,8 +130,9 @@ if [ -n "${NGINX_BIN:-}" ] && [ -f "$NGINX_BIN" ]; then
     echo "  [nginx installed → /bin/nginx]"
 fi
 
-# 安装 guest Linux 镜像（AI rootfs 跳过：K3 的 AI 镜像不需要 guest，省 ~21 MiB）
-if [ "${AI_ROOTFS:-0}" != "1" ]; then
+# 安装 guest Linux 镜像（AI rootfs 跳过：K3 的 AI 镜像不需要 guest，省 ~21 MiB；
+# VMM=0 也跳过：内核里没有 guest loader / /dev/vmm，装进去纯属死重量）
+if [ "${AI_ROOTFS:-0}" != "1" ] && [ "${VMM:-1}" = "1" ]; then
 # 安装 guest Linux 镜像（供 GUEST_LINUX 直启 / vmm-run 从 rootfs 加载）
 # 目录名与 include/vmm/guest_loader.h 的 GUEST_LINUX_*_PATH 必须一致。
 if [ "$ARCH" = "riscv64" ]; then
@@ -222,8 +227,17 @@ if [ "${AI_ROOTFS:-0}" != "1" ] && [ -d "$LTP_BIN_DIR" ] &&
     [ "$(ls -1 "$LTP_BIN_DIR"/*.sh "$LTP_BIN_DIR"/[a-z]* 2>/dev/null | wc -l)" -gt 1 ]; then
     mkdir -p "$ROOTFS_STAGE/ltp"
     cp "$LTP_BIN_DIR"/* "$ROOTFS_STAGE/ltp/"
+    # 测例是 musl **static-pie** 且带完整调试信息（每个 ~1 MiB，105 个合计
+    # 87-113 MiB），运行期根本用不到符号表。安装时 strip 掉：实测
+    # aarch64 104->33、riscv64 113->25、x86_64 87->30 MiB。
+    # 只 strip 装进镜像的副本 —— tests/ltp/bin/ 下的原件保持带符号，
+    # 宿主侧 gdb 排查失败测例时还能用。
+    if command -v "$ARCH-linux-musl-strip" >/dev/null 2>&1; then
+        find "$ROOTFS_STAGE/ltp" -maxdepth 1 -type f ! -name '*.sh' \
+            -exec "$ARCH-linux-musl-strip" {} + 2>/dev/null || true
+    fi
     chmod +x "$ROOTFS_STAGE/ltp/"*
-    echo "  [LTP testcases installed → /ltp/]"
+    echo "  [LTP testcases installed → /ltp/ (stripped)]"
 fi
 
 # /etc/passwd: root 无密码；nobody 供 LTP getpwnam("nobody") 使用

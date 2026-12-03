@@ -47,6 +47,9 @@ LTP_BINS         := $(wildcard $(LTP_BIN_DIR)/*)
 #      在宿主侧指向别的内存 —— 结果是 NPU 读到垃圾，不报错。
 # 完整的链路与三处地址的一致性见 docs/vmm/AARCH64_GUEST_NPU.md。
 ifeq ($(GUEST_NPU),1)
+  ifneq ($(VMM),1)
+    $(error GUEST_NPU=1 requires VMM=1: NPU passthrough is a VMM device (VNPU))
+  endif
   # 判据是**平台**（MEM_PLATFORM_DEFINE 由 build/$(PLATFORM)/platform.mk 生成，
   # 正是喂给 -DPLATFORM_RK3588 的那个），不是 GIC 版本。
   # ⚠️ 别把这条写成"GIC 必须是 v3"：QEMU 的 aarch64 也是 v3，那样写 QEMU
@@ -111,7 +114,12 @@ RISCV_GUEST_SMP_DTBS := imgs/guests/rv64/linux-smp2.dtb \
                         imgs/guests/rv64/linux-smp8.dtb \
                         imgs/guests/rv64/linux-smp12.dtb
 
-ifneq ($(filter $(ARCH),aarch64 riscv64 x86_64),)
+# VMM=0：内核里没有 /dev/vmm、也没有 guest loader，/guests 下的镜像和
+# /bin/vmm-run 都是死重量（三架构加起来 ~20-40 MiB）。这里直接把 guest 文件
+# 列表清空，make_rootfs.sh 也按 VMM=0 跳过安装。
+ifneq ($(VMM),1)
+GUEST_LINUX_FILES :=
+else ifneq ($(filter $(ARCH),aarch64 riscv64 x86_64),)
 ifeq ($(ARCH),x86_64)
 # x86 guest 镜像：bzImage（自编 linux-6.2.15，带 HdrS 64 位入口）+ initramfs
 # 源文件叫 initrd.gz 但内容是**裸 cpio**（和 rv64 一样，别再纠结后缀）；
@@ -138,7 +146,12 @@ endif
 # GUEST_NPU 也必须进变体名：两版的 DTB 大小只差 629 字节，装错的那一版
 # 会让 guest 要么没有 npu 节点（跑不了 NPU），要么白挖 48 MiB RAM，
 # 而 rootfs 本身看起来完全正常。
-GUEST_GIC_STAMP := $(BUILD_DIR)/.guest-gic-$(if $(filter v3,$(GIC_VER)),v3,v2)$(if $(GUEST_NPU),-npu,)$(if $(filter-out 1,$(GUEST_VCPUS)),-vcpus$(GUEST_VCPUS),)
+#
+# VMM=0 同样要进变体名：它决定 rootfs 里到底装不装 /guests 与 /bin/vmm-run，
+# 而 make 不跟踪变量值。没有这个后缀时，先 `VMM=1 rootfs` 再 `VMM=0 rootfs`
+# 会把旧镜像原样留下（依赖没变、mtime 更新），看着"关了 VMM"其实镜像里
+# 还全是 guest；反方向同理（VMM=0 的镜像被 VMM=1 直接复用，guest 不见了）。
+GUEST_GIC_STAMP := $(BUILD_DIR)/.guest-gic-$(if $(filter v3,$(GIC_VER)),v3,v2)$(if $(GUEST_NPU),-npu,)$(if $(filter-out 1,$(GUEST_VCPUS)),-vcpus$(GUEST_VCPUS),)$(if $(filter 0,$(VMM)),-novmm,)
 $(GUEST_GIC_STAMP):
 	@rm -f $(BUILD_DIR)/.guest-gic-*
 	@touch $@
@@ -159,6 +172,7 @@ $(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs
 	 BUILD_DIR="$(BUILD_DIR)" \
 	 LTP_BIN_DIR="$(LTP_BIN_DIR)" \
 	 VMM_RUN_BIN="$(VMM_RUN_BIN)" \
+	 VMM="$(VMM)" \
 	 EPOLL_PERF_BIN="$(EPOLL_PERF_BIN)" \
 	 RACETEST_BIN="$(RACETEST_BIN)" \
 	 REBOOT_BIN="$(REBOOT_BIN)" \

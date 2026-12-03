@@ -18,9 +18,10 @@ PLATFORM_STATIC_OBJECT := $(BUILD_DIR)/platform_static.o
 # kernel/ 下所有 .c/.S 由 find 递归发现，不再逐文件列举——新增内核源文件
 # 不需要改 Makefile。
 #
-# 排除项只有两类：
+# 排除项只有三类：
 #   1. 其它架构的 mm/task/vmm 子目录（每个架构只选一套）
 #   2. kernel/vmm/vdev/ —— 它按「文件」而非目录区分架构，见下方按 ARCH 的列表
+#   3. VMM=0 时整个 kernel/vmm/（以及依赖它的文件，见下面各处 filter-out）
 #
 # 注意 $(filter-out) 的模式里**只有第一个 '%' 是通配符**，后面的 '%' 按字面量
 # 匹配。所以只能用「目录前缀字面量 + 单个尾部 %」的形式；
@@ -32,7 +33,8 @@ _KERNEL_OTHER_ARCH   := $(filter-out $(ARCH),$(_KERNEL_ARCHES))
 _KERNEL_EXCLUDE_DIRS := $(foreach a,$(_KERNEL_OTHER_ARCH),$(foreach m,$(_KERNEL_ARCH_MODULES),$(KERNEL_DIR)/$(m)/$(a)/)) \
                         $(KERNEL_DIR)/vmm/vdev/ \
                         $(KERNEL_DIR)/net/lwip/
-_KERNEL_EXCLUDE_PAT  := $(addsuffix %,$(_KERNEL_EXCLUDE_DIRS))
+_KERNEL_EXCLUDE_PAT  := $(addsuffix %,$(_KERNEL_EXCLUDE_DIRS)) \
+                        $(if $(filter 0,$(VMM)),$(KERNEL_DIR)/vmm/%)
 
 # 注：$(shell ...) 的输出按空白切词，路径不能含空格（kernel/ 下当前没有）。
 _KERNEL_FOUND := $(patsubst ./%,%,$(shell find $(KERNEL_DIR) -type f \( -name '*.c' -o -name '*.S' \) 2>/dev/null | LC_ALL=C sort))
@@ -59,7 +61,15 @@ _KERNEL_VGIC_SRCS   := $(if $(filter v3,$(GIC_VER)),\
 # vdev 下按文件选架构；loader/ 下的 guest_loader.c 按架构显式加入（见下方列表）。
 # vnpu.c 受 VNPU= 控制（见 mk/config.mk）：VNPU=0 时根本不编它，
 # 接口由 include/vmm/vmm_vnpu.h 的 static inline 空实现顶上。
-ifeq ($(ARCH),aarch64)
+#
+# GUEST_TEST_OBJ 是两个内嵌 guest 程序（apps/<arch>/guest_test.S 等），只被
+# tests/unit-test/vmm_test.c 用到 —— 所以和 VMM 同生共死：VMM=0 时既不编
+# vdev，也不编它们，否则会留下一堆没人引用的内嵌 guest 机器码。
+ifeq ($(VMM),0)
+    _KERNEL_VDEV_SRCS     :=
+    _KERNEL_ARCHONLY_SRCS :=
+    GUEST_TEST_OBJ        :=
+else ifeq ($(ARCH),aarch64)
     _KERNEL_VDEV_SRCS     := $(KERNEL_DIR)/vmm/vdev/console/vpl011.c \
                              $(if $(filter 1,$(VNPU)),$(KERNEL_DIR)/vmm/vdev/npu/vnpu.c) \
                              $(_KERNEL_VGIC_SRCS)
@@ -93,8 +103,14 @@ KERNEL_SRCS += $(_KERNEL_VDEV_SRCS) $(_KERNEL_ARCHONLY_SRCS)
 
 # fs/ 下的 VFS / pseudofs / 总入口。后端的 core 与 port 由 §8/§8b 单独编译，
 # 不在这个列表里；这里只收"内核文件系统层"。
+#
+# vmm_dev.c（/dev/vmm 的实现）依赖 kernel/vmm/ 的全部 API，VMM=0 时必须一起
+# 摘掉；pseudofs.c 的设备表则由 VMM_GUEST_LINUX_SUPPORTED 控制不注册它。
 FS_CORE_SRCS := $(FS_DIR)/init.c $(FS_DIR)/vfs/vfs.c $(FS_DIR)/vfs/fat_vfs.c \
                 $(wildcard $(FS_DIR)/pseudofs/*.c)
+ifeq ($(VMM),0)
+FS_CORE_SRCS := $(filter-out $(FS_DIR)/pseudofs/vmm_dev.c,$(FS_CORE_SRCS))
+endif
 KERNEL_SRCS += $(FS_CORE_SRCS)
 
 # 源路径 → 扁平对象名：kernel/mm/pmm.c → $(BUILD_DIR)/kernel_mm_pmm.o
@@ -136,9 +152,11 @@ KERNEL_LWEXT4_SRCS := \
 # 写 guest 内存），它同样 #include "fs/vfs.h"（→ <ext4.h>），所以**必须进同一组** ——
 # 少了这一条，编译会以 "include/fs/vfs.h:14:10: fatal error: ext4.h: No such file" 失败，
 # 而且因为 §236 的 filter-out，它同时还会触发下面的「分组完整性断言」。
+ifeq ($(VMM),1)
 ifneq ($(filter $(ARCH),aarch64 riscv64 x86_64),)
 KERNEL_LWEXT4_SRCS += $(KERNEL_DIR)/vmm/loader/guest_loader.c \
                       $(KERNEL_DIR)/vmm/loader/image_load.c
+endif
 endif
 
 # 文件系统总入口和 FAT 的 VFS 胶水都需要 FatFs 头（ff.h）和 lwext4 头
@@ -186,7 +204,11 @@ endif
 TEST_BOOT_HOOKS := $(UNIT_TEST_DIR)/guest_test.c $(UNIT_TEST_DIR)/vcpu_thread_test.c
 
 # 测试源文件（tests/unit-test/）。pmm 单独编译，其余自动链接进内核。
-TESTS_SOURCES := $(filter-out $(UNIT_TEST_DIR)/pmm_test.c $(TEST_BOOT_HOOKS), \
+# vmm_test.c 定义 run_vmm_test()，里面直接调 vm_create / vcpu_task_create，
+# VMM=0 时整个文件摘掉（它的调用者 vcpu_thread_test.c 只随 VMM_TEST=1 链接，
+# 而那个变体已经被 mk/variants.mk 挡在 VMM=0 外面了）。
+TESTS_SOURCES := $(filter-out $(UNIT_TEST_DIR)/pmm_test.c $(TEST_BOOT_HOOKS) \
+                 $(if $(filter 0,$(VMM)),$(UNIT_TEST_DIR)/vmm_test.c), \
                  $(wildcard $(UNIT_TEST_DIR)/*.c))
 TESTS_OBJECTS := $(TESTS_SOURCES:$(UNIT_TEST_DIR)/%.c=$(BUILD_DIR)/tests_%.o)
 

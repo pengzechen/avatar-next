@@ -6,6 +6,11 @@ APPS_DIR := apps/$(ARCH)
 APPS_LD := $(APPS_DIR)/app.ld
 # crt0.S 是 C 程序的启动文件，不单独编译为二进制，需排除
 APPS_SOURCES := $(filter-out $(APPS_DIR)/crt0.S, $(wildcard $(APPS_DIR)/*.S))
+# guest_test.S / el0_loop.S 是 VMM 自测用的内嵌 guest 机器码（见 mk/sources.mk
+# 的 GUEST_TEST_OBJ）。VMM=0 时它们既不进内核也不该进 rootfs，摘掉更干净。
+ifeq ($(VMM),0)
+APPS_SOURCES := $(filter-out $(APPS_DIR)/guest_test.S $(APPS_DIR)/el0_loop.S,$(APPS_SOURCES))
+endif
 APPS_OBJECTS := $(APPS_SOURCES:$(APPS_DIR)/%.S=$(BUILD_DIR)/apps_%.o)
 APPS_BINS := $(APPS_SOURCES:$(APPS_DIR)/%.S=$(BUILD_DIR)/%.bin)
 
@@ -54,9 +59,14 @@ AI_TEST_BIN    := $(BUILD_DIR)/ai-test
 TCM_PROBE_CC   := $(ARCH)-linux-musl-gcc
 TCM_PROBE_BIN  := $(BUILD_DIR)/tcm-probe
 
-# ime-probe：IMEvmadot SIGILL 探针（Phase 0）。静态链接。
+# ime-probe：IMEvmadot SIGILL 探针（Phase 0）。仅 RISC-V IME。
+ifeq ($(ARCH),riscv64)
 IME_PROBE_CC   := $(ARCH)-linux-musl-gcc
 IME_PROBE_BIN  := $(BUILD_DIR)/ime-probe
+else
+IME_PROBE_CC   :=
+IME_PROBE_BIN  :=
+endif
 
 # rtps：/proc/<pid>/status 的 RT 任务观察器（apps/c/rtps.c）。
 # 静态链接，装进 /bin/rtps；busybox ps 看不到 Policy/RtPrio，用这个看。
@@ -97,8 +107,13 @@ endif
 # 只给「已实现 Linux guest 启动」的架构构建与安装（与 include/vmm/vmm.h 的
 # VMM_GUEST_LINUX_SUPPORTED 保持一致）。helper 本身是纯 C + ioctl，
 # 与架构无关，三个架构共用同一份 apps/c/vmm_run.c。
+# VMM=0 时既不构建也不装进 rootfs —— 内核里没有 /dev/vmm，装了也用不了。
 ifneq ($(filter $(ARCH),aarch64 riscv64 x86_64),)
+ifeq ($(VMM),0)
+VMM_RUN_BIN      :=
+else
 VMM_RUN_BIN      := apps/vmm-run-$(ARCH)
+endif
 else
 VMM_RUN_BIN      :=
 endif
@@ -183,11 +198,13 @@ $(TCM_PROBE_BIN): apps/c/tcm_probe.c
 	$(TCM_PROBE_CC) -O2 -Wall -Wextra -static -pthread $< -o $@
 	@echo "tcm-probe app created: $@"
 
+ifeq ($(ARCH),riscv64)
 ime-probe: $(IME_PROBE_BIN)
 
 $(IME_PROBE_BIN): apps/c/ime_probe.c
 	$(IME_PROBE_CC) -O2 -Wall -Wextra -static -pthread $< -o $@
 	@echo "ime-probe app created: $@"
+endif
 
 # §11c-2  rtps：/proc/<pid>/status 的 RT 任务观察器，静态链接
 rtps: $(RTPS_BIN)
@@ -213,9 +230,12 @@ $(RTDEMO_USER_BIN): apps/c/rt_demo_user.c apps/c/rtctl_abi.h
 	@echo "rt-demo app created: $@"
 
 # §11c-2  vmm-run：静态链接，免得还依赖 rootfs 里的动态 loader
+# VMM=0 时 VMM_RUN_BIN 为空，这里连同规则一起跳过（空目标会让 make 报错）。
+ifneq ($(VMM_RUN_BIN),)
 $(VMM_RUN_BIN): apps/c/vmm_run.c
 	$(ARCH)-linux-musl-gcc -O2 -Wall -Wextra -static $< -o $@
 	@echo "vmm-run helper created: $@"
+endif
 
 # dmatest（仅 DMA=1 时有用例）
 ifneq ($(DMATEST_BIN),)

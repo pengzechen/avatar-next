@@ -153,8 +153,17 @@
    哪些架构已经实现「从 rootfs 加载并启动 Linux guest」(kernel/vmm/loader/guest_loader.c)。
    用一个宏而不是到处写 #if ARCH_AARCH64：/dev/vmm, kernel_main 的直启分支
    都要按它开关, 散落的架构判断会在加架构时漏掉一处。
+
+   CONFIG_VMM 由 Makefile 的 VMM=0/1 转成 -DCONFIG_VMM（mk/variants.mk）。
+   VMM=0 时 kernel/vmm/ 整段不编, 所以这里必须同时为 0 —— 否则
+   fs/pseudofs/pseudofs.c 仍会注册 /dev/vmm, 链接期直接 undefined reference
+   到 vmm_dev_*。头文件被单独包含时（比如文档工具）默认按 1 处理。
 */
-#define VMM_GUEST_LINUX_SUPPORTED (ARCH_AARCH64 || ARCH_RISCV64 || ARCH_X86_64)
+#ifndef CONFIG_VMM
+#define CONFIG_VMM 1
+#endif
+
+#define VMM_GUEST_LINUX_SUPPORTED (CONFIG_VMM && (ARCH_AARCH64 || ARCH_RISCV64 || ARCH_X86_64))
 
 /* 前向声明：避免与 task.h 循环包含 */
 struct task;

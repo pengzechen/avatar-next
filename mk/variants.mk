@@ -13,6 +13,16 @@
 VMM_TEST ?= 0
 NGINX_TEST ?= 0
 GUEST_LINUX ?= 0
+
+# VMM=0（mk/config.mk）时内核里根本没有 vmm_*/vm_create 等符号，这两个变体
+# 链接的 boot 钩子（tests/unit-test/{guest_test,vcpu_thread_test}.c）会直接
+# undefined reference。在解析期就报清楚，别等到链接阶段看一屏符号缺失。
+ifeq ($(VMM),0)
+ifneq ($(filter 1,$(GUEST_LINUX) $(VMM_TEST)),)
+$(error VMM=0 cannot be combined with GUEST_LINUX=1/VMM_TEST=1: both need a kernel that can create VMs)
+endif
+endif
+
 ifeq ($(GUEST_LINUX),1)
     TEST_BOOT_SRC := $(UNIT_TEST_DIR)/guest_test.c
     _BUILD_VARIANT := guest_linux
@@ -125,6 +135,13 @@ endif
 # 同时 mk/sources.mk 会把 vnpu.c 从源文件列表里摘掉，所以它必须进 _CFG_SIG。
 CFLAGS += -DCONFIG_VMM_VNPU=$(VNPU)
 
+# VMM=0 的编译期开关（语义见 mk/config.mk 的 VMM 说明）。三个落点：
+#   mk/sources.mk                  — kernel/vmm/、vmm_dev.c、vmm_test.c 不编
+#   fs/pseudofs/pseudofs.c         — /dev/vmm 不注册（VMM_GUEST_LINUX_SUPPORTED）
+#   mk/rootfs.mk / make_rootfs.sh  — 不装 vmm-run 与 guest 镜像
+# 它改源文件列表和每个 TU 的编译结果，必须进 _CFG_SIG。
+CFLAGS += -DCONFIG_VMM=$(VMM)
+
 # 变体改变时自动清除**受变体影响的**对象文件，防止复用缓存了错误条件编译的 .o。
 #
 # 变体 → 条件编译落点。切换方向两个方向都要正确，所以这里取所有变体的
@@ -188,7 +205,7 @@ _CFG_STAMP_FILE := $(BUILD_DIR)/.build-cfg
 # RT_IRQ_TRACE 会影响所有包含 exception_impl.h 的 TU（arch_irq_save/restore
 # 内联点遍布全内核），因此必须进 _CFG_SIG 触发全量重编，不能只靠
 # _VARIANT_OBJS 的细粒度清理。
-_CFG_SIG        := $(GIC_VER)/smp$(SMP)/vcpus$(GUEST_VCPUS)/log$(LOG)/mods$(LOG_MODULES)/fp$(FP)/fatmp$(FAT_MOUNT_POINT)/rtirq$(RT_IRQ_TRACE)/vnpu$(VNPU)
+_CFG_SIG        := $(GIC_VER)/smp$(SMP)/vcpus$(GUEST_VCPUS)/log$(LOG)/mods$(LOG_MODULES)/fp$(FP)/fatmp$(FAT_MOUNT_POINT)/rtirq$(RT_IRQ_TRACE)/vnpu$(VNPU)/vmm$(VMM)
 _CFG_CHECK := $(shell \
     mkdir -p $(BUILD_DIR) 2>/dev/null; \
     rm -f $(BUILD_DIR)/.gic-last; \

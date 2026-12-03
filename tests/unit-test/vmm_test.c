@@ -43,6 +43,7 @@
 
 #include "arch.h"
 #include "klog.h"
+#include "task/preempt.h" /* x86: 三线程创建期间禁止抢占，见 run_vmm_test */
 #include "task/task.h"
 #include "vmm/vmm.h"
 
@@ -230,6 +231,20 @@ void run_vmm_test(void)
     */
     KLOG_INFO("\n=== Avatar OS: x86_64 VMX VMM Test ===\n");
 
+    /*
+       创建期间禁止抢占：本函数跑在 boot/idle 上下文上（不是普通任务），
+       一旦在"还没建完三个线程"时被 tick 切走，host/vcpu 循环都是常驻
+       runnable，idle 不会再被 pick_next 选中 —— boot 上下文再也回不来。
+       x86 的 VMX 初始化比另两个架构慢，SMP>1 下这个窗口是真实存在的
+       （2026-12-03 SMP=4 soak：日志里只有 Thread 1/2，Thread 3 从未创建，
+       测试框架等 [user_test] 等到 180s 超时）。
+
+       preempt_disable() 只挡住 trap 返回路径的抢占（preemptible() 检查
+       preempt_count），等三个线程都建好后 preempt_enable() 再放行。
+       aarch64/riscv 的 guest 会 WFI，idle 有机会跑，不需要这层保护。
+    */
+    preempt_disable();
+
     /* Thread 1: VMX root kernel loop */
     task_t *host_task = task_create("x86_host", x86_host_loop, NULL, 5);
     if (host_task)
@@ -237,7 +252,25 @@ void run_vmm_test(void)
     else
         KLOG_ERROR("Failed to create x86_host_loop thread!\n");
 
-    /* Thread 2: VMX non-root guest vCPU */
+    /*
+       Thread 3 必须在 vCPU **之前**建：这里跑在 boot/idle 上下文上，
+       而 x86 的 VMX 初始化(VMXON/VMPTRLD/VMCS)比另两个架构慢，SMP>1 时
+       很可能在"创建完 vcpu 任务、还没来得及建 Thread 3"之间来一次 tick。
+       一旦被切走，host 循环和 vcpu 循环都是常驻 runnable，idle 不会再被
+       pick_next 选中 —— boot 上下文永远回不来，Thread 3 从未创建，测试框架
+       等 [user_test] 标记等到 180s 超时（2026-12-03 SMP=4 soak 实测：
+       日志里只有 Thread 1/2，没有 Thread 3）。
+       三个线程互相独立，调换创建顺序不影响"三线程并发切换"的测试目标。
+    */
+    task_t *u_task =
+        process_create("u_loop", (uint64_t)user_test_program, 0x4000, /* 16KB, 覆盖 user_test_program 代码 */
+                       0x200000, 5);
+    if (u_task)
+        KLOG_INFO("Thread 3 [user]:      id=%u entry=%p\n", u_task->id, (void *)user_test_program);
+    else
+        KLOG_ERROR("Failed to create user loop thread!\n");
+
+    /* Thread 2: VMX non-root guest vCPU（最后创建，理由见上） */
     g_x86_vm.cfg.mem_base = 0;
     g_x86_vm.cfg.mem_size = 0; /* no EPT, guest shares host CR3 */
     g_x86_vm.cfg.nr_vcpus = 1;
@@ -256,14 +289,7 @@ void run_vmm_test(void)
         KLOG_ERROR("vm_create (VMX) failed!\n");
     }
 
-    /* Thread 3: Ring3 user process */
-    task_t *u_task =
-        process_create("u_loop", (uint64_t)user_test_program, 0x4000, /* 16KB, 覆盖 user_test_program 代码 */
-                       0x200000, 5);
-    if (u_task)
-        KLOG_INFO("Thread 3 [user]:      id=%u entry=%p\n", u_task->id, (void *)user_test_program);
-    else
-        KLOG_ERROR("Failed to create user loop thread!\n");
+    preempt_enable();
 
 #else
     KLOG_INFO("[vmm_test] No VMM test for this architecture\n");
