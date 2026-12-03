@@ -331,15 +331,25 @@ if [ -n "${PYTHON_DEV_ROOTFS:-}" ]; then
     # ext4 superblock 的 write_time 设置，TLS 证书校验正常，不需要
     # trusted-host / 关闭校验。
     mkdir -p "$ROOTFS_STAGE/etc"
+    touch "$ROOTFS_STAGE/etc/hosts"
     if ! grep -q 'pypi.org' "$ROOTFS_STAGE/etc/hosts" 2>/dev/null; then
         cat >> "$ROOTFS_STAGE/etc/hosts" <<'HOSTS'
 151.101.0.223 pypi.org
 151.101.0.223 files.pythonhosted.org
 HOSTS
     fi
+    if ! grep -q 'pypi.tuna.tsinghua.edu.cn' "$ROOTFS_STAGE/etc/hosts" 2>/dev/null; then
+        echo '101.6.15.130 pypi.tuna.tsinghua.edu.cn' >> "$ROOTFS_STAGE/etc/hosts"
+    fi
+
+    # 默认走清华 TUNA 镜像；HTTPS 证书由内核的墙上时钟保证可校验。
+    cat > "$ROOTFS_STAGE/etc/pip.conf" <<'PIPCONF'
+[global]
+index-url = https://pypi.tuna.tsinghua.edu.cn/simple
+PIPCONF
 
     echo "  [musl Python installed → /usr/bin/python3, /root/hello.py]"
-    echo "  [pip PyPI hosts → /etc/hosts]"
+    echo "  [pip index → 清华 TUNA]"
 fi
 
 # /etc/passwd: root 无密码；nobody 供 LTP getpwnam("nobody") 使用

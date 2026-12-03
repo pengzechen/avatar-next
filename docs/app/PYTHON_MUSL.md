@@ -67,6 +67,7 @@ pip --version
 # pip 25.0.1 from /usr/lib/python3.12/site-packages/pip (python 3.12)
 
 pip install requests
+# Looking in indexes: https://pypi.tuna.tsinghua.edu.cn/simple
 # Successfully installed certifi charset_normalizer idna requests urllib3
 
 python3 -c 'import requests; r=requests.get("https://pypi.org", timeout=20); print(r.status_code)'
@@ -107,9 +108,11 @@ python3 -c 'import requests; r=requests.get("https://pypi.org", timeout=20); pri
   `py3-pip` 包（Alpine v3.20 main 里没有与 Python 3.12 匹配的版本）；
 - 同时装 `ca-certificates-bundle`，把 `/etc/ssl` 合并进 rootfs，供 pip/ssl
   访问 HTTPS；
-- `/etc/hosts` 里固定 PyPI 的 Fastly anycast IP（`151.101.0.223`）：
-  musl 的 `getaddrinfo()` 目前走不通（内核 `sendmsg/recvmsg` 未实现），
-  但 raw UDP DNS 是通的；用 hosts 绕开解析；
+- `/etc/pip.conf` 默认 `index-url` 指向清华 TUNA
+  `https://pypi.tuna.tsinghua.edu.cn/simple`；
+- `/etc/hosts` 里固定镜像 IP（清华 `101.6.15.130`，PyPI/Fastly
+  `151.101.0.223`）：musl 的 `getaddrinfo()` 目前走不通（内核
+  `sendmsg/recvmsg` 未实现），但 raw UDP DNS 是通的；用 hosts 绕开解析；
 - 内核把 ext4 rootfs superblock 的 `write_time` 作为墙上时钟起点
   （`fs/init.c`），`clock_gettime(CLOCK_REALTIME)`/`gettimeofday` 加上
   这个 base。没有 RTC，否则时间从 1970 开始，TLS 证书会
@@ -137,9 +140,9 @@ glibc；Python 包本身就是 musl 原生二进制。
   的 fd 问题，待查）。因此 `pip` 的 musllinux 标签探测已在 overlay 里
   改成固定 `musl 1.2`；依赖 `subprocess.PIPE` 的包/`pip` 构建 sdist 可能
   失败。纯 wheel 安装不受影响。
-- PyPI 的地址是 `/etc/hosts` 里写死的 Fastly IP（`151.101.0.223`）。
-  Fastly 换 IP 时需要同步更新；彻底解决要等内核实现 `sendmsg/recvmsg`
-  或内置 DNS 客户端。
+- 镜像地址是 `/etc/hosts` 里写死的 IP：清华 `101.6.15.130`、
+  PyPI/Fastly `151.101.0.223`。镜像站换 IP 时需要同步更新；彻底解决要等
+  内核实现 `sendmsg/recvmsg` 或内置 DNS 客户端。
 - 墙上时钟来自 rootfs 镜像的 ext4 `write_time`，不是真实 RTC。镜像构建
   很久以后再启动，时间会停在构建时刻；证书过期后 HTTPS 会失败。
 - `pip install` 下载纯 wheel 没问题；需要本地编译的 sdist / 依赖
