@@ -7,6 +7,9 @@
 #include "fs/kernel_stat.h"
 #include "linux/syscall.h"
 #include "linux/syscall_internal.h"
+
+/* ext4 镜像 write_time 作为墙上时钟基准，见 sys_gettimeofday()。 */
+static uint64_t g_wall_time_base_s;
 #include "linux/syscall_trace.h"
 #include "linux/core/futex.h"
 #include "klog.h"
@@ -1254,6 +1257,8 @@ void syscall_handler(trap_frame_t *frame)
         if (regs[1]) {
             struct kernel_timespec ts;
             uint64_t ns = kernel_get_ns();
+            if ((int)regs[0] == 0 /* CLOCK_REALTIME */)
+                ns += g_wall_time_base_s * 1000000000ULL;
             ts.tv_sec = (int64_t)(ns / 1000000000ULL);
             ts.tv_nsec = (int64_t)(ns % 1000000000ULL);
             /* 用户指针必须校验后再写；x86 上未映射的 raw syscall 号可能
@@ -1792,6 +1797,14 @@ int64_t sys_close(int fd)
     return -1;
 }
 
+/* ext4 镜像的 superblock write_time 作为墙上时钟基准；由 fs_init() 设置。
+   没有 RTC，开机时 kernel_get_ns() 从 0 开始，直接返回会让 TLS 证书
+   "not yet valid"（pip/requests 的 HTTPS 全挂）。 */
+void sys_set_wall_time_base(uint32_t sec)
+{
+    g_wall_time_base_s = sec;
+}
+
 int64_t sys_gettimeofday(struct timeval *tv, void *tz)
 {
     (void)tz;
@@ -1802,7 +1815,7 @@ int64_t sys_gettimeofday(struct timeval *tv, void *tz)
        指针规则)。tv == NULL 是合法调用(只查询时区)；本内核没有时区。
     */
     if (tv) {
-        uint64_t ns = kernel_get_ns();
+        uint64_t ns = kernel_get_ns() + g_wall_time_base_s * 1000000000ULL;
         struct timeval ktv;
 
         ktv.tv_sec = (long)(ns / 1000000000ULL);

@@ -191,6 +191,7 @@ FS_WRAP(const ext4_direntry *, ext4_dir_entry_next, (ext4_dir *dir), (dir))
 FS_WRAP(int, ext4_dir_mk, (const char *path), (path))
 FS_WRAP(int, ext4_dir_open, (ext4_dir *dir, const char *path), (dir, path))
 FS_WRAP(int, ext4_dir_rm, (const char *path), (path))
+FS_WRAP(int, ext4_get_sblock, (const char *mount_point, struct ext4_sblock **sb), (mount_point, sb))
 FS_WRAP(int, ext4_fclose, (ext4_file *file), (file))
 FS_WRAP(int, ext4_fopen,
         (ext4_file *file, const char *path, const char *flags),

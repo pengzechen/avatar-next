@@ -43,6 +43,8 @@
 #define BDEV_NAME_RAM "ramblk0"
 #define BDEV_NAME_MBR "root"
 
+extern void sys_set_wall_time_base(uint32_t sec);
+
 #define FS_ENOENT 2
 #define FS_EIO    5
 #define FS_ENODEV 19
@@ -262,6 +264,16 @@ static int fs_mount_bdev(struct ext4_blockdev *bdev, const char *name, int parti
     }
 
     KLOG_INFO("[fs] Root filesystem mounted successfully at '%s'\n", ROOTFS_MP);
+
+    /* 没有 RTC：用 ext4 镜像的 write_time 作为墙上时钟起点，否则时间从
+       1970 开始，pip/requests 的 TLS 证书会 not-yet-valid。 */
+    struct ext4_sblock *sb = NULL;
+    int sb_rc = ext4_get_sblock(ROOTFS_MP, &sb);
+    if (sb_rc == EOK && sb && sb->write_time) {
+        sys_set_wall_time_base(sb->write_time);
+        KLOG_INFO("[fs] wall clock base = %u (ext4 write_time)\n", sb->write_time);
+    }
+
     fs_dump_root_dir();
     return 0;
 }
