@@ -419,8 +419,12 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         regs[0] = (uint64_t)(int64_t)AT_FDCWD;
         *nr = LINUX_SYS_OPENAT;
         break;
-    case 86: /* link(old,new) → stub 0 (not critical) */
-        *nr = 0x7FFFFFFEULL;
+    case 86: /* link(old,new) → LINUX_SYS_LINKAT(-EPERM)：我们不支持硬链接。
+                **不能返回 0**：dropbear 生成 host key 时会先写 .tmp、再
+                link() 成正式文件、最后 unlink .tmp；假的成功会让它把唯一
+                的副本删掉（表现为 "Failed reading hostkey"）。返回 EPERM
+                后 dropbear 按 EPERM 回退到直接写目标文件。 */
+        *nr = LINUX_SYS_LINKAT;
         break;
     case 87: /* unlink(path) → unlinkat(AT_FDCWD,path,0) */
         regs[2] = 0;
@@ -1441,8 +1445,8 @@ void syscall_handler(trap_frame_t *frame)
         regs[0] = 0;
         break;
 
-    case 37:  /* riscv64/aarch64 __NR_linkat */
-    case 265: /* x86_64 __NR_linkat */
+    case LINUX_SYS_LINKAT: /* riscv64/aarch64 __NR_linkat == 37 */
+    case 265:              /* x86_64 __NR_linkat */
         regs[0] = (uint64_t)(int64_t)-EPERM;
         break;
 

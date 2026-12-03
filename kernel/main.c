@@ -76,8 +76,11 @@ static void load_busybox(void *arg)
 
     KLOG_INFO("[busybox_loader] Loading /busybox from filesystem...\n");
 
-    /* 以 busybox 的 sh applet 进入交互 shell */
-    char *bb_argv[] = { "sh", "-i", NULL };
+    /*
+       先执行 /etc/rcS（rootfs 里用来启动 dropbear 等后台服务），
+       再 exec 成交互 shell。rcS 不存在时 [ -x ] 为假，直接继续。
+    */
+    char *bb_argv[] = { "sh", "-c", "[ -x /etc/rcS ] && . /etc/rcS; exec /bin/sh -i", NULL };
     char *bb_envp[] = { "PATH=/bin:/usr/bin:/sbin:/usr/sbin", "HOME=/root", "TERM=vt100", NULL };
 
     /*

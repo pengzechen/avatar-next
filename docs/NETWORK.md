@@ -1,0 +1,107 @@
+# 网络与 SSH（QEMU 三架构）
+
+本文记录 Avatar OS 当前的网络模型，以及如何从开发机通过 dropbear 登录三个
+QEMU 平台（aarch64 / riscv64 / x86_64）。
+
+## 1. 内核侧现状
+
+- 协议栈：lwIP（`kernel/net/lwip`），网卡驱动 `driver/net/virtio_net.c`
+  （virtio-mmio）。
+- 每架构 MMIO 基址在 `platforms/*/platform.conf` 的 `eth.base`：
+  - aarch64: `0x0a003e00`
+  - riscv64: `0x10008000`
+  - x86_64:  `0xfeb02e00`（`-machine microvm`）
+- 静态 IPv4（`kernel/net/net.c`）：
+  ```
+  addr=192.168.7.1/24   gw=192.168.7.1（自己）   MAC=52:54:00:12:34:56
+  ```
+- 内核内建服务：
+  | 端口 | 服务 | 备注 |
+  |---|---|---|
+  | 22/tcp | dropbear | rootfs 的 `/etc/rcS` 启动 |
+  | 80/tcp | lwIP HTTP server | `NGINX_TEST=1` 时关闭，让 nginx 用 |
+  | 67/udp | DHCP server | 给 **VMM 下游 guest** 发 192.168.7.2 |
+  | 1234/tcp | TCP echo | |
+  | 1235/udp | bwtest sink | |
+
+注意：Avatar 的 DHCP server 是给「跑在 Avatar 里的 guest Linux」用的；Avatar
+自己对 QEMU 主机侧是**静态 IP**，不跑 DHCP client。
+
+## 2. QEMU 主机侧：默认 user-net（slirp）
+
+`mk/toolchain.mk` 的默认 `QEMU_NET_FLAGS`：
+
+```
+-netdev user,id=net0,net=192.168.7.0/24,host=192.168.7.2,\
+hostfwd=tcp:127.0.0.1:$(NET_SSH_PORT)-192.168.7.1:22
+-device virtio-net-device,netdev=net0,mac=52:54:00:12:34:56
+```
+
+- slirp 的虚拟网段与 Avatar 同为 `192.168.7.0/24`，宿主是 `192.168.7.2`；
+- `hostfwd` 的 guest 地址必须**显式**写 `192.168.7.1`。写成 `-:22` 会落到
+  slirp 自己 DHCP 分配的地址（.15），Avatar 不认这个地址，症状是
+  「`nc 127.0.0.1:PORT` 通、SSH 一握手就断」。
+- 三架构默认端口（`mk/config.mk` 的 `NET_SSH_PORT`，可命令行覆盖）：
+  - aarch64: **2222**
+  - riscv64: **2223**
+  - x86_64:  **2224**
+
+## 3. SSH 登录
+
+```bash
+# 1) 构建（内核 + rootfs；rootfs 里会装 dropbear 与 /etc/rcS）
+make PLATFORM=qemu-virt-aarch64 kernel rootfs
+
+# 2) 启动（默认 user-net，自动打印 SSH 提示）
+make PLATFORM=qemu-virt-aarch64 run-net
+
+# 3) 开发机上
+ssh -p 2222 root@127.0.0.1
+```
+
+- rootfs 的 `/etc/rcS` 在交互 shell 之前执行：
+  ```sh
+  /usr/sbin/dropbear -R -B -p 22
+  ```
+  `-R` 首次启动生成 host key 到 `/etc/dropbear/`，`-B` 允许空密码。
+- 空密码只适合「hostfwd 绑在 127.0.0.1」的本地开发场景。需要公钥登录时，
+  在构建 rootfs 时注入：
+  ```bash
+  make PLATFORM=qemu-virt-aarch64 rootfs SSH_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub
+  ```
+  （会装到镜像的 `/root/.ssh/authorized_keys`，权限 600。）
+- x86_64 的 `run-net` 走 `-machine microvm -enable-kvm -cpu host`；没有 KVM 的
+  机器可以手工用 `-machine microvm -cpu max` 启动。
+
+## 4. 可选：tap 直连
+
+不想用 slirp 时（例如需要 ICMP、任意端口、固定 MAC/IP），用 tap：
+
+```bash
+sudo ip tuntap add dev tap0 mode tap user "$USER"
+sudo ip addr add 192.168.7.2/24 dev tap0
+sudo ip link set tap0 up
+make PLATFORM=qemu-virt-aarch64 run-net \
+  QEMU_NET_FLAGS='-netdev tap,id=net0,ifname=tap0,script=no,downscript=no -device virtio-net-device,netdev=net0,mac=52:54:00:12:34:56'
+ssh root@192.168.7.1     # 同一 /24，无需 hostfwd
+```
+
+tap 模式下宿主与 Avatar 同网段，`hostfwd` 不需要；但 Avatar 的默认网关仍是
+它自己（.1），访问其它网段需要在内核里补默认路由。
+
+## 5. 已知限制
+
+- `fexecve`（x86 上是 `execveat` 322）未实现：dropbear 启动时会打印
+  `Unknown syscall` / `fexecve failed, disabling re-exec`，功能不受影响。
+- 不支持硬链接：`link()/linkat()` 返回 `-EPERM`。dropbear 生成 host key 时
+  会先写 `.tmp`、再 link 成正式文件；x86 早期这里错误地返回 0，导致 dropbear
+  删掉 `.tmp` 后 host key 消失（表现为 `Couldn't read or generate hostkey`）。
+  改 syscall 桩时不要把它改回“假成功”。
+- x86 的 `utimensat` 仍是返回值 0 的桩：`touch` 一个**不存在**的文件会显示
+  成功但文件不会创建（shell `>` 重定向正常）。与 SSH 无关，暂未修。
+- x86 平台必须 `mmio_vma = true`：virtio-net 用物理地址时 boot 恒等映射可用、
+  用户进程页表不可用，dropbear 一发包就 `#PF`。
+- 历史文档 `docs/app/nginx/readme.md` 里的 `192.168.100.x` 是旧配置，当前是
+  `192.168.7.0/24`。
+- 三架构同时 `run-net` 时用不同 `NET_SSH_PORT`（默认已错开）；如果手动覆盖
+  `QEMU_NET_FLAGS`，端口提示不会打印，需要自己加 hostfwd。

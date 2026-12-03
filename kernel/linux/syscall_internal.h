@@ -34,6 +34,7 @@ typedef struct task task_t;
 #define LINUX_SYS_IOCTL           29
 #define LINUX_SYS_MKDIRAT         34
 #define LINUX_SYS_UNLINKAT        35
+#define LINUX_SYS_LINKAT          37
 #define LINUX_SYS_RENAMEAT        38
 #define LINUX_SYS_FTRUNCATE       46
 #define LINUX_SYS_FACCESSAT       48

@@ -142,6 +142,18 @@ ifeq ($(strip $(ARCH)),)
 $(error Failed to infer ARCH from $(_PLATFORM_CONF))
 endif
 
+# QEMU user-net 的 SSH hostfwd 端口。三个架构同时跑时错开，避免抢同一个
+# 127.0.0.1 端口；命令行可用 NET_SSH_PORT= 覆盖。
+ifeq ($(ARCH),aarch64)
+NET_SSH_PORT ?= 2222
+else ifeq ($(ARCH),riscv64)
+NET_SSH_PORT ?= 2223
+else ifeq ($(ARCH),x86_64)
+NET_SSH_PORT ?= 2224
+else
+NET_SSH_PORT ?= 2222
+endif
+
 PLATFORM_MK  := $(BUILD_DIR)/platform.mk
 $(shell python3 $(TOOLS_DIR)/gen_platform.py $(_PLATFORM_CONF) $(PLATFORM_MK) $(INCLUDE_DIR))
 -include $(PLATFORM_MK)

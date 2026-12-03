@@ -13,6 +13,11 @@ run-net: kernel $(ROOTFS_IMG)
 	fi
 	@echo "Starting QEMU for $(ARCH) with rootfs at $(ROOTFS_PHYS_ADDR) and virtio-net..."
 	@echo "QEMU_NET_FLAGS=$(QEMU_NET_FLAGS)"
+ifeq ($(origin QEMU_NET_FLAGS),command line)
+	@echo "  (custom QEMU_NET_FLAGS: SSH hostfwd 由你自行配置)"
+else
+	@echo "  SSH: ssh -p $(NET_SSH_PORT) root@127.0.0.1   # root 空密码，sshd 由 /etc/rcS 自动启动"
+endif
 	$(QEMU) $(if $(QEMU_RUN_NET_FLAGS),$(QEMU_RUN_NET_FLAGS),$(QEMU_FLAGS)) $(QEMU_ROOTFS_FLAGS) $(QEMU_NET_FLAGS)
 
 test-epoll-perf: epoll-perf kernel $(ROOTFS_IMG)

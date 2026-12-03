@@ -183,6 +183,11 @@ avatar/
 
 ### 数据结构和工具
 
+- **网络与 SSH**: `docs/NETWORK.md` - lwIP/virtio-net、静态 192.168.7.0/24、
+  QEMU user-net hostfwd（三架构端口 2222/2223/2224）、rootfs 的 `/etc/rcS`
+  自动启动 dropbear。改 `kernel/net/net.c`、`QEMU_NET_FLAGS`、rootfs sshd
+  或 syscall 的 link/utimensat 桩前必读。
+
 - **双向链表**: `docs/basic/LIST_API.md` - list.h Linux 风格链表
 - **字符串操作**: `docs/basic/STRING.md` - string.h 字符串和内存操作
 - **MMIO**: `docs/basic/MMIO.md` - mmio.h 内存映射 I/O

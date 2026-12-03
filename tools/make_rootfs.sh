@@ -49,7 +49,12 @@ if [ -f "apps/busybox-$ARCH" ]; then
     # inode，mkfs.ext4 -d 会原样保留（已验证），busybox 靠 argv[0] 认 applet，
     # 所以 /bin/ls 和 /busybox 同 inode 与原行为完全等价。
     # 不用符号链接：exec 路径不必依赖 readlink，和原来的独立文件最接近。
-    for applet in sh ls cat echo pwd mkdir rm cp mv grep find ps kill dd time; do
+    for applet in sh ls cat echo pwd mkdir rmdir rm cp mv ln grep find ps kill dd time \
+                  uname id hostname whoami ifconfig route netstat ping nc wget \
+                  vi sed awk head tail sort uniq tr cut date sleep touch \
+                  chmod chown mount umount df du free uptime dmesg less more \
+                  env printenv mktemp tar gzip gunzip md5sum sha256sum base64 \
+                  busybox; do
         ln "$ROOTFS_STAGE/busybox" "$ROOTFS_STAGE/bin/$applet"
     done
     echo "  [busybox + applets installed (hardlinked)]"
@@ -201,13 +206,9 @@ fi
 
 fi
 
-# 安装 Dropbear SSH 服务器
+# 安装 Dropbear SSH 服务器（三架构命名统一为 dropbearmulti-<arch>）
 DROPBEAR_MULTI="apps/dropbear-2024.86/dropbearmulti-$ARCH"
 DROPBEAR_STRIP="$ARCH-linux-musl-strip"
-if [ "$ARCH" = "riscv64" ]; then
-    DROPBEAR_MULTI=apps/dropbear-2024.86/dropbearmulti
-    DROPBEAR_STRIP=riscv64-linux-musl-strip
-fi
 if [ -f "$DROPBEAR_MULTI" ]; then
     mkdir -p "$ROOTFS_STAGE/usr/sbin" "$ROOTFS_STAGE/usr/bin" "$ROOTFS_STAGE/etc/dropbear"
     "$DROPBEAR_STRIP" -o "$ROOTFS_STAGE/usr/sbin/dropbearmulti" "$DROPBEAR_MULTI"
@@ -215,6 +216,26 @@ if [ -f "$DROPBEAR_MULTI" ]; then
     ln -sf dropbearmulti "$ROOTFS_STAGE/usr/sbin/dropbear"
     ln -sf ../sbin/dropbearmulti "$ROOTFS_STAGE/usr/bin/dropbearkey"
     echo "  [dropbear SSH installed]"
+fi
+
+# /etc/rcS：kernel/main.c 在进入交互 shell 前执行它（见那里的 bb_argv）。
+# 目前只负责启动 sshd；-R 首次启动生成 host key，-B 允许空密码
+# （QEMU 只把 22 端口 hostfwd 到 127.0.0.1，适合本地开发）。
+cat > "$ROOTFS_STAGE/etc/rcS" <<'EOS'
+#!/bin/sh
+if [ -x /usr/sbin/dropbear ]; then
+    /usr/sbin/dropbear -R -B -p 22
+fi
+EOS
+chmod +x "$ROOTFS_STAGE/etc/rcS"
+
+# 可选：把开发机公钥装进镜像，用于 dropbear 公钥登录（默认空密码即可）。
+if [ -n "${SSH_AUTHORIZED_KEYS:-}" ] && [ -f "${SSH_AUTHORIZED_KEYS}" ]; then
+    mkdir -p "$ROOTFS_STAGE/root/.ssh"
+    cp "$SSH_AUTHORIZED_KEYS" "$ROOTFS_STAGE/root/.ssh/authorized_keys"
+    chmod 700 "$ROOTFS_STAGE/root/.ssh"
+    chmod 600 "$ROOTFS_STAGE/root/.ssh/authorized_keys"
+    echo "  [ssh authorized_keys installed]"
 fi
 
 # AI rootfs：yolo-detect + ncnn 模型 + 测试图
