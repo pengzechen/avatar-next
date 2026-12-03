@@ -26,6 +26,14 @@ APK_TOOLS_VER=${APK_TOOLS_VER:-2.14.13-r0}
 APK_STATIC=${APK_STATIC:-/tmp/apk.static}
 OUT=${OUT:-$ROOT/build/gcc-dev-$ARCH}
 
+# 已生成过就直接复用：rootfs 构建是离线的常见场景，不应该每次 make 都
+# 依赖 dl-cdn.alpinelinux.org。需要强制重拉时 GCC_DEV_FORCE=1。
+if [ -z "${GCC_DEV_FORCE:-}" ] && [ -x "$OUT/usr/bin/gcc" ] && [ -x "$OUT/usr/bin/ld" ]; then
+    echo "==> reusing existing GCC overlay: $OUT"
+    echo "    (GCC_DEV_FORCE=1 to rebuild)"
+    exit 0
+fi
+
 if [ ! -x "$APK_STATIC" ]; then
     tmp=$(mktemp -d /tmp/apk-tools-XXXXXX)
     echo "==> downloading apk-tools-static $APK_TOOLS_VER"
@@ -48,14 +56,38 @@ printf '%s\n' \
 : > "$OUT/lib/apk/db/scripts.tar"
 
 echo "==> installing Alpine musl gcc/binutils/make for $ARCH"
-"$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted -U update >/tmp/gcc-dev-apk-update-$ARCH.log 2>&1
+update_ok=0
+for i in 1 2 3; do
+    if "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted -U update \
+        >/tmp/gcc-dev-apk-update-$ARCH.log 2>&1; then
+        update_ok=1
+        break
+    fi
+    echo "    apk update failed (attempt $i/3), retrying..." >&2
+    sleep 2
+done
+if [ "$update_ok" != 1 ]; then
+    echo "ERROR: apk update failed; need network access to dl-cdn.alpinelinux.org" >&2
+    tail -20 /tmp/gcc-dev-apk-update-$ARCH.log >&2
+    exit 1
+fi
+
 # --no-scripts：跨架构安装，不能真的 chroot 进去跑 post-install
-"$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted --no-scripts \
-    add gcc musl-dev binutils make >/tmp/gcc-dev-apk-add-$ARCH.log 2>&1 || {
-        echo "ERROR: apk add failed, see /tmp/gcc-dev-apk-add-$ARCH.log" >&2
-        tail -30 /tmp/gcc-dev-apk-add-$ARCH.log >&2
-        exit 1
-    }
+add_ok=0
+for i in 1 2 3; do
+    if "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted --no-scripts \
+        add gcc musl-dev binutils make >/tmp/gcc-dev-apk-add-$ARCH.log 2>&1; then
+        add_ok=1
+        break
+    fi
+    echo "    apk add failed (attempt $i/3), retrying..." >&2
+    sleep 2
+done
+if [ "$add_ok" != 1 ]; then
+    echo "ERROR: apk add failed, see /tmp/gcc-dev-apk-add-$ARCH.log" >&2
+    tail -30 /tmp/gcc-dev-apk-add-$ARCH.log >&2
+    exit 1
+fi
 
 # 只保留运行/编译需要的 usr 和 lib；/etc、/var 由 Avatar 自己的 rootfs 提供
 rm -rf "$OUT/etc" "$OUT/var" "$OUT/lib/apk"

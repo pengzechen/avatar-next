@@ -50,6 +50,13 @@ GCC_DEV_ROOTFS=build/gcc-dev-aarch64 make PLATFORM=qemu-virt-aarch64 rootfs
 `GCC_DEV=1` 的 rootfs 比普通镜像大约多 **140 MiB**。x86_64 平台原来
 256 MiB 的 rootfs 已经扩到 384 MiB；aarch64/riscv64 保持 384 MiB。
 
+已经生成过 `build/gcc-dev-<arch>/` 时会直接复用，不再访问网络；需要强制
+重新下载时：
+
+```bash
+GCC_DEV_FORCE=1 make PLATFORM=qemu-virt-aarch64 gcc-dev
+```
+
 ---
 
 ## 二、在 guest 里编译
