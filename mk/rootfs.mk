@@ -32,6 +32,20 @@ endif
 .PHONY: gcc-dev
 gcc-dev:
 	$(Q)$(TOOLS_DIR)/make_gcc_dev_overlay.sh $(ARCH)
+
+# PYTHON_DEV=1：给 rootfs 加 Alpine musl Python 3（约 52 MiB）。
+PYTHON_DEV ?= 0
+PYTHON_DEV_ROOTFS ?=
+ifeq ($(PYTHON_DEV),1)
+PYTHON_DEV_ROOTFS := $(BUILD_ROOT)/python-dev-$(ARCH)
+PYTHON_DEV_STAMP  := $(BUILD_DIR)/.python-dev-$(ARCH)
+$(PYTHON_DEV_STAMP): $(TOOLS_DIR)/make_python_dev_overlay.sh
+	$(Q)$(TOOLS_DIR)/make_python_dev_overlay.sh $(ARCH)
+	@touch $@
+endif
+.PHONY: python-dev
+python-dev:
+	$(Q)$(TOOLS_DIR)/make_python_dev_overlay.sh $(ARCH)
 # ── AI rootfs（K3 YOLO）────────────────────────────────────────────────────────
 # AI_ROOTFS=1：跳过 LTP 与 guest 镜像（K3 上省 ~130 MiB），额外装
 # /bin/yolo-detect 和 /models/{*.param,*.bin,*.ppm}。构建/转换步骤见
@@ -186,7 +200,7 @@ QEMU_ROOTFS_FLAGS = -device loader,file=$(ROOTFS_IMG),addr=$(ROOTFS_PHYS_ADDR),f
 # 依赖：Host 已安装 e2fsprogs（mkfs.ext4 >= 1.43 支持 -d 选项）
 # 每次 apps 变动时自动重建；切换架构直接使用各自的镜像文件，无需 make clean。
 # 安装 / guest / LTP / dropbear 等细节在 tools/make_rootfs.sh，配置经环境变量传入。
-$(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(GCC_DEV_STAMP) $(wildcard apps/gcc-demo/*) $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(AI_TEST_BIN) $(TCM_PROBE_BIN) $(IME_PROBE_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
+$(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(GCC_DEV_STAMP) $(PYTHON_DEV_STAMP) $(wildcard apps/gcc-demo/*) $(wildcard apps/python-demo/*) $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(AI_TEST_BIN) $(TCM_PROBE_BIN) $(IME_PROBE_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
 	@ARCH="$(ARCH)" \
 	 ROOTFS_STAGE="$(ROOTFS_STAGE)" \
 	 ROOTFS_SIZE_MB="$(ROOTFS_SIZE_MB)" \
@@ -215,6 +229,7 @@ $(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs
 	 DRMTEST_BIN="$(DRMTEST_BIN)" \
 	 NGINX_BIN="$(NGINX_BIN)" \
 	 GCC_DEV_ROOTFS="$(GCC_DEV_ROOTFS)" \
+	 PYTHON_DEV_ROOTFS="$(PYTHON_DEV_ROOTFS)" \
 	 AI_ROOTFS="$(AI_ROOTFS)" \
 	 YOLO_DETECT_BIN="$(YOLO_DETECT_BIN)" \
 	 YOLO_MODEL_PARAM="$(YOLO_MODEL_PARAM)" \

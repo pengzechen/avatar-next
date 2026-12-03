@@ -314,6 +314,16 @@ if [ -n "${GCC_DEV_ROOTFS:-}" ]; then
     fi
 fi
 
+# 可选：安装 musl Python overlay（tools/make_python_dev_overlay.sh 生成）。
+if [ -n "${PYTHON_DEV_ROOTFS:-}" ]; then
+    [ -d "$PYTHON_DEV_ROOTFS/usr" ] || { echo "ERROR: bad PYTHON_DEV_ROOTFS=$PYTHON_DEV_ROOTFS" >&2; exit 1; }
+    mkdir -p "$ROOTFS_STAGE/lib"
+    cp -a "$PYTHON_DEV_ROOTFS/usr/." "$ROOTFS_STAGE/usr/"
+    cp -a "$PYTHON_DEV_ROOTFS/lib/." "$ROOTFS_STAGE/lib/"
+    cp apps/python-demo/hello.py "$ROOTFS_STAGE/root/hello.py"
+    echo "  [musl Python installed → /usr/bin/python3, /root/hello.py]"
+fi
+
 # /etc/passwd: root 无密码；nobody 供 LTP getpwnam("nobody") 使用
 printf 'root::0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/tmp:/bin/sh\n' >"$ROOTFS_STAGE/etc/passwd"
 printf 'root:x:0:\nnogroup:x:65534:\n' >"$ROOTFS_STAGE/etc/group"
