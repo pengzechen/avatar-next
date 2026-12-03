@@ -926,8 +926,6 @@ out:
 
 int ksock_getsockopt(int si, int level, int optname, void *optval, uint32_t *optlen)
 {
-    (void)level;
-    (void)optname;
     int ret = -9;
 
     net_core_lock();
@@ -937,7 +935,21 @@ int ksock_getsockopt(int si, int level, int optname, void *optval, uint32_t *opt
         goto out;
 
     if (optval && optlen && *optlen >= 4) {
-        *(int *)optval = sk->last_err ? -sk->last_err : 0;
+        int value;
+
+        if (level == 1 /* SOL_SOCKET */ && optname == 3 /* SO_TYPE */) {
+            /* Python ssl.py 用 getsockopt(SO_TYPE) 判断是不是流式 socket；
+               原来这里一律返回 last_err=0，ssl 就报
+               "only stream sockets are supported"，pip 的 HTTPS 全挂。 */
+            value = (sk->proto == KSOCK_UDP) ? 2 /* SOCK_DGRAM */ : 1 /* SOCK_STREAM */;
+        } else if (level == 1 /* SOL_SOCKET */ && optname == 4 /* SO_ERROR */) {
+            value = sk->last_err ? -sk->last_err : 0;
+            sk->last_err = 0;
+        } else {
+            value = sk->last_err ? -sk->last_err : 0;
+        }
+
+        *(int *)optval = value;
         *optlen = 4;
     }
     ret = 0;

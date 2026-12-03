@@ -62,7 +62,7 @@ void net_init(void)
 
     IP4_ADDR(&ipaddr, 192, 168, 7, 1);
     IP4_ADDR(&netmask, 255, 255, 255, 0);
-    IP4_ADDR(&gw, 192, 168, 7, 1);
+    IP4_ADDR(&gw, 192, 168, 7, 2); /* QEMU user-net 的宿主/网关 */
     IP4_ADDR(&lease, 192, 168, 7, 2);
 
     lwip_init();
@@ -87,7 +87,7 @@ void net_init(void)
        真正唤醒 net-poll 的钩子。
     */
 
-    KLOG_INFO("[net] IPv4 addr=192.168.7.1 mask=255.255.255.0 gw=192.168.7.1\n");
+    KLOG_INFO("[net] IPv4 addr=192.168.7.1 mask=255.255.255.0 gw=192.168.7.2\n");
     dhcp_server_init(&ipaddr, &netmask, &lease);
     tcp_echo_init();
     bwtest_init();
