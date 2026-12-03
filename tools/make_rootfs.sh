@@ -320,6 +320,10 @@ if [ -n "${PYTHON_DEV_ROOTFS:-}" ]; then
     mkdir -p "$ROOTFS_STAGE/lib"
     cp -a "$PYTHON_DEV_ROOTFS/usr/." "$ROOTFS_STAGE/usr/"
     cp -a "$PYTHON_DEV_ROOTFS/lib/." "$ROOTFS_STAGE/lib/"
+    if [ -d "$PYTHON_DEV_ROOTFS/etc/ssl" ]; then
+        mkdir -p "$ROOTFS_STAGE/etc"
+        cp -a "$PYTHON_DEV_ROOTFS/etc/ssl" "$ROOTFS_STAGE/etc/"
+    fi
     cp apps/python-demo/hello.py "$ROOTFS_STAGE/root/hello.py"
     echo "  [musl Python installed → /usr/bin/python3, /root/hello.py]"
 fi

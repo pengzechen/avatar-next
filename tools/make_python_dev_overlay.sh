@@ -71,7 +71,7 @@ fi
 add_ok=0
 for i in 1 2 3; do
     if "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted --no-scripts \
-        add python3 >/tmp/python-dev-apk-add-$ARCH.log 2>&1; then
+        add python3 ca-certificates-bundle >/tmp/python-dev-apk-add-$ARCH.log 2>&1; then
         add_ok=1
         break
     fi
@@ -84,7 +84,50 @@ if [ "$add_ok" != 1 ]; then
     exit 1
 fi
 
-rm -rf "$OUT/etc" "$OUT/var" "$OUT/lib/apk"
+# Alpine 的 python3 自带 ensurepip 的 pip wheel，但没有预装 pip；
+# 另外 EXTERNALLY-MANAGED 会阻止系统级 pip install。这里直接解包 wheel
+# 到 site-packages 并生成 pip/pip3 入口，省得首次 ensurepip 再跑一遍
+# subprocess（它传的 -c 脚本还会撞上内核 argv 长度限制）。
+PIP_WHL=$(ls "$OUT"/usr/lib/python3.12/ensurepip/_bundled/pip-*.whl 2>/dev/null | head -1 || true)
+if [ -n "$PIP_WHL" ]; then
+    SITE="$OUT/usr/lib/python3.12/site-packages"
+    mkdir -p "$SITE"
+    python3 - "$PIP_WHL" "$SITE" <<'PY'
+import sys, zipfile
+wheel, site = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(wheel) as z:
+    z.extractall(site)
+PY
+    rm -f "$OUT/usr/lib/python3.12/EXTERNALLY-MANAGED"
+    cat > "$OUT/usr/bin/pip3" <<'SH'
+#!/bin/sh
+exec /usr/bin/python3 -m pip "$@"
+SH
+    chmod 755 "$OUT/usr/bin/pip3"
+    ln -sf pip3 "$OUT/usr/bin/pip"
+    find "$SITE" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+    # pip 的 musllinux 标签检测会 subprocess.run([ld], stderr=PIPE)；
+    # 本内核的 Python subprocess + PIPE 目前会 EBADF（见 Python 文档的已知
+    # 限制），直接给 musl 版本，避免 pip install 在平台标签阶段失败。
+    MUSL_PY="$SITE/pip/_vendor/packaging/_musllinux.py"
+    if [ -f "$MUSL_PY" ]; then
+        python3 - "$MUSL_PY" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+s = p.read_text()
+s = s.replace('    sys_musl = _get_musl_version(sys.executable)',
+              '    # Avatar: subprocess+pipe is currently broken; musl 1.2 is the base.\n'
+              '    sys_musl = _MuslVersion(1, 2)')
+p.write_text(s)
+PY
+    fi
+    echo "  [pip $(PYTHONPATH="$SITE" python3 -c "import pip; print(pip.__version__)" 2>/dev/null || echo installed)]"
+fi
+
+# 保留 CA 证书（pip/ssl 访问 HTTPS 用），其余 Alpine /etc 不合并
+rm -rf "$OUT/etc/apk" "$OUT/etc/periodic" "$OUT/var" "$OUT/lib/apk"
 echo "==> Python overlay ready: $OUT"
 du -sh "$OUT"
 echo "    install with:"

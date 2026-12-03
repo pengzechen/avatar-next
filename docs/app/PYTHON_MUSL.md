@@ -1,6 +1,6 @@
 # Native musl Python 3 on Avatar OS
 
-Avatar OS 可以在 guest 里直接跑 **Python 3.12.13**，三架构都验证过：
+Avatar OS 可以在 guest 里直接跑 **Python 3.12.13 + pip 25.0.1**，三架构都验证过：
 
 | 架构 | `python3 --version` | 标准库示例 | C 模块 |
 |---|---|---|---|
@@ -26,8 +26,8 @@ make PLATFORM=qemu-virt-x86_64  SMP=4 PYTHON_DEV=1 kernel rootfs
 
 `PYTHON_DEV=1` 会调用
 [`tools/make_python_dev_overlay.sh`](../../tools/make_python_dev_overlay.sh)
-生成 `build/python-dev-<arch>/`（约 50 MiB），再合并进 rootfs 的 `/usr`、
-`/lib`，并安装 `/root/hello.py`。
+生成 `build/python-dev-<arch>/`（约 60 MiB，含 pip/CA 证书），再合并进
+rootfs 的 `/usr`、`/lib`，安装 `/root/hello.py`，并合并 `/etc/ssl` 证书。
 
 也可以分两步：
 
@@ -60,6 +60,19 @@ python3 -c 'import sys, json, math; print(sys.platform, json.dumps({"ok": True})
 python3 -m http.server 8000
 ```
 
+pip 已预装：
+
+```sh
+pip --version
+# pip 25.0.1 from /usr/lib/python3.12/site-packages/pip (python 3.12)
+
+pip install --no-index /path/to/demo_pkg-1.0-py3-none-any.whl
+python3 -c 'import demo_pkg; print(demo_pkg.VALUE)'
+```
+
+纯 Python wheel 可以离线安装；首次 `pip` 启动在 TCG 下约 30 秒，
+安装一个小 wheel 约 1-2 分钟（KVM 会快很多）。
+
 ---
 
 ## 三、预构建镜像
@@ -68,10 +81,10 @@ python3 -m http.server 8000
 `../test_imgs/python/rootfs-<arch>-python.img`，含 README/SHA256SUMS，
 `make clean` 不会清掉。
 
-镜像里**没有** GCC/G++，也**没有** pip：
-- 需要编译 C/C++ 时用 `../test_imgs` 的 GCC 镜像，或单独构建
+镜像里**没有** GCC/G++（pip 已包含）：
+- 需要编译 C/C++/Python C 扩展时用 `../test_imgs` 的 GCC 镜像，或单独构建
   `GCC_DEV=1` rootfs；
-- 需要 pip 时可在有网环境给 overlay 加 `py3-pip`，再合并进 rootfs。
+- 预构建镜像已经带 pip 和 CA 证书。
 
 ---
 
@@ -84,7 +97,12 @@ python3 -m http.server 8000
 - 只把 overlay 的 `/usr`、`/lib` 合并进 rootfs，Alpine 的 `/etc`、
   `/var` 不覆盖 Avatar 自己的文件；
 - 依赖（libssl3、libffi、zlib、sqlite-libs、readline、ncurses 等）由
-  `apk` 自动解析，体积约 50 MiB。
+  `apk` 自动解析，体积约 60 MiB；
+- pip 来自 `ensurepip` 自带的 `pip-25.0.1-py3-none-any.whl`，直接解包到
+  `site-packages` 并生成 `/usr/bin/pip3`（`pip` 符号链接）。没有用
+  `py3-pip` 包（Alpine v3.20 main 里没有与 Python 3.12 匹配的版本）；
+- 同时装 `ca-certificates-bundle`，把 `/etc/ssl` 合并进 rootfs，供 pip/ssl
+  访问 HTTPS。
 
 这样不需要在 guest 里跑 CPython 的交叉编译/bootstrapping，也不需要
 glibc；Python 包本身就是 musl 原生二进制。
@@ -93,10 +111,20 @@ glibc；Python 包本身就是 musl 原生二进制。
 
 ## 五、已知限制
 
-- 没有 pip / venv 预装；`ensurepip` 不可用。
-- 没有 CA 证书包：`ssl` 能 import、能发起 TLS，但 `urllib` 访问 HTTPS
-  时证书校验可能失败。需要时把 `ca-certificates` 的 `/etc/ssl/certs`
-  打进 rootfs。
-- 没有 GCC/G++（见上面的镜像说明）；Python C 扩展的编译需要另装 GCC。
+- 没有 venv/`ensurepip` 入口；pip 本身已预装，纯 Python wheel 可安装。
+- 没有 GCC/G++、`python3-dev`（见上面的镜像说明）；编译 Python C 扩展
+  需要另装 GCC/headers。
+- **`pip install` 依赖 VFS rename 覆盖修复**：lwext4 原实现遇到目标已存在
+  会返回 `EEXIST`，pip 的 `os.replace(INSTALLER.tmp, INSTALLER)` 会失败。
+  `fs/vfs/vfs.c` 现在补了“目标存在时先 unlink/rmdir 再 rename”的 POSIX
+  语义；旧内核上 pip 会报 `FileExistsError` / `OSError`。
+- **Python `subprocess` + `PIPE` 目前会 EBADF**（内核/`_posixsubprocess`
+  的 fd 问题，待查）。因此 `pip` 的 musllinux 标签探测已在 overlay 里
+  改成固定 `musl 1.2`；依赖 `subprocess.PIPE` 的包/`pip` 构建 sdist 可能
+  失败。纯 wheel 安装不受影响。
+- 从 PyPI 在线安装还需要 guest 有可用的 DNS/默认路由；QEMU user-net 的
+  静态 192.168.7.1 配置默认没有外网路由，本地 wheel 是可靠路径。
+- 没有 CA 证书问题：`ca-certificates-bundle` 已合并，`ssl` 能加载 118 个
+  CA；但 DNS/路由不通时仍连不上 PyPI。
 - 动态链接 musl；把 Python 拷到别的 rootfs 时记得同时带
   `/lib/ld-musl-<arch>.so.1` 和 `/usr/lib/python3.12`。
