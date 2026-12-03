@@ -121,7 +121,8 @@ NGINX_BIN        := $(wildcard apps/nginx-$(ARCH))
 
 # 用户应用程序：汇编为 .bin / .bin.elf，由 rootfs 装载（非内嵌）
 $(BUILD_DIR)/apps_%.o: $(APPS_DIR)/%.S | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -DAPP_ELF=1 -c $< -o $@
+	@printf '  CC      %s\n' '$<'
+	$(Q)$(CC) $(CFLAGS) -DAPP_ELF=1 -c $< -o $@
 
 # 这些 .o 只经由模式规则（上面的 apps_%.o 与下面的 %.bin）产生，从未在
 # Makefile 里被显式指名，因此 make 会把它们判为 intermediate 并在构建结束时
@@ -136,26 +137,28 @@ endif
 
 # 生成应用程序二进制文件
 $(BUILD_DIR)/%.bin: $(BUILD_DIR)/apps_%.o $(APPS_LD) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -nostdlib -nostartfiles -nodefaultlibs -T $(APPS_LD) -o $@.elf $<
-	$(OBJCOPY) -O binary $@.elf $@
-	@echo "App binary created: $@"
+	@printf '  LD      %s\n' '$@.elf'
+	$(Q)$(CC) $(CFLAGS) -nostdlib -nostartfiles -nodefaultlibs -T $(APPS_LD) -o $@.elf $<
+	@printf '  OBJCOPY %s\n' '$@'
+	$(Q)$(OBJCOPY) -O binary $@.elf $@
 	@echo "  Entry point: $(shell $(NM) $@.elf 2>/dev/null | grep ' _start')"
 
 # C 用户程序编译规则（当前各架构目录暂无 .c 应用；保留直接静态链接形式）
 $(BUILD_DIR)/%.elf: $(APPS_DIR)/%.c $(APPS_LD) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $(BUILD_DIR)/apps_$*.o
-	$(CC) $(CFLAGS) -static -nostdlib -nostartfiles -nodefaultlibs \
+	@printf '  CC      %s\n' '$<'
+	$(Q)$(CC) $(CFLAGS) -c $< -o $(BUILD_DIR)/apps_$*.o
+	@printf '  LD      %s\n' '$@'
+	$(Q)$(CC) $(CFLAGS) -static -nostdlib -nostartfiles -nodefaultlibs \
 		-T $(APPS_LD) \
 		$(BUILD_DIR)/apps_$*.o \
 		-o $@
-	@echo "C app ELF created: $@"
 
 ifneq ($(EPOLL_PERF_BIN),)
 epoll-perf: $(EPOLL_PERF_BIN)
 
 $(EPOLL_PERF_BIN): apps/c/epoll_perf.c
-	$(EPOLL_PERF_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "epoll perf app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(EPOLL_PERF_CC) -O2 -Wall -Wextra -static $< -o $@
 else
 epoll-perf:
 	@echo "epoll_perf is only wired for ARCH=aarch64 or ARCH=riscv64"
@@ -166,82 +169,82 @@ endif
 racetest: $(RACETEST_BIN)
 
 $(RACETEST_BIN): apps/c/racetest.c
-	$(RACETEST_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "racetest app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(RACETEST_CC) -O2 -Wall -Wextra -static $< -o $@
 
 # §11c-2  task-ipc：跨核唤醒/分发的用户态验收，静态链接
 task-ipc: $(TASKIPC_BIN)
 
 $(TASKIPC_BIN): apps/c/task_ipc_test.c
-	$(TASKIPC_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "task-ipc app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(TASKIPC_CC) -O2 -Wall -Wextra -static $< -o $@
 
 # §11c-2  task-completion：completion 用户态测试，需要 TASK_TEST=1 内核
 task-completion: $(TASKCOMP_BIN)
 
 $(TASKCOMP_BIN): apps/c/task_completion_test.c
-	$(TASKCOMP_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "task-completion app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(TASKCOMP_CC) -O2 -Wall -Wextra -static $< -o $@
 
 # reboot / poweroff：静态链接，装进 /bin
 $(REBOOT_BIN): apps/c/reboot.c
-	$(REBOOT_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "reboot app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(REBOOT_CC) -O2 -Wall -Wextra -static $< -o $@
 
 $(AI_TEST_BIN): apps/c/ai_test.c
-	$(AI_TEST_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "ai-test app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(AI_TEST_CC) -O2 -Wall -Wextra -static $< -o $@
 
 tcm-probe: $(TCM_PROBE_BIN)
 
 $(TCM_PROBE_BIN): apps/c/tcm_probe.c
-	$(TCM_PROBE_CC) -O2 -Wall -Wextra -static -pthread $< -o $@
-	@echo "tcm-probe app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(TCM_PROBE_CC) -O2 -Wall -Wextra -static -pthread $< -o $@
 
 ifeq ($(ARCH),riscv64)
 ime-probe: $(IME_PROBE_BIN)
 
 $(IME_PROBE_BIN): apps/c/ime_probe.c
-	$(IME_PROBE_CC) -O2 -Wall -Wextra -static -pthread $< -o $@
-	@echo "ime-probe app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(IME_PROBE_CC) -O2 -Wall -Wextra -static -pthread $< -o $@
 endif
 
 # §11c-2  rtps：/proc/<pid>/status 的 RT 任务观察器，静态链接
 rtps: $(RTPS_BIN)
 
 $(RTPS_BIN): apps/c/rtps.c
-	$(RTPS_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "rtps app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(RTPS_CC) -O2 -Wall -Wextra -static $< -o $@
 
 # §11c-2  rtctl：/dev/rtctl 控制面，静态链接
 rtctl: $(RTCTL_BIN)
 
 $(RTCTL_BIN): apps/c/rtctl.c apps/c/rtctl_abi.h
-	$(RTCTL_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "rtctl app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(RTCTL_CC) -O2 -Wall -Wextra -static $< -o $@
 
 # rt-event-test：静态链接，事件模板端到端验收
 $(RTEVENT_BIN): apps/c/rt_event_test.c apps/c/rtctl_abi.h
-	$(RTEVENT_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "rt-event-test app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(RTEVENT_CC) -O2 -Wall -Wextra -static $< -o $@
 
 $(RTDEMO_USER_BIN): apps/c/rt_demo_user.c apps/c/rtctl_abi.h
-	$(RTDEMO_USER_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "rt-demo app created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(RTDEMO_USER_CC) -O2 -Wall -Wextra -static $< -o $@
 
 # §11c-2  vmm-run：静态链接，免得还依赖 rootfs 里的动态 loader
 # VMM=0 时 VMM_RUN_BIN 为空，这里连同规则一起跳过（空目标会让 make 报错）。
 ifneq ($(VMM_RUN_BIN),)
 $(VMM_RUN_BIN): apps/c/vmm_run.c
-	$(ARCH)-linux-musl-gcc -O2 -Wall -Wextra -static $< -o $@
-	@echo "vmm-run helper created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(ARCH)-linux-musl-gcc -O2 -Wall -Wextra -static $< -o $@
 endif
 
 # dmatest（仅 DMA=1 时有用例）
 ifneq ($(DMATEST_BIN),)
 $(DMATEST_BIN): apps/c/dmatest.c
-	$(DMATEST_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "dmatest created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(DMATEST_CC) -O2 -Wall -Wextra -static $< -o $@
 dmatest: $(DMATEST_BIN)
 else
 dmatest:
@@ -251,8 +254,8 @@ endif
 
 ifneq ($(DRMTEST_BIN),)
 $(DRMTEST_BIN): apps/c/drmtest.c
-	$(DRMTEST_CC) -O2 -Wall -Wextra -static $< -o $@
-	@echo "drmtest created: $@"
+	@printf '  APPCC   %s\n' '$<'
+	$(Q)$(DRMTEST_CC) -O2 -Wall -Wextra -static $< -o $@
 drmtest: $(DRMTEST_BIN)
 else
 drmtest:

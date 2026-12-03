@@ -80,6 +80,20 @@ ifeq ($(filter $(GUEST_VCPUS),1 2 4 8 12),)
 $(error Invalid GUEST_VCPUS '$(GUEST_VCPUS)'. Use 1, 2, 4, 8 or 12)
 endif
 
+# 构建输出详细程度：
+#   V=0（默认）每个文件只打一行摘要，例如 `  CC      kernel/mm/pmm.c`
+#   V=1        打印完整编译/链接命令行（排错、看实际 CFLAGS 时用）
+# Q 会被所有规则的命令前缀使用（@ 表示不回显该条命令）。
+V ?= 0
+ifeq ($(filter $(V),0 1),)
+$(error Invalid V value '$(V)'. Use V=0 or V=1)
+endif
+ifeq ($(V),1)
+Q :=
+else
+Q := @
+endif
+
 # 帧指针（backtrace 用）：FP=1 加 -fno-omit-frame-pointer，FP=0 不加。
 #
 # panic / 内核异常时的调用栈靠帧指针链走出来（kernel/debug/backtrace.c）。
