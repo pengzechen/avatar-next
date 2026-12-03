@@ -1016,7 +1016,53 @@ static int ext4_mount_rename(const vfs_mount_t *mnt, const char *oldpath, const 
     (void)mnt;
     if (!oldpath || !newpath)
         return -VFS_EINVAL;
+
     int rc = ext4_frename(oldpath, newpath);
+    if (rc == EOK)
+        return 0;
+
+    /*
+       POSIX rename 会覆盖已存在的 newpath，lwext4 的 ext4_frename 不会：
+       它内部用 ext4_create_hardlink(new_path)，目标已存在就返回 EEXIST。
+       pip install 的 os.replace(INSTALLER.tmp, INSTALLER) 正好命中，
+       于是每次 pip install 都报 FileExistsError/OSError。
+
+       这里补上替换语义：
+         - newpath 是普通文件：先 unlink 再 rename；
+         - newpath 是空目录、oldpath 也是目录：rmdir 后再 rename；
+         - 类型不匹配按 Linux 返回 EISDIR / ENOTDIR。
+       不是原子 rename，但单用户开发环境够用，且比“pip 装不上”好。
+    */
+    if (rc != EEXIST)
+        return -rc;
+
+    if (strcmp(oldpath, newpath) == 0)
+        return 0;
+
+    uint32_t old_mode = 0, new_mode = 0;
+    if (ext4_mode_get(newpath, &new_mode) != EOK)
+        return -VFS_EIO;
+
+    bool new_is_dir = (new_mode & 0170000) == 0040000;
+    bool old_is_dir = false;
+    if (ext4_mode_get(oldpath, &old_mode) == EOK)
+        old_is_dir = (old_mode & 0170000) == 0040000;
+
+    if (new_is_dir) {
+        if (!old_is_dir)
+            return -VFS_EISDIR;
+        int rr = ext4_dir_rm(newpath);
+        if (rr != EOK)
+            return rr == ENOTEMPTY ? -VFS_ENOTEMPTY : -rr;
+    } else {
+        if (old_is_dir)
+            return -VFS_ENOTDIR;
+        int rr = ext4_fremove(newpath);
+        if (rr != EOK)
+            return -rr;
+    }
+
+    rc = ext4_frename(oldpath, newpath);
     return rc == EOK ? 0 : -rc;
 }
 
