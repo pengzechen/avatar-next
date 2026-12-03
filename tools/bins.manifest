@@ -3,8 +3,8 @@
 # release: bins-20261203
 b896b6a365b20ac77dea00075b28c5957507bf5e5fe68f72c499b75a98a161ac 67108864 imgs/rootfs-aarch64.img imgs--rootfs-aarch64.img
 81623629d2b29d4b785ec1f67d64af31788a30672146f256bcc95fed13b95a9e 67108864 imgs/rootfs-riscv64.img imgs--rootfs-riscv64.img
-29e56211d28c215c2dc54d6f6b88da63b9cb90022b197282c24efe2d5f3b0c5b 67108864 imgs/rootfs-x86_64.img imgs--rootfs-x86_64.img
-76b2e252d8c4dde9191d08c7b21017b36ef8fd3bfa491f59433b362ef7074b19 38654464 imgs/guests/aarch64/linux.bin imgs--guests--aarch64--linux.bin
+29e56211d28c215c2dc54d6f6b88da63b9cb90022b197282c24efe2d5f3b0c5b 67108864 imgs/rootfs-x86_64.img imgs--rootfs-x86_64.img.gz
+76b2e252d8c4dde9191d08c7b21017b36ef8fd3bfa491f59433b362ef7074b19 38654464 imgs/guests/aarch64/linux.bin imgs--guests--aarch64--linux.bin.gz
 4c17ef6ee7d421b2a51e408d0b5739779322dff52b39d99ea756bed419da7105 19864064 imgs/guests/rv64/linux.bin imgs--guests--rv64--linux.bin
 41b6d3472d106058c6d8bcb067785fb90cd329da68b2d699c8a3e149e02e1162 11188160 imgs/guests/x86_64/bzImage imgs--guests--x86_64--bzImage
 4821df2581ac895a9df9f04e2034fe861a2d4637d6ad48dd246925abda4a3baa 9162500 imgs/guests/aarch64/initrd.gz imgs--guests--aarch64--initrd.gz

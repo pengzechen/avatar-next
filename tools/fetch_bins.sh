@@ -49,11 +49,29 @@ while read -r sha size path asset; do
 
     echo "下载 $path  ←  $BASE_URL/$asset"
     mkdir -p "$(dirname "$dst")"
-    if ! curl -fL --retry 3 --retry-delay 2 -o "$dst.part" "$BASE_URL/$asset"; then
-        rm -f "$dst.part"
-        echo "ERROR: 下载失败: $BASE_URL/$asset" >&2
-        fail=$((fail + 1))
-        continue
+    # 大资产在 release 里是 gzip 过的（asset 以 .gz 结尾）：先下载压缩包，
+    # 解压后再按清单里的 sha256（针对**解压后**的文件）校验。
+    if [ "${asset%.gz}" != "$asset" ]; then
+        if ! curl -fL --retry 3 --retry-delay 2 -o "$dst.part.gz" "$BASE_URL/$asset"; then
+            rm -f "$dst.part.gz"
+            echo "ERROR: 下载失败: $BASE_URL/$asset" >&2
+            fail=$((fail + 1))
+            continue
+        fi
+        if ! gzip -dc "$dst.part.gz" > "$dst.part"; then
+            rm -f "$dst.part.gz" "$dst.part"
+            echo "ERROR: 解压失败: $asset" >&2
+            fail=$((fail + 1))
+            continue
+        fi
+        rm -f "$dst.part.gz"
+    else
+        if ! curl -fL --retry 3 --retry-delay 2 -o "$dst.part" "$BASE_URL/$asset"; then
+            rm -f "$dst.part"
+            echo "ERROR: 下载失败: $BASE_URL/$asset" >&2
+            fail=$((fail + 1))
+            continue
+        fi
     fi
     got=$(sha_of "$dst.part")
     if [ "$got" != "$sha" ]; then
