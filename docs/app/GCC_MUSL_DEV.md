@@ -88,6 +88,23 @@ gcc hello.c -o hello
 
 `cc` 等价于 `gcc`（Alpine 的 `/usr/bin/cc -> gcc`）；C++ 用 `g++`。
 
+`GCC_DEV=1` 生成的 rootfs 还会把仓库里的
+[`apps/gcc-demo/`](../../apps/gcc-demo) 装到 `/root/demo`，开箱即可验证：
+
+```sh
+cd /root/demo
+make
+./hello
+./hello++
+make clean
+```
+
+`hello` 是 C（gcc），`hello++` 是 C++（g++，iostream/vector/string）。
+
+本工作区另外把三份预构建镜像放在了仓库外的
+`../test_imgs/rootfs-<arch>-gcc.img`（含 GCC/G++/make 和 `/root/demo`），
+`make clean` 不会清掉；用法见该目录的 `README.md`。
+
 多文件 + make 也可以：
 
 ```sh

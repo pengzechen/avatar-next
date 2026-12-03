@@ -304,6 +304,14 @@ if [ -n "${GCC_DEV_ROOTFS:-}" ]; then
     cp -a "$GCC_DEV_ROOTFS/usr/." "$ROOTFS_STAGE/usr/"
     cp -a "$GCC_DEV_ROOTFS/lib/." "$ROOTFS_STAGE/lib/"
     echo "  [musl GCC dev overlay installed → /usr/bin/gcc]"
+
+    # 给用户一个开箱即用的小项目：/root/demo 里 `make` 就能出 C/C++ 两个程序。
+    if [ -d "apps/gcc-demo" ]; then
+        mkdir -p "$ROOTFS_STAGE/root/demo"
+        cp -a apps/gcc-demo/. "$ROOTFS_STAGE/root/demo/"
+        chmod +x "$ROOTFS_STAGE/root/demo/Makefile"
+        echo "  [demo project installed → /root/demo (make)]"
+    fi
 fi
 
 # /etc/passwd: root 无密码；nobody 供 LTP getpwnam("nobody") 使用

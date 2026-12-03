@@ -1,0 +1,11 @@
+Avatar OS GCC/G++ demo
+======================
+
+  cd /root/demo
+  make
+  ./hello
+  ./hello++
+  make clean
+
+hello   : C   (gcc)
+hello++ : C++ (g++, iostream/vector/string)
