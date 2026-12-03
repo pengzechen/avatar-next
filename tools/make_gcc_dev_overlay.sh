@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 #
-# tools/make_gcc_dev_overlay.sh — 生成 Alpine musl GCC 开发 overlay
+# tools/make_gcc_dev_overlay.sh — 生成 Alpine musl GCC/G++ 开发 overlay
 #
 # 用法：
 #   tools/make_gcc_dev_overlay.sh aarch64|riscv64|x86_64
@@ -28,7 +28,7 @@ OUT=${OUT:-$ROOT/build/gcc-dev-$ARCH}
 
 # 已生成过就直接复用：rootfs 构建是离线的常见场景，不应该每次 make 都
 # 依赖 dl-cdn.alpinelinux.org。需要强制重拉时 GCC_DEV_FORCE=1。
-if [ -z "${GCC_DEV_FORCE:-}" ] && [ -x "$OUT/usr/bin/gcc" ] && [ -x "$OUT/usr/bin/ld" ]; then
+if [ -z "${GCC_DEV_FORCE:-}" ] && [ -x "$OUT/usr/bin/gcc" ] && [ -x "$OUT/usr/bin/g++" ] && [ -x "$OUT/usr/bin/ld" ]; then
     echo "==> reusing existing GCC overlay: $OUT"
     echo "    (GCC_DEV_FORCE=1 to rebuild)"
     exit 0
@@ -55,7 +55,7 @@ printf '%s\n' \
 : > "$OUT/lib/apk/db/lock"
 : > "$OUT/lib/apk/db/scripts.tar"
 
-echo "==> installing Alpine musl gcc/binutils/make for $ARCH"
+echo "==> installing Alpine musl gcc/g++/binutils/make for $ARCH"
 update_ok=0
 for i in 1 2 3; do
     if "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted -U update \
@@ -76,7 +76,7 @@ fi
 add_ok=0
 for i in 1 2 3; do
     if "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted --no-scripts \
-        add gcc musl-dev binutils make >/tmp/gcc-dev-apk-add-$ARCH.log 2>&1; then
+        add gcc g++ musl-dev binutils make >/tmp/gcc-dev-apk-add-$ARCH.log 2>&1; then
         add_ok=1
         break
     fi

@@ -1,13 +1,13 @@
-# Native GCC + musl C development on Avatar OS
+# Native GCC/G++ + musl C/C++ development on Avatar OS
 
-Avatar OS 现在可以直接在 guest 里用 **GCC 13.2.1 + musl** 编译 C 程序，
+Avatar OS 现在可以直接在 guest 里用 **GCC/G++ 13.2.1 + musl** 编译 C/C++ 程序，
 三个架构都验证过：
 
-| 架构 | `gcc --version` | `gcc hello.c -o hello && ./hello` |
-|---|---|---|
-| aarch64 | 13.2.1 | 通过 |
-| riscv64 | 13.2.1 | 通过 |
-| x86_64 | 13.2.1 | 通过 |
+| 架构 | `gcc/g++ --version` | C hello | C++ hello（iostream/vector/string） | C++ 异常/线程 |
+|---|---|---|---|---|
+| aarch64 | 13.2.1 | 通过 | 通过 | 通过 |
+| riscv64 | 13.2.1 | 通过 | 通过 | 异常通过 |
+| x86_64 | 13.2.1 | 通过 | 通过 | 异常通过 |
 
 这里**没有 glibc**：工具链是 Alpine Linux v3.20 的 musl 原生构建，
 `/lib/ld-musl-<arch>.so.1` + musl headers/libs 一起装进 rootfs。
@@ -47,8 +47,11 @@ make PLATFORM=qemu-virt-aarch64 gcc-dev
 GCC_DEV_ROOTFS=build/gcc-dev-aarch64 make PLATFORM=qemu-virt-aarch64 rootfs
 ```
 
-`GCC_DEV=1` 的 rootfs 比普通镜像大约多 **140 MiB**。x86_64 平台原来
-256 MiB 的 rootfs 已经扩到 384 MiB；aarch64/riscv64 保持 384 MiB。
+`GCC_DEV=1` 的 rootfs 比普通镜像大约多 **200 MiB**（C++ 比纯 C 多约
+50 MiB）。x86_64 平台原来 256 MiB 的 rootfs 已经扩到 384 MiB；
+aarch64/riscv64 保持 384 MiB。实测镜像剩余空间约 75 MiB（aarch64）/
+120 MiB（riscv64）/ 100 MiB（x86_64），编译大项目时可以再调大
+`platform.conf` 的 rootfs `size`/`mb`。
 
 已经生成过 `build/gcc-dev-<arch>/` 时会直接复用，不再访问网络；需要强制
 重新下载时：
@@ -83,7 +86,7 @@ gcc hello.c -o hello
 ./hello
 ```
 
-`cc` 等价于 `gcc`（Alpine 的 `/usr/bin/cc -> gcc`）。
+`cc` 等价于 `gcc`（Alpine 的 `/usr/bin/cc -> gcc`）；C++ 用 `g++`。
 
 多文件 + make 也可以：
 
@@ -124,8 +127,10 @@ make
 
 ## 四、已知限制
 
-- 只装了 **C** 工具链（`gcc`），没有 `g++` / C++ 标准库头文件；需要 C++
-  时再 `apk add g++`（会再大 ~50 MiB）。
+- 工具链包含 `gcc` + `g++` + `libstdc++`/`libstdc++-dev`，C 和 C++ 都可用。
+  C++ 异常（`throw/catch`）和 `std::thread` 已在 aarch64 验证；riscv64/x86_64
+  验证了异常。
+- 目前没有 `libstdc++` 的调试版、`libc++`、Boost 等额外库。
 - 没有 `pkg-config`、autoconf/automake/cmake。使用 `./configure` 的项目
   可能缺这些工具；纯 Makefile 项目可直接编译。
 - 编译产物默认是 **动态链接 musl**（`/lib/ld-musl-<arch>.so.1`）。要静态
