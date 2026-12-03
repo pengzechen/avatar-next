@@ -66,12 +66,16 @@ pip 已预装：
 pip --version
 # pip 25.0.1 from /usr/lib/python3.12/site-packages/pip (python 3.12)
 
-pip install --no-index /path/to/demo_pkg-1.0-py3-none-any.whl
-python3 -c 'import demo_pkg; print(demo_pkg.VALUE)'
+pip install requests
+# Successfully installed certifi charset_normalizer idna requests urllib3
+
+python3 -c 'import requests; r=requests.get("https://pypi.org", timeout=20); print(r.status_code)'
+# 200
 ```
 
-纯 Python wheel 可以离线安装；首次 `pip` 启动在 TCG 下约 30 秒，
-安装一个小 wheel 约 1-2 分钟（KVM 会快很多）。
+`pip install requests` 已经在线跑通（三架构都验证过）；`requests.get` 默认
+校验证书也能访问 HTTPS。首次 `pip` 启动在 TCG 下约 30 秒，安装 requests
+约 1-2 分钟（KVM 会快很多）。
 
 ---
 
@@ -102,7 +106,18 @@ python3 -c 'import demo_pkg; print(demo_pkg.VALUE)'
   `site-packages` 并生成 `/usr/bin/pip3`（`pip` 符号链接）。没有用
   `py3-pip` 包（Alpine v3.20 main 里没有与 Python 3.12 匹配的版本）；
 - 同时装 `ca-certificates-bundle`，把 `/etc/ssl` 合并进 rootfs，供 pip/ssl
-  访问 HTTPS。
+  访问 HTTPS；
+- `/etc/hosts` 里固定 PyPI 的 Fastly anycast IP（`151.101.0.223`）：
+  musl 的 `getaddrinfo()` 目前走不通（内核 `sendmsg/recvmsg` 未实现），
+  但 raw UDP DNS 是通的；用 hosts 绕开解析；
+- 内核把 ext4 rootfs superblock 的 `write_time` 作为墙上时钟起点
+  （`fs/init.c`），`clock_gettime(CLOCK_REALTIME)`/`gettimeofday` 加上
+  这个 base。没有 RTC，否则时间从 1970 开始，TLS 证书会
+  `not yet valid`，pip/requests 的 HTTPS 全挂；
+- 内核的 `getsockopt(SO_TYPE)` 返回真实 socket 类型（`ksocket.c`），
+  Python `ssl` 才能把 TCP socket 包成 SSL；
+- 网卡默认网关改成 QEMU user-net 的宿主 `192.168.7.2`（`kernel/net/net.c`），
+  否则出站包没有下一跳。
 
 这样不需要在 guest 里跑 CPython 的交叉编译/bootstrapping，也不需要
 glibc；Python 包本身就是 musl 原生二进制。
@@ -122,9 +137,13 @@ glibc；Python 包本身就是 musl 原生二进制。
   的 fd 问题，待查）。因此 `pip` 的 musllinux 标签探测已在 overlay 里
   改成固定 `musl 1.2`；依赖 `subprocess.PIPE` 的包/`pip` 构建 sdist 可能
   失败。纯 wheel 安装不受影响。
-- 从 PyPI 在线安装还需要 guest 有可用的 DNS/默认路由；QEMU user-net 的
-  静态 192.168.7.1 配置默认没有外网路由，本地 wheel 是可靠路径。
-- 没有 CA 证书问题：`ca-certificates-bundle` 已合并，`ssl` 能加载 118 个
-  CA；但 DNS/路由不通时仍连不上 PyPI。
+- PyPI 的地址是 `/etc/hosts` 里写死的 Fastly IP（`151.101.0.223`）。
+  Fastly 换 IP 时需要同步更新；彻底解决要等内核实现 `sendmsg/recvmsg`
+  或内置 DNS 客户端。
+- 墙上时钟来自 rootfs 镜像的 ext4 `write_time`，不是真实 RTC。镜像构建
+  很久以后再启动，时间会停在构建时刻；证书过期后 HTTPS 会失败。
+- `pip install` 下载纯 wheel 没问题；需要本地编译的 sdist / 依赖
+  `subprocess.PIPE` 的构建流程仍可能失败（见上一条），要编译 C 扩展还需
+  GCC/`python3-dev`。
 - 动态链接 musl；把 Python 拷到别的 rootfs 时记得同时带
   `/lib/ld-musl-<arch>.so.1` 和 `/usr/lib/python3.12`。

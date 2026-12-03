@@ -325,7 +325,21 @@ if [ -n "${PYTHON_DEV_ROOTFS:-}" ]; then
         cp -a "$PYTHON_DEV_ROOTFS/etc/ssl" "$ROOTFS_STAGE/etc/"
     fi
     cp apps/python-demo/hello.py "$ROOTFS_STAGE/root/hello.py"
+
+    # pip 访问 PyPI：musl 的 getaddrinfo 目前走不通（内核 sendmsg/recvmsg
+    # 未实现），先用 /etc/hosts 固定 Fastly 的 anycast IP。时间由内核从
+    # ext4 superblock 的 write_time 设置，TLS 证书校验正常，不需要
+    # trusted-host / 关闭校验。
+    mkdir -p "$ROOTFS_STAGE/etc"
+    if ! grep -q 'pypi.org' "$ROOTFS_STAGE/etc/hosts" 2>/dev/null; then
+        cat >> "$ROOTFS_STAGE/etc/hosts" <<'HOSTS'
+151.101.0.223 pypi.org
+151.101.0.223 files.pythonhosted.org
+HOSTS
+    fi
+
     echo "  [musl Python installed → /usr/bin/python3, /root/hello.py]"
+    echo "  [pip PyPI hosts → /etc/hosts]"
 fi
 
 # /etc/passwd: root 无密码；nobody 供 LTP getpwnam("nobody") 使用
