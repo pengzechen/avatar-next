@@ -56,6 +56,11 @@ make PLATFORM=qemu-virt-aarch64 LOG=none
 # 关掉帧指针（backtrace 会退化成栈扫描，见 docs/basic/BACKTRACE.md）
 make PLATFORM=qemu-virt-aarch64 FP=0
 
+# 不编虚拟化子系统（kernel/vmm、/dev/vmm；rootfs 不装 guest 与 vmm-run）
+# 默认 VMM=1。VMM=0 与 GUEST_LINUX=1 / VMM_TEST=1 互斥（解析期报错），
+# 且会自动把 VNPU 降为 0。语义见 mk/config.mk 顶部的 VMM 说明。
+make PLATFORM=qemu-virt-aarch64 VMM=0 kernel
+
 # 清理
 make PLATFORM=qemu-virt-aarch64 clean
 

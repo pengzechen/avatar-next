@@ -62,6 +62,10 @@ test-mutex: kernel
 #   用法: make ARCH=aarch64 test-vmm LOG=info
 #
 test-vmm:
+	@if [ "$(VMM)" != "1" ]; then \
+		echo "ERROR: test-vmm needs a VMM-enabled kernel (VMM=1); VMM=0 compiles it out."; \
+		exit 1; \
+	fi
 	$(MAKE) ARCH=$(ARCH) LOG=$(LOG) VMM_TEST=1 kernel
 
 # test-string: 字符串/内存函数自检（tests/unit-test/string_test.c）
@@ -104,6 +108,10 @@ test-panic:
 # （注意这条报错是 QEMU 打给 stderr 的，看起来很像"guest 起不来"，
 #  实际是文件压根没生成）。曾经在给 x86_64 加分支时误删过一次。
 test-guest-linux: $(ROOTFS_IMG)
+	@if [ "$(VMM)" != "1" ]; then \
+		echo "ERROR: test-guest-linux needs a VMM-enabled kernel (VMM=1)."; \
+		exit 1; \
+	fi
 	@if [ "$(ARCH)" != "aarch64" ] && [ "$(ARCH)" != "riscv64" ] && [ "$(ARCH)" != "x86_64" ]; then \
 		echo "ERROR: test-guest-linux supports ARCH=aarch64, riscv64 or x86_64."; \
 		exit 1; \
