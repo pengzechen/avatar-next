@@ -171,10 +171,15 @@ void fs_global_unlock(void)
     }
 
 /*
-   这张表从 fs/ext4/lwext4/include 下的头文件机械提取生成, 勿手改。
+   这张表与 mk/vendor.mk 的 LWEXT4_WRAP_SYMS 一一对应, 改一处必须同时改另一处。
+   列表来源是 fs/ext4/lwext4/include 下的公开 API, 但不是自动生成的 —— 所以
+   mk/build.mk 的 check-lwext4-wrap 会在链接前用 nm 机械核对：第一方目标文件
+   里凡是引用 lwext4 定义的全局符号, 都必须在这张表里。漏一个符号不会报错,
+   只会让那条路径没锁 (2026-12 的 ext4_mode_set 就是这样写坏 bcache 的)。
+
    新增 lwext4 调用时, 如果用到表外的符号, 要在这里补一条, 并在 Makefile 的
-   LWEXT4_WRAP_SYMS 里同步 —— 否则那条路径不受保护。补的时候注意：符号所在
-   的头文件必须已经 include(FS_WRAP 会检查, 漏了会直接编译失败)。
+   LWEXT4_WRAP_SYMS 里同步 —— 否则 check-lwext4-wrap 会让构建失败。补的时候
+   注意：符号所在的头文件必须已经 include(FS_WRAP 会检查, 漏了会直接编译失败)。
 */
 FS_WRAP(int, ext4_block_fini, (struct ext4_blockdev *bdev), (bdev))
 FS_WRAP(int, ext4_block_init, (struct ext4_blockdev *bdev), (bdev))
@@ -208,6 +213,7 @@ FS_WRAP(int, ext4_fwrite,
         (file, buf, size, wcnt))
 FS_WRAP(int, ext4_inode_exist, (const char *path, int type), (path, type))
 FS_WRAP(int, ext4_mode_get, (const char *path, uint32_t *mode), (path, mode))
+FS_WRAP(int, ext4_mode_set, (const char *path, uint32_t mode), (path, mode))
 FS_WRAP(int, ext4_mount,
         (const char *dev_name, const char *mount_point, bool read_only),
         (dev_name, mount_point, read_only))

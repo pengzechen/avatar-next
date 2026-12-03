@@ -71,7 +71,7 @@ LWEXT4_WRAP_SYMS := \
     ext4_dir_close ext4_dir_entry_next ext4_dir_mk ext4_dir_open ext4_dir_rm \
     ext4_fclose ext4_fopen ext4_fopen2 ext4_fread ext4_fremove ext4_frename \
     ext4_fseek ext4_fsize ext4_ftell ext4_ftruncate ext4_fwrite \
-    ext4_inode_exist ext4_mode_get ext4_mount \
+    ext4_inode_exist ext4_mode_get ext4_mode_set ext4_mount \
     ext4_raw_inode_fill ext4_readlink ext4_sb_read
 
 LDFLAGS += $(foreach s,$(LWEXT4_WRAP_SYMS),-Wl,--wrap=$(s))

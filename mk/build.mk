@@ -291,10 +291,22 @@ endif
 # 失败，而不是产出二进制正常、函数名整体错位的镜像。
 KERNEL_LINK_OBJS := $(BOOT_OBJECTS) $(KERNEL_OBJECTS) $(PMM_TEST_OBJECT) $(LWIP_OBJS) $(TASK_USER_TEST_OBJ) $(TASK_USER_HELLO_OBJ) $(TASK_USER_TESTEXECVE_OBJ) $(GUEST_TEST_OBJ) $(TEST_BOOT_OBJ) $(TESTS_OBJECTS) $(PLATFORM_OBJECTS) $(DRIVER_OBJECTS) $(EXCEPTION_OBJECTS) $(KLOG_OBJECT) $(VSNPRINTF_OBJECT) $(STRING_OBJECT) $(LIBC_OBJECT) $(BITMAP_OBJECT) $(PLATFORM_STATIC_OBJECT) $(LWEXT4_OBJS) $(LWEXT4_PORT_OBJS) $(FATFS_OBJS) $(FATFS_PORT_OBJS)
 
+# lwext4 的 --wrap 清单漏一个符号不会报错，只是那条调用路径没锁 ——
+# 2026-12 aarch64 SMP 的 bcache 红黑树崩溃就是这么来的（ext4_mode_set）。
+# 链接前机械核对：第一方目标文件里凡是引用 lwext4 定义的全局符号，都必须
+# 出现在 LWEXT4_WRAP_SYMS 里。脚本还会指出是哪个 .o 调用的。
+.PHONY: check-lwext4-wrap
+check-lwext4-wrap: $(KERNEL_LINK_OBJS)
+	@printf '  CHECK   %s\n' 'lwext4 --wrap coverage'
+	$(Q)LWEXT4_WRAP_SYMS='$(LWEXT4_WRAP_SYMS)' \
+	    LWEXT4_OBJS='$(LWEXT4_OBJS)' \
+	    FIRST_PARTY_OBJS='$(filter-out $(LWEXT4_OBJS),$(KERNEL_LINK_OBJS))' \
+	    NM='$(NM)' $(TOOLS_DIR)/check_lwext4_wraps.sh
+
 # 第一趟：链一个**空**符号表桩，只为拿到各函数的最终地址。
 # 桩不是可有可无的：.text 里的代码要引用 __kallsyms_*，两趟必须解析到
 # "同样形态"的符号，生成出来的指令长度才会一样（见 mk/toolchain.mk 的变量说明）。
-$(KERNEL_STAGE1): $(KERNEL_LINK_OBJS) $(KALLSYMS_STUB_OBJ) | $(BUILD_DIR)
+$(KERNEL_STAGE1): $(KERNEL_LINK_OBJS) $(KALLSYMS_STUB_OBJ) | check-lwext4-wrap $(BUILD_DIR)
 	@printf '  LD      %s\n' '$@'
 	$(Q)$(CC) $(LDFLAGS) -nostartfiles -nodefaultlibs -T $(BOOT_DIR)/$(ARCH)/link.ld -o $@ -Wl,--start-group $^ -Wl,--end-group
 

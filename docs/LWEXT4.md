@@ -58,6 +58,30 @@ fs/ext4/
 
 ---
 
+## SMP 与全局串行化
+
+lwext4 的块缓冲缓存（bcache，LRU 是一棵全局红黑树）和 journal 没有内部
+同步；FatFs 也不是线程安全的，而且两者共用同一个 `ext4_blockdev`。所以内核
+里所有 lwext4 / FatFs 调用都由 `include/fs/fs_lock.h` 的同一把可重入锁串起来。
+
+- **每次 API 调用**：`fs/ext4/port/fs_lock.c` 用链接期 `--wrap=<sym>` 把所有
+  公开 API 的引用改道到 `__wrap_<sym>`，进去先拿锁。调用点零改动。
+- **跨多次调用**（`f_stat`+`f_open`、整个 `readdir` 循环等）：调用方显式用
+  `fs_global_lock()` / `fs_global_unlock()`。
+- **两份清单必须一致**：`mk/vendor.mk` 的 `LWEXT4_WRAP_SYMS`（决定
+  `-Wl,--wrap=` 参数）和 `fs_lock.c` 的 `FS_WRAP(...)` 表。漏一个符号不会
+  报错，只会让那条路径没锁 —— 2026-12 aarch64 SMP 的 bcache 红黑树崩溃就是
+  因为 `ext4_mode_set` 漏在两份清单之外。
+- **构建期检查**：`make ... kernel` 会在链接前跑 `check-lwext4-wrap`
+  （`tools/check_lwext4_wraps.sh`），用 `nm` 核对第一方目标文件引用的每个
+  lwext4 全局符号都在清单里，并打印调用它的 `.o`。
+
+早期启动（`fs_init` / `ext4_mount`，调度器还不存在）用自旋锁 + 关本核中断；
+`task_init()` 调 `fs_lock_enable_sleeping()` 之后切换成睡眠 mutex。锁内不要
+打 `KLOG`（UART 锁与 FS 锁的获取顺序会引入跨核死锁风险）。
+
+---
+
 ## Makefile 集成
 
 `make ARCH=<arch> kernel` 会自动编译并链接 lwext4，无需额外步骤。
