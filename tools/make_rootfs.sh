@@ -38,7 +38,8 @@ mkdir -p "$ROOTFS_STAGE/bin"
 mkdir -p "$ROOTFS_STAGE/dev" "$ROOTFS_STAGE/proc" "$ROOTFS_STAGE/sys"
 # FAT 挂载点（默认 /boot）在 ext4 里也要有目录项，这样 `ls /` 看得到
 mkdir -p "$ROOTFS_STAGE$FAT_MOUNT_POINT"
-mkdir -p "$ROOTFS_STAGE/root" "$ROOTFS_STAGE/tmp" "$ROOTFS_STAGE/etc"
+mkdir -p "$ROOTFS_STAGE/root" "$ROOTFS_STAGE/tmp" "$ROOTFS_STAGE/etc" \
+         "$ROOTFS_STAGE/var/log"
 
 # 安装 busybox
 if [ -f "apps/busybox-$ARCH" ]; then
@@ -239,10 +240,15 @@ fi
 # /etc/rcS：kernel/main.c 在进入交互 shell 前执行它（见那里的 bb_argv）。
 # 目前只负责启动 sshd；-R 首次启动生成 host key，-B 允许空密码
 # （QEMU 只把 22 端口 hostfwd 到 127.0.0.1，适合本地开发）。
+#
+# dropbear 的日志走 stderr（见 dbutil.c 的 generic_dropbear_log），而 rcS
+# 是从交互 shell 里 source 的 —— 不重定向的话每条 Child connection /
+# Auth succeeded 都会打到串口，把 shell 提示符冲得没法用。这里统一追加到
+# /var/log/dropbear.log，需要时 `tail -f /var/log/dropbear.log` 看。
 cat > "$ROOTFS_STAGE/etc/rcS" <<'EOS'
 #!/bin/sh
 if [ -x /usr/sbin/dropbear ]; then
-    /usr/sbin/dropbear -R -B -p 22
+    /usr/sbin/dropbear -R -B -p 22 >>/var/log/dropbear.log 2>&1
 fi
 EOS
 chmod +x "$ROOTFS_STAGE/etc/rcS"

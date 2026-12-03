@@ -75,9 +75,12 @@ ssh -p 2222 root@127.0.0.1
   （用 `dropbearkey -t ed25519 -f ...` 生成；host key 与架构无关。）
 - rootfs 的 `/etc/rcS` 在交互 shell 之前执行：
   ```sh
-  /usr/sbin/dropbear -R -B -p 22
+  /usr/sbin/dropbear -R -B -p 22 >>/var/log/dropbear.log 2>&1
   ```
   `-R` 在 host key 已存在时不会重新生成；`-B` 允许空密码。
+  dropbear 的日志走 stderr，重定向到 `/var/log/dropbear.log` 后不会再
+  冲到串口/交互 shell 上；需要看连接日志时在 guest 里
+  `tail -f /var/log/dropbear.log`。
 - 空密码只适合「hostfwd 绑在 127.0.0.1」的本地开发场景。需要公钥登录时，
   在构建 rootfs 时注入：
   ```bash
