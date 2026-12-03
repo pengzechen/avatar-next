@@ -140,7 +140,12 @@ def main() -> int:
         help="一个或多个 SMP 值，例如 --smp 1 4",
     )
     ap.add_argument("--jobs", type=int, default=None, help="构建并行度")
-    ap.add_argument("--timeout-scale", type=float, default=1.0)
+    ap.add_argument(
+        "--timeout-scale",
+        type=float,
+        default=1.0,
+        help="单步超时倍数（默认单步 60s；慢机器/重载 CI 用 2 或 3）",
+    )
     ap.add_argument("--rebuild", action="store_true", help="强制重新构建")
     ap.add_argument("--no-build", action="store_true", help="只用已有产物")
     ap.add_argument("--variants", default=None, help="build suite 的变体列表")

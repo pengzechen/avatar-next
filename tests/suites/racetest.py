@@ -55,12 +55,12 @@ def _one(ctx, report, arch, args: str) -> None:
             kvm=ctx.kvm if arch.name == "x86_64" else None,
         )
         try:
-            q.wait_shell(ctx.timeout(180), desc=f"{arch.name} 宿主 shell")
+            q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
             since = q.mark()
             q.send_line(f"/bin/racetest {args}")
             q.wait_for(
                 rb"DONE",
-                ctx.timeout(240),
+                ctx.timeout(),
                 since=since,
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} racetest {args}",

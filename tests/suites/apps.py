@@ -67,12 +67,12 @@ def _run_prebuilt(ctx, report, arch, name: str, cmd: str) -> None:
         )
         log = ctx.log_path(SUITE, arch, name)
         try:
-            q.wait_shell(ctx.timeout(180), desc=f"{arch.name} 宿主 shell")
+            q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
             since = q.mark()
             q.send_line(cmd)
             q.wait_for(
                 rb"=== Done ===",
-                ctx.timeout(180),
+                ctx.timeout(),
                 since=since,
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} {cmd}",
@@ -101,12 +101,12 @@ def _run_builtin(ctx, report, arch, name: str, cmd: str) -> None:
         )
         log = ctx.log_path(SUITE, arch, name)
         try:
-            q.wait_shell(ctx.timeout(180), desc=f"{arch.name} 宿主 shell")
+            q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
             since = q.mark()
             q.send_slow(cmd.encode() + b"\n")
             q.wait_for(
                 rb"=== Done ===",
-                ctx.timeout(180),
+                ctx.timeout(),
                 since=since,
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} {cmd}",

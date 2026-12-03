@@ -191,7 +191,9 @@ class Qemu:
     # ── 常用等待 ────────────────────────────────────────────────
     def wait_shell(
         self,
-        timeout: float = 180,
+        # 与 context.DEFAULT_TIMEOUT 一致（这里不能 import context，会循环依赖）。
+        # suite 里通常显式传 ctx.timeout()，这个默认值只是兜底。
+        timeout: float = 60,
         *,
         desc: str = "shell",
         probe_every: float = 3.0,

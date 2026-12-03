@@ -10,7 +10,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-COMPILER_BASE="$HOME/SoftWare/compiler"
+# 工具链根目录。默认沿用作者机器的路径；换机器时用
+# `COMPILER_BASE=/path/to/compiler bash apps/c/build.sh` 覆盖。
+COMPILER_BASE="${COMPILER_BASE:-$HOME/SoftWare/compiler}"
 
 VERBOSE=0
 [[ "${1:-}" == "-v" ]] && VERBOSE=1
@@ -28,7 +30,11 @@ build_prog() {
     local src="$4"
     local bin_name="$5"
 
+    # sysroot：优先用 COMPILER_BASE 下的交叉包；那个路径不存在时退回
+    # 交叉编译器自己报告的 sysroot（工具链装在别处、或直接用 PATH 上的
+    # 编译器时都能工作）。两者都没有就干脆不加 -I/-L —— 编译器自带默认值。
     local sysroot="$COMPILER_BASE/${cc_prefix}-cross/${cc_prefix}"
+    [[ -d "$sysroot/include" ]] || sysroot=$("$cc" --print-sysroot 2>/dev/null || true)
     local cc="${cc_prefix}-gcc"
     local staging="$ROOT_DIR/apps/${arch}/rootfs"
     local bin_dir="$staging/bin"
@@ -44,12 +50,12 @@ build_prog() {
     local cflags=(
         -O1 -g
         -Wall -Wextra
-        -I"$sysroot/include"
-        -L"$sysroot/lib"
         -Wl,-dynamic-linker,"/lib/${ld_interp}"
         -Wl,-rpath,"/lib"
         -lpthread
     )
+    [[ -d "$sysroot/include" ]] && cflags+=(-I"$sysroot/include")
+    [[ -d "$sysroot/lib" ]] && cflags+=(-L"$sysroot/lib")
 
     if [[ $VERBOSE -eq 1 ]]; then
         echo "  $cc ${cflags[*]} $src -o $out_bin"

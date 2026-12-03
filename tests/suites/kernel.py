@@ -37,7 +37,7 @@ def _pmm(ctx, report, arch):
         try:
             q.wait_for(
                 rb"=== All PMM Tests Passed ===",
-                ctx.timeout(180),
+                ctx.timeout(),
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} PMM 自测",
             )
@@ -63,7 +63,7 @@ def _string(ctx, report, arch):
         try:
             m = q.wait_for(
                 [rb"=== STRING TEST: PASS", rb"=== STRING TEST: \d+ FAILED"],
-                ctx.timeout(120),
+                ctx.timeout(),
                 forbidden=FORBIDDEN,
                 desc=f"{arch.name} string 自测",
             )
@@ -100,7 +100,7 @@ def _vmm(ctx, report, arch):
                 # `[VMM] HVC_PRINT` 会被当成"V 或 M 后跟空格"，永远匹配不上。
                 q.wait_for(
                     re.escape(marker),
-                    ctx.timeout(180),
+                    ctx.timeout(),
                     forbidden=FORBIDDEN,
                     desc=f"{arch.name} VMM 标记 {marker!r}",
                 )

@@ -22,6 +22,13 @@ from .report import (
 )
 
 
+# 默认单步超时（秒）。判据：正常机器上 60s 还没等到目标输出，基本就是
+# 挂了或跑飞了，继续等只会拖长反馈时间。真正需要更久的用例（LTP 全量
+# 汇总、guest Linux 启动）在 suite 里显式传更大的值，不要改这个常量。
+# 慢机器/重载 CI 用 `--timeout-scale=3` 这类倍数放大，而不是把默认值调大。
+DEFAULT_TIMEOUT = 60.0
+
+
 class SkipTest(Exception):
     pass
 
@@ -117,8 +124,9 @@ class TestContext:
         )
         return Qemu(cmd, self.log_path(suite, arch, name))
 
-    def timeout(self, base: float) -> float:
-        return base * self.timeout_scale
+    def timeout(self, base: float | None = None) -> float:
+        """单步超时：不传 base 就用 DEFAULT_TIMEOUT（60s），再乘命令行倍数。"""
+        return (DEFAULT_TIMEOUT if base is None else base) * self.timeout_scale
 
     # ── 结果包装 ────────────────────────────────────────────────
     def case(
