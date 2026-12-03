@@ -130,6 +130,7 @@ typedef struct task task_t;
 #define LINUX_SYS_MUNMAP      215
 #define LINUX_SYS_CLONE       220
 #define LINUX_SYS_EXECVE      221
+#define LINUX_SYS_EXECVEAT    281
 #define LINUX_SYS_MMAP        222
 #define LINUX_SYS_MPROTECT    226
 #define LINUX_SYS_MADVISE     233
@@ -202,6 +203,7 @@ typedef struct task task_t;
 #define EBADF         9
 #define EIO           5
 #define ENXIO         6
+#define ENOEXEC       8
 #define EINVAL        22
 #define ENOENT        2
 #define ENOMEM        12
@@ -237,6 +239,8 @@ typedef struct task task_t;
 /* ── *at 系列标志 ────────────────────────────────────────────────── */
 #define AT_FDCWD     -100
 #define AT_REMOVEDIR 0x200
+#define AT_SYMLINK_NOFOLLOW 0x100
+#define AT_EMPTY_PATH 0x1000
 
 /* ── x86_64 MSR / arch_prctl 常量 ────────────────────────────────── */
 #if ARCH_X86_64
@@ -385,6 +389,7 @@ void exit_handler(uint64_t regs[6]) __attribute__((noreturn));
 void exit_group_handler(uint64_t regs[6]) __attribute__((noreturn));
 void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame);
 void execve_handler(uint64_t regs[6], trap_frame_t *frame);
+void execveat_handler(uint64_t regs[6], trap_frame_t *frame);
 void wait_handler(uint64_t regs[6], task_t *me);
 
 /* 进程身份/进程组/会话(core/proc_ids.c) */

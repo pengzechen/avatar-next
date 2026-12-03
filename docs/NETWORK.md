@@ -131,8 +131,12 @@ tools/build_dropbear.sh x86_64
   `tcp_active_pcbs` 写成自环，`tcp_input()` 会一直占着 `net_core_lock`，
   表现为所有网络 syscall 卡死；重启 guest 恢复。正常 SSH 重连（读 banner、
   正常 FIN）不受影响。根因/后续方向见同一篇 bugfix 文档。
-- `fexecve`（x86 上是 `execveat` 322）未实现：dropbear 启动时会打印
-  `Unknown syscall` / `fexecve failed, disabling re-exec`，功能不受影响。
+- `execveat` 已实现（aarch64/riscv64 是 281，x86_64 是 322）：dropbear 的
+  `fexecve()` 现在能真正 re-exec 子进程，启动时不再打印
+  `Unknown syscall: 281` / `fexecve failed, disabling re-exec` /
+  `Failed to open '/proc/self/fd/4'`。`AT_EMPTY_PATH` 从 fd 的
+  `vfs_file->path` 取路径；`/proc/self/fd/N` 链接本身仍未实现（已不需要
+  这条 fallback）。
 - 不支持硬链接：`link()/linkat()` 返回 `-EPERM`。dropbear 生成 host key 时
   会先写 `.tmp`、再 link 成正式文件；x86 早期这里错误地返回 0，导致 dropbear
   删掉 `.tmp` 后 host key 消失（表现为 `Couldn't read or generate hostkey`）。

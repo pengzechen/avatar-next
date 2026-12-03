@@ -18,6 +18,7 @@
 #include "linux/syscall.h"
 #include "linux/syscall_internal.h"
 #include "linux/fs/fd/fd_pool.h"
+#include "linux/fs/path/path.h"
 #include "linux/core/futex.h"
 #include "linux/fs/char/pipe.h"
 #include "linux/net/ksocket.h"
@@ -345,6 +346,87 @@ void execve_handler(uint64_t regs[6], trap_frame_t *frame)
     char **argv = (char **)regs[1];
     char **envp = (char **)regs[2];
     regs[0] = sys_execve(pathname, argv, envp, frame);
+}
+
+/*
+   execveat(dirfd, pathname, argv, envp, flags)
+
+   aarch64/riscv64 上是 syscall 281，x86_64 上是 322。musl 的 fexecve()
+   就是 execveat(fd, "", argv, envp, AT_EMPTY_PATH)；dropbear 的 session
+   子进程靠它 re-exec 自己。内核以前没有这个入口，于是：
+
+     [ERROR] Unknown syscall: 281
+     [WARN]  Failed to open '/proc/self/fd/4': 2
+     fexecve failed, disabling re-exec: Bad file descriptor
+
+   musl 在 execveat 返回 ENOSYS 后会退到 /proc/self/fd/N，而我们的 procfs
+   不提供 fd 链接，所以第二次也失败。这里直接支持两种形式：
+
+     - AT_EMPTY_PATH：从 dirfd 对应的 vfs_file->path 取路径（dropbear 走这条）；
+     - 普通 execveat：用 resolve_path_at() 解析 dirfd + 相对/绝对路径。
+
+   解析出的绝对路径直接交给 sys_execve()；它内部还会 resolve 一次，但
+   abs_path 以 '/' 开头，等价于原样使用。真正执行仍复用现有的 ELF 加载路径。
+*/
+void execveat_handler(uint64_t regs[6], trap_frame_t *frame)
+{
+    int dirfd = (int)regs[0];
+    const char *pathname = (const char *)regs[1];
+    char **argv = (char **)regs[2];
+    char **envp = (char **)regs[3];
+    int flags = (int)regs[4];
+    char abs_path[256];
+
+    if (flags & ~(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW)) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    if (!pathname) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    if (flags & AT_EMPTY_PATH) {
+        /*
+           Linux 要求 pathname 为空串。必须经 copy_from_user_bytes 探测 ——
+           用户传个非法指针时，裸读 pathname[0] 会让内核 #PF。
+        */
+        char first = 0;
+        if (copy_from_user_bytes(pathname, &first, 1) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        if (first != '\0') {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+
+        fd_obj_t *obj = task_get_fd(task_current(), dirfd);
+        vfs_file_t *vf = fd_obj_file(obj);
+        if (!vf) {
+            regs[0] = (uint64_t)(int64_t)-EBADF;
+            return;
+        }
+        if (vf->kind != VFS_FILE_EXT4_FILE) {
+            /* FAT 上不能执行 ELF；其它类型也不是可执行文件。 */
+            regs[0] = (uint64_t)(int64_t)-ENOEXEC;
+            return;
+        }
+        size_t n = strlen(vf->path);
+        if (n == 0 || n >= sizeof(abs_path)) {
+            regs[0] = (uint64_t)(int64_t)-ENAMETOOLONG;
+            return;
+        }
+        memcpy(abs_path, vf->path, n + 1);
+    } else {
+        int rc = resolve_path_at(task_current(), dirfd, pathname, abs_path, (int)sizeof(abs_path));
+        if (rc < 0) {
+            regs[0] = (uint64_t)(int64_t)rc;
+            return;
+        }
+    }
+
+    regs[0] = sys_execve(abs_path, argv, envp, frame);
 }
 
 /* ───────────────────────────────────────────────────────────────

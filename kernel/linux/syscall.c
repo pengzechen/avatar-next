@@ -651,6 +651,11 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 281:
         *nr = LINUX_SYS_EPOLL_PWAIT;
         break; /* epoll_pwait */
+    case 322:
+        /* x86_64 的 execveat（aarch64/riscv64 上是 281）。
+           musl 的 fexecve() 走这里；dropbear 用它 re-exec 子进程。 */
+        *nr = LINUX_SYS_EXECVEAT;
+        break;
     case 302:
         *nr = LINUX_SYS_PRLIMIT64;
         break; /* prlimit64 */
@@ -840,6 +845,10 @@ void syscall_handler(trap_frame_t *frame)
 
     case LINUX_SYS_EXECVE:
         execve_handler(regs, frame);
+        break;
+
+    case LINUX_SYS_EXECVEAT:
+        execveat_handler(regs, frame);
         break;
 
     case LINUX_SYS_WAIT4:
