@@ -296,6 +296,16 @@ if [ "${AI_ROOTFS:-0}" != "1" ] && [ -d "$LTP_BIN_DIR" ] &&
     echo "  [LTP testcases installed → /ltp/ (stripped)]"
 fi
 
+# 可选：安装 musl GCC 开发环境 overlay（tools/make_gcc_dev_overlay.sh 生成）。
+# 只合并 /usr 和 /lib，避免 Alpine 的 /etc/passwd、/etc/apk 覆盖 Avatar 自己的。
+if [ -n "${GCC_DEV_ROOTFS:-}" ]; then
+    [ -d "$GCC_DEV_ROOTFS/usr" ] || { echo "ERROR: bad GCC_DEV_ROOTFS=$GCC_DEV_ROOTFS" >&2; exit 1; }
+    mkdir -p "$ROOTFS_STAGE/lib"
+    cp -a "$GCC_DEV_ROOTFS/usr/." "$ROOTFS_STAGE/usr/"
+    cp -a "$GCC_DEV_ROOTFS/lib/." "$ROOTFS_STAGE/lib/"
+    echo "  [musl GCC dev overlay installed → /usr/bin/gcc]"
+fi
+
 # /etc/passwd: root 无密码；nobody 供 LTP getpwnam("nobody") 使用
 printf 'root::0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/tmp:/bin/sh\n' >"$ROOTFS_STAGE/etc/passwd"
 printf 'root:x:0:\nnogroup:x:65534:\n' >"$ROOTFS_STAGE/etc/group"

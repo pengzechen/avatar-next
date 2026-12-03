@@ -1,7 +1,11 @@
-# RISC-V64 musl C Development Rootfs
+# RISC-V64 musl C Development Rootfs（TinyCC，旧方案）
 
 This package adds a musl-based C development environment to the SG2002/RISC-V64
 rootfs. It is intended for simple on-board C development under Avatar OS.
+
+> **Note**: 需要完整 GCC（三架构、binutils + make）时请看
+> [`GCC_MUSL_DEV.md`](GCC_MUSL_DEV.md)。本文的 TinyCC overlay 仍然保留，
+> 适合体积敏感、只编译简单 C 的 SG2002 场景；两者不要同时安装。
 
 ## Build Overlay
 

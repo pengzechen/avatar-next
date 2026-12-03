@@ -16,6 +16,22 @@ endif
 FAT_PART_MB      ?= 16
 ROOTFS_IMG       := $(BUILD_DIR)/rootfs$(if $(filter 1,$(ROOTFS_MBR)),-mbr,)-$(ARCH).img
 ROOTFS_STAGE     := $(BUILD_DIR)/rootfs-stage-$(ARCH)
+
+# GCC_DEV=1：给 rootfs 加 Alpine musl GCC/binutils/make 开发环境（约 140 MiB）。
+# 默认不装，普通镜像保持精简。也可以手工先 `make ... gcc-dev`，再设
+# GCC_DEV_ROOTFS=build/gcc-dev-<arch> 跑 rootfs。
+GCC_DEV ?= 0
+GCC_DEV_ROOTFS ?=
+ifeq ($(GCC_DEV),1)
+GCC_DEV_ROOTFS := $(BUILD_ROOT)/gcc-dev-$(ARCH)
+GCC_DEV_STAMP  := $(BUILD_DIR)/.gcc-dev-$(ARCH)
+$(GCC_DEV_STAMP): $(TOOLS_DIR)/make_gcc_dev_overlay.sh
+	$(Q)$(TOOLS_DIR)/make_gcc_dev_overlay.sh $(ARCH)
+	@touch $@
+endif
+.PHONY: gcc-dev
+gcc-dev:
+	$(Q)$(TOOLS_DIR)/make_gcc_dev_overlay.sh $(ARCH)
 # ── AI rootfs（K3 YOLO）────────────────────────────────────────────────────────
 # AI_ROOTFS=1：跳过 LTP 与 guest 镜像（K3 上省 ~130 MiB），额外装
 # /bin/yolo-detect 和 /models/{*.param,*.bin,*.ppm}。构建/转换步骤见
@@ -170,7 +186,7 @@ QEMU_ROOTFS_FLAGS = -device loader,file=$(ROOTFS_IMG),addr=$(ROOTFS_PHYS_ADDR),f
 # 依赖：Host 已安装 e2fsprogs（mkfs.ext4 >= 1.43 支持 -d 选项）
 # 每次 apps 变动时自动重建；切换架构直接使用各自的镜像文件，无需 make clean。
 # 安装 / guest / LTP / dropbear 等细节在 tools/make_rootfs.sh，配置经环境变量传入。
-$(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(AI_TEST_BIN) $(TCM_PROBE_BIN) $(IME_PROBE_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
+$(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(GCC_DEV_STAMP) $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(AI_TEST_BIN) $(TCM_PROBE_BIN) $(IME_PROBE_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
 	@ARCH="$(ARCH)" \
 	 ROOTFS_STAGE="$(ROOTFS_STAGE)" \
 	 ROOTFS_SIZE_MB="$(ROOTFS_SIZE_MB)" \
@@ -198,6 +214,7 @@ $(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs
 	 DMATEST_BIN="$(DMATEST_BIN)" \
 	 DRMTEST_BIN="$(DRMTEST_BIN)" \
 	 NGINX_BIN="$(NGINX_BIN)" \
+	 GCC_DEV_ROOTFS="$(GCC_DEV_ROOTFS)" \
 	 AI_ROOTFS="$(AI_ROOTFS)" \
 	 YOLO_DETECT_BIN="$(YOLO_DETECT_BIN)" \
 	 YOLO_MODEL_PARAM="$(YOLO_MODEL_PARAM)" \
