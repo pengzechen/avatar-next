@@ -27,8 +27,10 @@ tools/build_nginx.sh x86_64
 产物：`apps/nginx-<arch>`（`/apps/nginx-*` 在 `.gitignore` 里，属于本地
 构建产物，不入库）。
 
-脚本会自动下载 `https://nginx.org/download/nginx-1.26.3.tar.gz`；离线环境
-可以指定已有源码树：
+源码树默认放在 **`apps/nginx-1.26.3/`**，和 `apps/dropbear-2024.86/` 一样
+是 vendored 本地目录（`.gitignore` 忽略，不入库）。源码树不存在时脚本会
+下载 `https://nginx.org/download/nginx-1.26.3.tar.gz`；离线环境也可以
+指定已有源码树：
 
 ```bash
 NGINX_SRC=/path/to/nginx-1.26.3 tools/build_nginx.sh riscv64

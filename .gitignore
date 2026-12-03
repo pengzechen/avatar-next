@@ -58,6 +58,7 @@ __pycache__/
 /apps/busybox-dynamic-riscv64
 /apps/busybox-dynamic-x86_64
 /apps/busybox-1.37.0.tar.bz2
+# nginx：源码树 apps/nginx-1.26.3/ 与交叉编译产物 apps/nginx-<arch> 都是本地构建
 /apps/nginx-*
 /apps/dropbear-2024.86/dropbearmulti-*
 # vmm-run 由 make 从 apps/c/vmm_run.c 生成

@@ -34,6 +34,10 @@ esac
 command -v "$CC" >/dev/null || { echo "missing toolchain: $CC" >&2; exit 1; }
 
 SRC=${NGINX_SRC:-}
+# 和 dropbear 一样：优先用仓库里的 vendored 源码树（本地存在、.gitignore 忽略）
+if [ -z "$SRC" ] && [ -d "$ROOT/apps/nginx-$NGINX_VERSION" ]; then
+    SRC="$ROOT/apps/nginx-$NGINX_VERSION"
+fi
 if [ -z "$SRC" ]; then
     TARBALL=/tmp/nginx-$NGINX_VERSION.tar.gz
     if [ ! -f "$TARBALL" ]; then
@@ -44,6 +48,7 @@ if [ -z "$SRC" ]; then
     SRC=$(mktemp -d /tmp/avatar-nginx-src-XXXXXX)
     tar xzf "$TARBALL" -C "$SRC" --strip-components=1
 fi
+echo "==> nginx source: $SRC"
 [ -f "$SRC/configure" ] && [ -d "$SRC/auto" ] || { echo "not an nginx source tree: $SRC" >&2; exit 1; }
 
 BUILD=$(mktemp -d /tmp/avatar-nginx-build-$ARCH-XXXXXX)

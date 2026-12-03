@@ -23,6 +23,11 @@ no `third_party/` directory anymore: everything needed for a clone lives under
   `dropbearmulti-aarch64` is tracked; everything else is ignored by `.gitignore`.
   The rootfs script looks for `dropbearmulti-<arch>` here and skips the package
   if the binary is absent.
+- `apps/nginx-1.26.3/`: vendored nginx source tree, same convention as
+  `apps/dropbear-2024.86/` (ignored by `.gitignore`). `tools/build_nginx.sh`
+  prefers it and downloads the tarball only when the tree is absent; the
+  resulting `apps/nginx-<arch>` is also ignored and consumed by the rootfs
+  script when present.
 - Shared kernel facilities belong in `include/`, `lib/`, `kernel/`, or
   `driver/`, not in a package compat directory.
 
