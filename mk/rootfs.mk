@@ -139,6 +139,14 @@ else
 GUEST_LINUX_FILES :=
 endif
 
+# 二进制资产不在仓库里：缺文件时给可操作的提示，而不是 "No rule to make target"。
+ifneq ($(strip $(GUEST_LINUX_FILES)),)
+$(GUEST_LINUX_FILES):
+	@echo "ERROR: 缺少二进制资产 $@" >&2
+	@echo "       先运行 tools/fetch_bins.sh（清单见 tools/bins.manifest）" >&2
+	@exit 1
+endif
+
 # 切换 GIC=v2|v3、GUEST_NPU=0|1 或 GUEST_VCPUS 时 $(GUEST_LINUX_DTB_SRC) 会换文件，但换个更旧
 # 的文件不会让 rootfs 的 mtime 落后，make 就不会重建镜像 —— 于是 rootfs 里留着
 # 上一版的 DTB。用带变体后缀的戳文件把这个变化显式暴露给 make。

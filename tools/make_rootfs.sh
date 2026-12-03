@@ -53,6 +53,10 @@ if [ -f "apps/busybox-$ARCH" ]; then
         ln "$ROOTFS_STAGE/busybox" "$ROOTFS_STAGE/bin/$applet"
     done
     echo "  [busybox + applets installed (hardlinked)]"
+else
+    echo "ERROR: apps/busybox-$ARCH 不存在（rootfs 会没有 shell）"
+    echo "       → 先运行 tools/fetch_bins.sh"
+    exit 1
 fi
 
 # 安装所有 .bin.elf 优先于裸 .bin
@@ -141,6 +145,7 @@ if [ "$ARCH" = "riscv64" ]; then
         ${RISCV_GUEST_SMP_DTBS:-} imgs/guests/rv64/initrd.gz; do
         if [ ! -f "$f" ]; then
             echo "ERROR: missing guest image $f"
+            echo "       → 先运行 tools/fetch_bins.sh（二进制资产已移出代码仓库）"
             missing=1
         fi
     done
@@ -160,6 +165,7 @@ if [ "$ARCH" = "x86_64" ]; then
     for f in imgs/guests/x86_64/bzImage imgs/guests/x86_64/initrd.gz; do
         if [ ! -f "$f" ]; then
             echo "ERROR: missing guest image $f"
+            echo "       → 先运行 tools/fetch_bins.sh（二进制资产已移出代码仓库）"
             missing=1
         fi
     done
@@ -177,6 +183,7 @@ if [ "$ARCH" = "aarch64" ]; then
         imgs/guests/aarch64/initrd.gz; do
         if [ ! -f "$f" ]; then
             echo "ERROR: missing guest image $f"
+            echo "       → 先运行 tools/fetch_bins.sh（二进制资产已移出代码仓库）"
             missing=1
         fi
     done

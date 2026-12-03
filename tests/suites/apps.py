@@ -40,7 +40,8 @@ def _prebuilt_rootfs(arch) -> pathlib.Path:
     path = REPO_ROOT / "imgs" / f"rootfs-{arch.name}.img"
     if not path.is_file():
         raise SkipTest(
-            f"缺少 {path}；先跑 bash apps/c/build.sh 生成三架构动态 rootfs"
+            f"缺少 {path}；先运行 tools/fetch_bins.sh 拉取二进制资产"
+            "（如需从当前源码重建，再跑 bash apps/c/build.sh）"
         )
     return path
 

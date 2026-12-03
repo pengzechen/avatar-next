@@ -42,3 +42,23 @@ __pycache__/
 
 # epoll-perf 用户态测试程序（Makefile 生成到 apps/）
 /apps/epoll_perf-*
+
+# ─── 二进制资产：发布在 avatar-bins，用 tools/fetch_bins.sh 拉取 ──────
+# 代码仓库只留源码/脚本/文本；清单与校验和见 tools/bins.manifest。
+/imgs/rootfs-*.img
+/imgs/guests/**/*.bin
+/imgs/guests/**/bzImage
+/imgs/guests/**/initrd.gz
+/imgs/guests/**/*.dtb
+/imgs/guests/aarch64/kvmm-run
+/apps/busybox-aarch64
+/apps/busybox-riscv64
+/apps/busybox-x86_64
+/apps/busybox-dynamic-aarch64
+/apps/busybox-dynamic-riscv64
+/apps/busybox-dynamic-x86_64
+/apps/busybox-1.37.0.tar.bz2
+/apps/nginx-*
+/apps/dropbear-2024.86/dropbearmulti-*
+# vmm-run 由 make 从 apps/c/vmm_run.c 生成
+/apps/vmm-run-*

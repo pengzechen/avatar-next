@@ -1,7 +1,7 @@
 # mk/build.mk — 顶层目标、编译/链接规则、kallsyms、clean
 
 # ─── §10  顶层目标声明 ───────────────────────────────────────────────────────────
-.PHONY: all clean clean-all help klog kernel run run-net rootfs run-fs run-fs-mbr test-fat test-pthread test-mutex test-vmm test-guest-linux test-ltp env epoll-perf test-epoll-perf racetest task-ipc task-completion dmatest drmtest test-string test-panic rtps rtctl format format-check apidoc apidoc-check submodules check-submodules
+.PHONY: all clean clean-all help klog kernel run run-net rootfs run-fs run-fs-mbr test-fat test-pthread test-mutex test-vmm test-guest-linux test-ltp fetch-bins env epoll-perf test-epoll-perf racetest task-ipc task-completion dmatest drmtest test-string test-panic rtps rtctl format format-check apidoc apidoc-check submodules check-submodules
 
 all: klog
 
@@ -20,6 +20,11 @@ $(BUILD_DIR):
 
 $(KLOG_TARGET): $(KLOG_OBJECT) | $(BUILD_DIR)
 	$(AR) rcs $@ $^
+
+# ─── 二进制资产 ───────────────────────────────────────────────────────────────
+# rootfs / guest 镜像 / busybox 等已移出代码仓库，发布在 avatar-bins。
+fetch-bins:
+	$(TOOLS_DIR)/fetch_bins.sh
 
 # ─── §11  构建规则 ───────────────────────────────────────────────────────────────
 
