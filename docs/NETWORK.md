@@ -27,6 +27,12 @@ QEMU 平台（aarch64 / riscv64 / x86_64）。
 注意：Avatar 的 DHCP server 是给「跑在 Avatar 里的 guest Linux」用的；Avatar
 自己对 QEMU 主机侧是**静态 IP**，不跑 DHCP client。
 
+lwIP 是 `NO_SYS=1` 构建，raw API 不是线程安全的。内核用
+`include/net/net.h` 的 `net_core_lock()` 把 `net-poll` 任务和 ksocket 的
+每次 lwIP 调用串起来；ksocket 等待 recv/send 条件时会先放锁再睡。细节和
+SMP=4 下修过的几个丢唤醒/丢 SIGCHLD 问题见
+[`docs/bugfix/SMP_SSH_LWIP_RACES.md`](bugfix/SMP_SSH_LWIP_RACES.md)。
+
 ## 2. QEMU 主机侧：默认 user-net（slirp）
 
 `mk/toolchain.mk` 的默认 `QEMU_NET_FLAGS`：
@@ -117,6 +123,14 @@ tools/build_dropbear.sh x86_64
 
 ## 6. 已知限制
 
+- **SMP=4 的 SSH 已可用**（aarch64/riscv64/x86_64 都验证过连续 5 次
+  `ssh root@127.0.0.1 '<cmd>'` + `ssh -tt` 交互式 PTY）。修过的坑和验证
+  方法见 [`docs/bugfix/SMP_SSH_LWIP_RACES.md`](bugfix/SMP_SSH_LWIP_RACES.md)。
+- **不要用 `nc -z` / 端口扫描式短连接风暴压测 22 端口**：这种“连上立刻
+  RST、从不读 banner”的模式在单次 80~200 个突发下仍可能把 lwIP 的
+  `tcp_active_pcbs` 写成自环，`tcp_input()` 会一直占着 `net_core_lock`，
+  表现为所有网络 syscall 卡死；重启 guest 恢复。正常 SSH 重连（读 banner、
+  正常 FIN）不受影响。根因/后续方向见同一篇 bugfix 文档。
 - `fexecve`（x86 上是 `execveat` 322）未实现：dropbear 启动时会打印
   `Unknown syscall` / `fexecve failed, disabling re-exec`，功能不受影响。
 - 不支持硬链接：`link()/linkat()` 返回 `-EPERM`。dropbear 生成 host key 时

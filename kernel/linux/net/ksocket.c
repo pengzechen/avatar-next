@@ -7,14 +7,27 @@
 /*
    net/ksocket.c - kernel socket layer over lwIP raw API
 
-   Provides blocking socket semantics using task_block/task_unblock.
-   lwIP runs in NO_SYS=1 mode (no OS integration); all lwIP calls
-   happen from the net-poll task context via callbacks.
+   Provides blocking socket semantics.
+
+   SMP 约束（2026-12 修 SSH 卡死时补的，别退回）：
+     - lwIP 是 NO_SYS=1 构建，raw API 不是线程安全的。所有 lwIP 调用
+       （包括 pbuf、tcp_ 系列、udp_ 系列）都必须持有 net_core_lock()。
+     - ksock 的字段（recv 队列、accept 队列、state）也由同一把锁保护；
+       lwIP 回调在 net_poll 任务里执行，那里已经持锁。
+     - 等待 recv/send/accept 条件时不能持锁睡眠：ksock_wait() 先
+       net_core_unlock()，sched_schedule() 醒来后再拿回来。
+     - 旧代码是 `sk->blocked_task = current; task_block(NULL);`，在
+       “发布 blocked_task” 和 “task_block 把 state 置 BLOCKED” 之间有
+       一个窗口：另一个 CPU 的收包回调正好在窗口里调用 task_unblock，
+       sched_unblock 看到 state 还不是 BLOCKED 就直接返回，唤醒丢失，
+       任务永久睡死。SMP=4 下 SSH 卡在 EXT_INFO 之后就是这个。
 */
 #include "linux/net/ksocket.h"
 #include "linux/fs/fd/fd_pool.h"
 #include "linux/io/epoll.h"
+#include "task/sched.h"
 #include "task/task.h"
+#include "net/net.h"
 #include "klog.h"
 #include "string.h"
 #include "fs/vfs.h"
@@ -95,11 +108,36 @@ static ksock_t *ksock_get(int si)
 
 static void ksock_unblock(ksock_t *sk)
 {
+    /* 调用者必须持有 net_core_lock()：回调都在 net_poll 里跑。 */
     if (sk->blocked_task) {
         task_t *t = sk->blocked_task;
         sk->blocked_task = NULL;
         task_unblock(t);
     }
+}
+
+/*
+   ksock_wait - 在 ksock 条件上睡眠（调用者持有 net_core_lock）
+
+   先把 state 置 BLOCKED、再发布 blocked_task，然后才放锁；
+   唤醒方（lwIP 回调）在 net_core_lock 下看到 blocked_task 时，
+   sched_unblock() 一定能看到 BLOCKED/on_cpu 并补 wake_pending。
+   这一点是旧代码丢唤醒的根因：旧顺序正好相反。
+*/
+static void ksock_wait(ksock_t *sk)
+{
+    task_t *cur = task_current();
+    if (!cur)
+        return;
+
+    cur->state = TASK_BLOCKED;
+    sk->blocked_task = cur;
+
+    net_core_unlock();
+    sched_schedule();
+    net_core_lock();
+
+    sk->blocked_task = NULL;
 }
 
 static void ksock_notify_epoll(int si, uint32_t events)
@@ -117,6 +155,14 @@ static err_t ksock_tcp_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err);
 static err_t ksock_tcp_connected_cb(void *arg, struct tcp_pcb *tpcb, err_t err);
 static void ksock_tcp_err_cb(void *arg, err_t err);
 static err_t ksock_tcp_sent_cb(void *arg, struct tcp_pcb *tpcb, u16_t len);
+
+/* 内部实现都假设已经持有 net_core_lock()；公开 API 只负责加锁/解锁。
+   这样 ksock_wait() 永远在锁深度 1 上释放锁，不会出现“只解开一层、
+   还留着一层”导致睡死的情况（sendto/recvfrom 会转调 send/recv）。 */
+static int ksock_send_locked(int si, const void *buf, size_t len, int flags);
+static int ksock_recv_locked(int si, void *buf, size_t len, int flags);
+static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, uint32_t addr, uint16_t port);
+static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint32_t *out_addr, uint16_t *out_port);
 
 static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
 {
@@ -293,12 +339,18 @@ static void ksock_udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p, co
 int ksock_create(int domain, int type, int protocol)
 {
     (void)protocol;
+    int rc = 0;
+
     if (domain != 2 /* AF_INET */)
         return -97; /* EAFNOSUPPORT */
 
+    net_core_lock();
+
     int si = ksock_alloc();
-    if (si < 0)
-        return -24; /* EMFILE */
+    if (si < 0) {
+        rc = -24; /* EMFILE */
+        goto out;
+    }
 
     ksock_t *sk = &g_ksocks[si];
     memset(sk, 0, sizeof(*sk));
@@ -310,7 +362,8 @@ int ksock_create(int domain, int type, int protocol)
         sk->tcp_pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
         if (!sk->tcp_pcb) {
             sk->state = KSOCK_FREE;
-            return -105; /* ENOBUFS */
+            rc = -105; /* ENOBUFS */
+            goto out;
         }
         tcp_arg(sk->tcp_pcb, sk);
         tcp_recv(sk->tcp_pcb, ksock_tcp_recv_cb);
@@ -321,22 +374,34 @@ int ksock_create(int domain, int type, int protocol)
         sk->udp_pcb = udp_new();
         if (!sk->udp_pcb) {
             sk->state = KSOCK_FREE;
-            return -105;
+            rc = -105;
+            goto out;
         }
         udp_recv(sk->udp_pcb, ksock_udp_recv_cb, sk);
     } else {
-        return -95; /* ENOTSUP */
+        rc = -95; /* ENOTSUP */
+        goto out;
     }
 
     sk->state = KSOCK_CREATED;
-    return si;
+    rc = si;
+
+out:
+    net_core_unlock();
+    return rc;
 }
 
 int ksock_bind(int si, uint32_t addr, uint16_t port)
 {
+    int ret = 0;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
-    if (!sk)
-        return -9; /* EBADF */
+    if (!sk) {
+        ret = -9; /* EBADF */
+        goto out;
+    }
 
     ip_addr_t bind_addr;
     ip_addr_set_ip4_u32(&bind_addr, addr);
@@ -348,29 +413,43 @@ int ksock_bind(int si, uint32_t addr, uint16_t port)
         rc = udp_bind(sk->udp_pcb, &bind_addr, port);
     }
 
-    if (rc == ERR_USE)
-        return -98; /* EADDRINUSE */
+    if (rc == ERR_USE) {
+        ret = -98; /* EADDRINUSE */
+        goto out;
+    }
     if (rc != ERR_OK) {
         KLOG_WARN("[ksock] bind failed si=%d addr=0x%x port=%u rc=%d\n", si, addr, port, rc);
-        return -22; /* EINVAL */
+        ret = -22; /* EINVAL */
+        goto out;
     }
 
     sk->local_addr = addr;
     sk->local_port = port;
     sk->state = KSOCK_BOUND;
-    return 0;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_listen(int si, int backlog)
 {
-    ksock_t *sk = ksock_get(si);
-    if (!sk || sk->proto != KSOCK_TCP)
-        return -9;
-    if (sk->state == KSOCK_LISTENING)
-        return 0;
+    int ret = 0;
 
-    if (backlog < 0)
-        return -22; /* EINVAL */
+    net_core_lock();
+
+    ksock_t *sk = ksock_get(si);
+    if (!sk || sk->proto != KSOCK_TCP) {
+        ret = -9;
+        goto out;
+    }
+    if (sk->state == KSOCK_LISTENING)
+        goto out;
+
+    if (backlog < 0) {
+        ret = -22; /* EINVAL */
+        goto out;
+    }
     if (backlog == 0)
         backlog = 1;
     if (backlog > 255)
@@ -381,37 +460,47 @@ int ksock_listen(int si, int backlog)
     if (!lpcb) {
         KLOG_WARN("[ksock] listen failed si=%d port=%u backlog=%d rc=%d\n", si, sk->local_port, backlog, err);
         if (err == ERR_USE)
-            return -98; /* EADDRINUSE */
-        if (err == ERR_MEM)
-            return -105; /* ENOBUFS */
-        return -22;      /* EINVAL */
+            ret = -98; /* EADDRINUSE */
+        else if (err == ERR_MEM)
+            ret = -105; /* ENOBUFS */
+        else
+            ret = -22; /* EINVAL */
+        goto out;
     }
 
     sk->tcp_pcb = lpcb;
     tcp_arg(lpcb, sk);
     tcp_accept(lpcb, ksock_tcp_accept_cb);
     sk->state = KSOCK_LISTENING;
-    return 0;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_accept(int si, uint32_t *out_addr, uint16_t *out_port, int flags)
 {
+    int ret = -9;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk || sk->state != KSOCK_LISTENING)
-        return -9;
+        goto out;
 
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
     while (sk->accept_count == 0) {
+        if (sk->last_err) {
+            ret = sk->last_err;
+            goto out;
+        }
         if (nonblock) {
             KLOG_SYSCALL("[ksock] accept would block si=%d flags=0x%x\n", si, flags);
-            return -11; /* EAGAIN */
+            ret = -11; /* EAGAIN */
+            goto out;
         }
-        sk->blocked_task = task_current();
-        task_block(NULL);
-        sk->blocked_task = NULL;
-        if (sk->last_err)
-            return sk->last_err;
+        ksock_wait(sk);
     }
 
     int new_si = sk->accept_queue[sk->accept_head];
@@ -419,8 +508,10 @@ int ksock_accept(int si, uint32_t *out_addr, uint16_t *out_port, int flags)
     sk->accept_count--;
 
     ksock_t *nsk = ksock_get(new_si);
-    if (!nsk)
-        return -9;
+    if (!nsk) {
+        ret = -9;
+        goto out;
+    }
 
 #if TCP_LISTEN_BACKLOG
     if (nsk->tcp_pcb)
@@ -432,14 +523,22 @@ int ksock_accept(int si, uint32_t *out_addr, uint16_t *out_port, int flags)
     if (out_port)
         *out_port = nsk->remote_port;
 
-    return new_si;
+    ret = new_si;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_connect(int si, uint32_t addr, uint16_t port)
 {
+    int ret = -9;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
     if (sk->proto == KSOCK_TCP) {
         ip_addr_t dest;
@@ -448,16 +547,15 @@ int ksock_connect(int si, uint32_t addr, uint16_t port)
         sk->last_err = 0;
 
         err_t rc = tcp_connect(sk->tcp_pcb, &dest, port, ksock_tcp_connected_cb);
-        if (rc != ERR_OK)
-            return -101; /* ENETUNREACH */
+        if (rc != ERR_OK) {
+            ret = -101; /* ENETUNREACH */
+            goto out;
+        }
 
-        sk->blocked_task = task_current();
-        task_block(NULL);
-        sk->blocked_task = NULL;
+        while (sk->state == KSOCK_CONNECTING && !sk->last_err)
+            ksock_wait(sk);
 
-        if (sk->last_err)
-            return sk->last_err;
-        return 0;
+        ret = sk->last_err ? sk->last_err : 0;
     } else {
         ip_addr_t dest;
         ip_addr_set_ip4_u32(&dest, addr);
@@ -465,36 +563,58 @@ int ksock_connect(int si, uint32_t addr, uint16_t port)
         sk->remote_addr = addr;
         sk->remote_port = port;
         sk->state = KSOCK_CONNECTED;
-        return 0;
+        ret = 0;
     }
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
-int ksock_send(int si, const void *buf, size_t len, int flags)
+static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
 {
+    int ret = -9;
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
     if (sk->proto == KSOCK_TCP) {
-        if (sk->state != KSOCK_CONNECTED || !sk->tcp_pcb)
-            return -107; /* ENOTCONN */
+        if (sk->state != KSOCK_CONNECTED || !sk->tcp_pcb) {
+            ret = -107; /* ENOTCONN */
+            goto out;
+        }
 
         size_t sent = 0;
         while (sent < len) {
-            if (sk->last_err)
-                return sk->last_err;
-            if (!sk->tcp_pcb)
-                return -104;
+            if (sk->last_err) {
+                ret = sk->last_err;
+                goto out;
+            }
+            if (!sk->tcp_pcb) {
+                ret = -104;
+                goto out;
+            }
 
             u16_t sndbuf = tcp_sndbuf(sk->tcp_pcb);
             if (sndbuf == 0) {
-                if (nonblock)
-                    return sent > 0 ? (int)sent : -11; /* EAGAIN */
-                sk->blocked_task = task_current();
-                task_block(NULL);
-                sk->blocked_task = NULL;
+                /*
+                   对端已经关闭（FIN/RST 都算）：继续等发送窗口只会永久睡死。
+                   dropbear 的 pre-auth 子进程正是在这里给一个已经断开的连接
+                   写 banner，然后永远卡住 —— 每个这样的僵尸子进程占一个
+                   TASK_MAX 槽 + 一个 ksock/fd，几十次重连后 SSH 就进不来了。
+                */
+                if (sk->recv_eof) {
+                    ret = -32; /* EPIPE */
+                    goto out;
+                }
+                if (nonblock) {
+                    ret = sent > 0 ? (int)sent : -11; /* EAGAIN */
+                    goto out;
+                }
+                ksock_wait(sk);
                 continue;
             }
 
@@ -502,36 +622,54 @@ int ksock_send(int si, const void *buf, size_t len, int flags)
             err_t rc = tcp_write(sk->tcp_pcb, (const uint8_t *)buf + sent, chunk, TCP_WRITE_FLAG_COPY);
             if (rc != ERR_OK) {
                 tcp_output(sk->tcp_pcb);
-                return sent > 0 ? (int)sent : -105;
+                ret = sent > 0 ? (int)sent : -105;
+                goto out;
             }
             sent += chunk;
         }
         tcp_output(sk->tcp_pcb);
-        return (int)sent;
+        ret = (int)sent;
     } else {
-        return ksock_sendto(si, buf, len, flags, sk->remote_addr, sk->remote_port);
+        ret = ksock_sendto_locked(si, buf, len, flags, sk->remote_addr, sk->remote_port);
     }
+
+out:
+    return ret;
 }
 
-int ksock_recv(int si, void *buf, size_t len, int flags)
+int ksock_send(int si, const void *buf, size_t len, int flags)
 {
+    net_core_lock();
+    int ret = ksock_send_locked(si, buf, len, flags);
+    net_core_unlock();
+    return ret;
+}
+
+static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
+{
+    int ret = -9;
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
     if (sk->proto == KSOCK_TCP) {
         while (!sk->recv_head) {
-            if (sk->recv_eof)
-                return 0;
-            if (sk->last_err)
-                return sk->last_err;
-            if (nonblock)
-                return -11; /* EAGAIN */
-            sk->blocked_task = task_current();
-            task_block(NULL);
-            sk->blocked_task = NULL;
+            if (sk->recv_eof) {
+                ret = 0;
+                goto out;
+            }
+            if (sk->last_err) {
+                ret = sk->last_err;
+                goto out;
+            }
+            if (nonblock) {
+                ret = -11; /* EAGAIN */
+                goto out;
+            }
+            ksock_wait(sk);
         }
 
         uint16_t avail = sk->recv_head->tot_len - sk->recv_offset;
@@ -558,27 +696,44 @@ int ksock_recv(int si, void *buf, size_t len, int flags)
             sk->recv_offset = 0;
             pbuf_free(old);
         }
-        return (int)copied;
+        ret = (int)copied;
     } else {
         uint32_t dummy_addr;
         uint16_t dummy_port;
-        return ksock_recvfrom(si, buf, len, flags, &dummy_addr, &dummy_port);
+        ret = ksock_recvfrom_locked(si, buf, len, flags, &dummy_addr, &dummy_port);
     }
+
+out:
+    return ret;
 }
 
-int ksock_sendto(int si, const void *buf, size_t len, int flags, uint32_t addr, uint16_t port)
+int ksock_recv(int si, void *buf, size_t len, int flags)
+{
+    net_core_lock();
+    int ret = ksock_recv_locked(si, buf, len, flags);
+    net_core_unlock();
+    return ret;
+}
+
+static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, uint32_t addr, uint16_t port)
 {
     (void)flags;
+    int ret = -9;
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
-    if (sk->proto == KSOCK_TCP)
-        return ksock_send(si, buf, len, flags);
+    if (sk->proto == KSOCK_TCP) {
+        ret = ksock_send_locked(si, buf, len, flags);
+        goto out;
+    }
 
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)len, PBUF_RAM);
-    if (!p)
-        return -105;
+    if (!p) {
+        ret = -105;
+        goto out;
+    }
     memcpy(p->payload, buf, len);
 
     ip_addr_t dest;
@@ -586,28 +741,45 @@ int ksock_sendto(int si, const void *buf, size_t len, int flags, uint32_t addr, 
     err_t rc = udp_sendto(sk->udp_pcb, p, &dest, port);
     pbuf_free(p);
 
-    return rc == ERR_OK ? (int)len : -105;
+    ret = rc == ERR_OK ? (int)len : -105;
+
+out:
+    return ret;
 }
 
-int ksock_recvfrom(int si, void *buf, size_t len, int flags, uint32_t *out_addr, uint16_t *out_port)
+int ksock_sendto(int si, const void *buf, size_t len, int flags, uint32_t addr, uint16_t port)
 {
+    net_core_lock();
+    int ret = ksock_sendto_locked(si, buf, len, flags, addr, port);
+    net_core_unlock();
+    return ret;
+}
+
+static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint32_t *out_addr, uint16_t *out_port)
+{
+    int ret = -9;
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
-    if (sk->proto == KSOCK_TCP)
-        return ksock_recv(si, buf, len, flags);
+    if (sk->proto == KSOCK_TCP) {
+        ret = ksock_recv_locked(si, buf, len, flags);
+        goto out;
+    }
 
     while (!sk->recv_head) {
-        if (sk->last_err)
-            return sk->last_err;
-        if (nonblock)
-            return -11; /* EAGAIN */
-        sk->blocked_task = task_current();
-        task_block(NULL);
-        sk->blocked_task = NULL;
+        if (sk->last_err) {
+            ret = sk->last_err;
+            goto out;
+        }
+        if (nonblock) {
+            ret = -11; /* EAGAIN */
+            goto out;
+        }
+        ksock_wait(sk);
     }
 
     struct pbuf *p = sk->recv_head;
@@ -625,17 +797,34 @@ int ksock_recvfrom(int si, void *buf, size_t len, int flags, uint32_t *out_addr,
     if (out_port)
         *out_port = sk->udp_recv_port;
 
-    return (int)copied;
+    ret = (int)copied;
+
+out:
+    return ret;
+}
+
+int ksock_recvfrom(int si, void *buf, size_t len, int flags, uint32_t *out_addr, uint16_t *out_port)
+{
+    net_core_lock();
+    int ret = ksock_recvfrom_locked(si, buf, len, flags, out_addr, out_port);
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_close(int si)
 {
+    int ret = -9;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
-    if (--sk->refcount > 0)
-        return 0;
+    if (--sk->refcount > 0) {
+        ret = 0;
+        goto out;
+    }
 
     /* close pre-allocated sockets in accept queue */
     if (sk->state == KSOCK_LISTENING) {
@@ -667,32 +856,50 @@ int ksock_close(int si)
     }
 
     memset(sk, 0, sizeof(*sk));
-    return 0;
+    ret = 0;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_shutdown(int si, int how)
 {
+    int ret = -9;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
     if (sk->proto == KSOCK_TCP && sk->tcp_pcb) {
         int shut_rx = (how == 0 || how == 2) ? 1 : 0;
         int shut_tx = (how == 1 || how == 2) ? 1 : 0;
         tcp_shutdown(sk->tcp_pcb, shut_rx, shut_tx);
     }
-    return 0;
+    ret = 0;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_setsockopt(int si, int level, int optname, const void *optval, uint32_t optlen)
 {
+    int ret = -9;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
     if (sk->proto == KSOCK_TCP && level == KSOCK_IPPROTO_TCP && optname == KSOCK_TCP_NODELAY) {
-        if (!optval || optlen < sizeof(int))
-            return -22; /* EINVAL */
+        if (!optval || optlen < sizeof(int)) {
+            ret = -22; /* EINVAL */
+            goto out;
+        }
 
         int enabled = *(const int *)optval;
         if (sk->tcp_pcb) {
@@ -702,73 +909,122 @@ int ksock_setsockopt(int si, int level, int optname, const void *optval, uint32_
                 tcp_nagle_enable(sk->tcp_pcb);
         }
         KLOG_SYSCALL("[ksock] TCP_NODELAY si=%d enabled=%d\n", si, enabled != 0);
-        return 0;
+        ret = 0;
+        goto out;
     }
 
     (void)level;
     (void)optname;
     (void)optval;
     (void)optlen;
-    return 0;
+    ret = 0;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_getsockopt(int si, int level, int optname, void *optval, uint32_t *optlen)
 {
     (void)level;
     (void)optname;
+    int ret = -9;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
 
     if (optval && optlen && *optlen >= 4) {
         *(int *)optval = sk->last_err ? -sk->last_err : 0;
         *optlen = 4;
     }
-    return 0;
+    ret = 0;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_getsockname(int si, uint32_t *addr, uint16_t *port)
 {
+    int ret = -9;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
+        goto out;
     if (addr)
         *addr = sk->local_addr;
     if (port)
         *port = sk->local_port;
-    return 0;
+    ret = 0;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 int ksock_getpeername(int si, uint32_t *addr, uint16_t *port)
 {
+    int ret = -9;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return -9;
-    if (sk->state != KSOCK_CONNECTED)
-        return -107;
+        goto out;
+    if (sk->state != KSOCK_CONNECTED) {
+        ret = -107;
+        goto out;
+    }
     if (addr)
         *addr = sk->remote_addr;
     if (port)
         *port = sk->remote_port;
-    return 0;
+    ret = 0;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 bool ksock_poll_readable(int si)
 {
+    bool ret = false;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return false;
+        goto out;
     if (sk->state == KSOCK_LISTENING)
-        return sk->accept_count > 0;
-    return sk->recv_head != NULL || sk->recv_eof;
+        ret = sk->accept_count > 0;
+    else
+        ret = sk->recv_head != NULL || sk->recv_eof;
+
+out:
+    net_core_unlock();
+    return ret;
 }
 
 bool ksock_poll_writable(int si)
 {
+    bool ret = false;
+
+    net_core_lock();
+
     ksock_t *sk = ksock_get(si);
     if (!sk)
-        return false;
+        goto out;
     if (sk->proto == KSOCK_TCP && sk->tcp_pcb)
-        return tcp_sndbuf(sk->tcp_pcb) > 0;
-    return true;
+        ret = tcp_sndbuf(sk->tcp_pcb) > 0;
+    else
+        ret = true;
+
+out:
+    net_core_unlock();
+    return ret;
 }

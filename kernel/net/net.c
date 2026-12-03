@@ -10,6 +10,7 @@
 #include "bwtest.h"
 #include "dhcp_server.h"
 #include "tcp_echo.h"
+#include "task/mutex.h"
 #include "task/task.h"
 
 #include "lwip/init.h"
@@ -25,12 +26,39 @@
 static struct netif g_lwip_netif;
 static int g_net_ready;
 
+/*
+   lwIP 核心锁。net_init() 里初始化；net_poll_once() 和 ksocket 的每次
+   lwIP 调用都在它里面。可重入（mutex 自带 owner+count），因此
+   net_poll_once() 内部的 lwIP 回调再进 ksock_* 不会自死锁。
+
+   注意：这是睡眠锁，持锁时不能 task_block() —— ksocket 在等待
+   recv/send 条件时先 net_core_unlock()，睡醒后再 lock。
+*/
+static mutex_t g_net_core_mutex;
+static bool g_net_core_ready;
+
+void net_core_lock(void)
+{
+    if (g_net_core_ready)
+        mutex_lock(&g_net_core_mutex);
+}
+
+void net_core_unlock(void)
+{
+    if (g_net_core_ready)
+        mutex_unlock(&g_net_core_mutex);
+}
+
 void net_init(void)
 {
     ip4_addr_t ipaddr;
     ip4_addr_t netmask;
     ip4_addr_t gw;
     ip4_addr_t lease;
+
+    /* 必须在任何 ksock / net_poll 调用之前；此时调度器已由 task_init() 拉起。 */
+    mutex_init(&g_net_core_mutex);
+    g_net_core_ready = true;
 
     IP4_ADDR(&ipaddr, 192, 168, 7, 1);
     IP4_ADDR(&netmask, 255, 255, 255, 0);
@@ -75,9 +103,11 @@ void net_poll_once(void)
     if (!g_net_ready)
         return;
 
+    net_core_lock();
     avatar_lwip_poll_rx(&g_lwip_netif);
     sys_check_timeouts();
     bwtest_poll();
+    net_core_unlock();
 }
 
 /* ── 收包唤醒链路(暂缓)──────────────────────────────────────────────── */

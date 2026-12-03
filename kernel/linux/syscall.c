@@ -85,31 +85,35 @@ static void notify_parent_wait(task_t *child)
 {
     KLOG_SYSCALL("[wait] child exit notify: child=%u parent=%u status=%d signal=%d\n", child->id, child->parent_id,
                  child->exit_status, child->exit_signal);
+
+    /*
+       Linux 语义：子进程退出时无条件给父进程投递 SIGCHLD（线程组内的
+       线程退出除外，它们的 tgid != id 且 exit_signal 为 0）。以前这里
+       只唤醒“正阻塞在 wait4 里”的父进程，不投递信号 —— 于是像 dropbear
+       这种装了 SIGCHLD handler、但平时阻塞在 select 里的程序永远不会去
+       waitpid()，每来一个 TCP 连接就留一个僵尸任务槽 + 一份 fd/ksock。
+       SSH 连接十几次后 TASK_MAX / KSOCK_MAX 耗尽，新的 SSH 就再也
+       进不去（症状是 TCP 能连上、永远等不到 banner）。
+    */
+    if (!child->is_user_process || child->tgid != child->id)
+        return;
+
     for (uint32_t i = 0; i < TASK_MAX; i++) {
         if (!g_slot_occupied[i])
             continue;
         task_t *t = &g_task_pool[i];
-        if (!t->is_waiting)
-            continue;
         if (t->id != child->parent_id)
             continue;
-        if (t->wait_pid != (uint32_t)-1 && t->wait_pid != child->id)
-            continue;
-        KLOG_SYSCALL("[wait] wake parent: parent=%u wait_pid=%u child=%u state=%d\n", t->id, t->wait_pid, child->id,
-                     t->state);
-        t->is_waiting = false;
-        task_unblock(t);
-        return;
-    }
-    for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_slot_occupied[i])
-            continue;
-        task_t *t = &g_task_pool[i];
-        if (t->id == child->parent_id) {
-            KLOG_SYSCALL("[wait] parent not waiting: child=%u parent=%u state=%d waiting=%d wait_pid=%u name='%s'\n",
-                         child->id, child->parent_id, t->state, t->is_waiting, t->wait_pid, t->name);
-            return;
+
+        task_send_signal(t, SIGCHLD);
+
+        if (t->is_waiting && (t->wait_pid == (uint32_t)-1 || t->wait_pid == child->id)) {
+            KLOG_SYSCALL("[wait] wake parent: parent=%u wait_pid=%u child=%u state=%d\n", t->id, t->wait_pid, child->id,
+                         t->state);
+            t->is_waiting = false;
+            task_unblock(t);
         }
+        return;
     }
     KLOG_SYSCALL("[wait] parent missing: child=%u parent=%u\n", child->id, child->parent_id);
 }
