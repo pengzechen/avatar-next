@@ -98,6 +98,14 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
     /* 汇编里的 hstatus 保护读这个数组 */
     g_cpu_has_h[cpu_id] = c->has_h ? 1U : 0U;
 
+    /*
+       陷阱向量必须在 V 探测**之前**装好：没有 V 的核上 riscv_vec_probe()
+       会故意触发一次非法指令（由 exception.c 的探测恢复接住，见
+       kernel/task/riscv64/vec_regs.S）。stvec 还是 OpenSBI/0 的时候触发，
+       会直接跑飞。
+    */
+    WRITE_STVEC((uint64_t)trap_vector);
+
 #if ARCH_RISCV64
     /*
        运行时探测 V（K3 有；带 v=true 的 QEMU 有；SG2002/C906 没有）。
@@ -109,7 +117,6 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
     KLOG_INFO("[cpu] cpu%u hart=%llu has_h=%u vlenb=%llu\n", (unsigned)cpu_id, (unsigned long long)c->hw_id,
               (unsigned)c->has_h, (unsigned long long)vlenb);
     CSR_SET(sstatus, 1UL << 18); /* SUM */
-    WRITE_STVEC((uint64_t)trap_vector);
 
     cpu_idle_task_init(c);
     timer_init_secondary();

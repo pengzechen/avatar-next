@@ -160,3 +160,28 @@ riscv_vec_load_regs:
     ld      t4, 32(t6)
     csrw    0x00f, t4
     ret
+
+/*
+   riscv_vec_vlenb_probe — 安全读取 vlenb；本核没有 V 扩展时返回 0
+
+   为什么需要它：原实现在 C 里用 "写 sstatus.VS 再读回" 判断 V 是否存在。
+   规范说 V 未实现时 VS 是只读 0，但 QEMU 的 rv64imafdch（有 H、无 V）
+   模型上 VS 是可写的，读回非 0 → 误判 V 存在 → 紧接着读 0xc22(vlenb)
+   触发非法指令，SMP=4 的 ltp-full 就挂在 riscv_vec_probe+0x20。
+
+   做法：a0 先置 0，把 csrr vlenb **单独放在一个有符号的地址上**。
+   无 V 时该指令触发非法指令；boot/riscv64/exception.c 的同步异常处理
+   只对 sepc == riscv_vec_vlenb_probe_insn 这一种情况放行（sepc += 4
+   后返回），于是从 ret 继续、a0 仍是 0。没有 V 的核（SG2002/C906、
+   不带 v=true 的 QEMU）因此走正常路径，而不是 panic。
+
+   注意：本文件开头的 .option norvc 保证 csrr 是 4 字节指令，
+   异常处理器里的 sepc += 4 才成立。
+*/
+.global riscv_vec_vlenb_probe
+.global riscv_vec_vlenb_probe_insn
+riscv_vec_vlenb_probe:
+    li      a0, 0
+riscv_vec_vlenb_probe_insn:
+    csrr    a0, 0xc22
+    ret

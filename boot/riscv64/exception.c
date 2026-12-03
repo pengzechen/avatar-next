@@ -30,6 +30,13 @@
 #define MAX_IRQ_CAUSES 16
 static irq_handler_t interrupt_handlers[MAX_IRQ_CAUSES];
 
+/*
+   riscv_vec_vlenb_probe_insn 是 kernel/task/riscv64/vec_regs.S 里那条
+   `csrr a0, 0xc22`（读 vlenb）的地址。没有 V 扩展的核上它必然触发
+   非法指令，同步异常路径据此做一次性的“探测恢复”，见 handle_exception。
+*/
+extern char riscv_vec_vlenb_probe_insn[];
+
 /* ── 公共接口：注册中断处理函数 ────────────────────────────────── */
 
 void irq_install(int cause, irq_handler_t h)
@@ -181,6 +188,18 @@ void handle_exception(void *frame_ptr)
             CSR_SET(sstatus, SSTATUS_SIE);
             syscall_handler(frame);
             CSR_CLEAR(sstatus, SSTATUS_SIE);
+            return;
+        }
+
+        /*
+           探测式非法指令恢复：没有 V 扩展的核上，riscv_vec_probe() 在
+           kernel/task/riscv64/vec_regs.S 里读 vlenb(0xc22) 必然非法。
+           只放行**精确命中那条指令**的情况：sepc 前进 4 字节返回，汇编
+           已经把 a0 预置成 0，于是探测函数拿到 0（= 本核没有 V）。
+           其它任何非法指令都不受影响，仍走下面的错误/停机路径。
+        */
+        if (code == CAUSE_ILLEGAL_INSN && frame->sepc == (uint64_t)(uintptr_t)riscv_vec_vlenb_probe_insn) {
+            frame->sepc += 4;
             return;
         }
 
