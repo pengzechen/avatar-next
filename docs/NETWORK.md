@@ -126,6 +126,9 @@ tools/build_dropbear.sh x86_64
 
 ## 6. 已知限制
 
+- **nginx 三架构可用**（单进程模式）：内核 `NGINX_TEST=1` 会关掉内建
+  HTTP server，rootfs 里的 `/bin/nginx` 直接 `listen 80`。构建/运行方式和
+  `master_process off` 的原因见 [`docs/app/nginx/readme.md`](app/nginx/readme.md)。
 - **SMP=4 的 SSH 已可用**（aarch64/riscv64/x86_64 都验证过连续 5 次
   `ssh root@127.0.0.1 '<cmd>'` + `ssh -tt` 交互式 PTY）。修过的坑和验证
   方法见 [`docs/bugfix/SMP_SSH_LWIP_RACES.md`](bugfix/SMP_SSH_LWIP_RACES.md)。

@@ -1,271 +1,141 @@
 # nginx on Avatar OS
 
-本文档记录当前可运行的 AArch64 nginx 用户态程序构建方式。
+当前支持三个架构：**aarch64 / riscv64 / x86_64**。
 
-当前二进制：`apps/nginx-aarch64`
+- 版本：nginx `1.26.3`
+- 构建：静态 musl + static-PIE，epoll 事件模型
+- 运行模式：**单进程**（`master_process off`）
+- 已验证：`/bin/nginx` 启动后宿主机 `curl` 返回
+  `<html><body><h1>Avatar nginx</h1></body></html>`
 
-当前版本：nginx `1.26.3`
+> **为什么默认单进程**：内核还没有 AF_UNIX `socketpair()`、`sendmsg()/recvmsg()`
+> 的 SCM_RIGHTS fd 传递，以及 `rt_sigsuspend()`；这三样是 nginx
+> master/worker 模式（`ngx_channel`、master 空闲循环）需要的。单进程模式
+> 不需要它们，HTTP 服务功能完整。等这些 syscall 补齐后再把
+> `master_process off` 去掉。
 
-当前状态：可通过 lwIP/virtio-net 提供 HTTP 服务；当前二进制已编译进 `ngx_epoll_module`，运行时可看到内核 epoll syscall 日志。
+---
 
-## 下载源码
+## 一、构建
 
 ```bash
-mkdir -p /tmp/opencode
-cd /tmp/opencode
-curl -LO https://nginx.org/download/nginx-1.26.3.tar.gz
-tar xf nginx-1.26.3.tar.gz
-cd nginx-1.26.3
+tools/build_nginx.sh aarch64
+tools/build_nginx.sh riscv64
+tools/build_nginx.sh x86_64
 ```
 
-## 交叉编译前补丁
+产物：`apps/nginx-<arch>`（`/apps/nginx-*` 在 `.gitignore` 里，属于本地
+构建产物，不入库）。
 
-nginx 的 configure 会尝试运行测试程序。AArch64 交叉编译时这些测试程序不能在 host 上直接运行，所以需要禁用 feature run，并手动给出当前 Avatar/musl AArch64 环境需要的少量结果。
+脚本会自动下载 `https://nginx.org/download/nginx-1.26.3.tar.gz`；离线环境
+可以指定已有源码树：
 
-修改 `auto/cc/name`，让 configure 不运行探测程序：
-
-```diff
--ngx_feature_run=yes
-+ngx_feature_run=no
+```bash
+NGINX_SRC=/path/to/nginx-1.26.3 tools/build_nginx.sh riscv64
 ```
 
-修改 `auto/types/sizeof`，为 AArch64 LP64 ABI 硬编码基础类型大小。当前使用的值：
+脚本里处理了交叉编译 nginx 的三个坑：
+
+1. `auto/cc/name` 的 `ngx_feature_run=yes` 改成 `no`，configure 只编译
+   探测程序，不尝试在 host 上运行目标架构二进制；
+2. `auto/types/sizeof` 不执行 sizeof 测试程序，按 LP64 硬编码
+   （`int=4`，其余 `8`）；
+3. 删掉 `NGX_HAVE_EVENTFD`（musl 只有 `eventfd2`，nginx 的旧检测会生成
+   `SYS_eventfd` 引用）。
+
+configure 参数在脚本里，核心是 `--with-cc-opt='-static -fPIE'`、
+`--with-ld-opt='-static -pie'`、关闭 PCRE/zlib/OpenSSL 及依赖模块。
+
+---
+
+## 二、rootfs 集成
+
+`tools/make_rootfs.sh` 检测到 `apps/nginx-<arch>` 时会安装：
 
 ```text
-sizeof(int) = 4
-sizeof(long) = 8
-sizeof(long long) = 8
-sizeof(void *) = 8
-sizeof(size_t) = 8
-sizeof(off_t) = 8
-sizeof(time_t) = 8
-```
-
-如果 configure 后 `objs/ngx_auto_config.h` 中没有这些定义，手动补上。`NGX_HAVE_MAP_ANON` 很关键，否则 `ngx_shm_alloc()` / `ngx_shm_free()` 不会编译进链接目标，最终链接会报 undefined reference。
-
-```c
-#ifndef NGX_HAVE_LITTLE_ENDIAN
-#define NGX_HAVE_LITTLE_ENDIAN 1
-#endif
-
-#ifndef NGX_HAVE_MAP_ANON
-#define NGX_HAVE_MAP_ANON 1
-#endif
-```
-
-## configure 参数
-
-当前可运行版本使用静态 musl AArch64 工具链，并关闭 PCRE、zlib、OpenSSL 以及依赖它们的模块：
-
-```bash
-CC=aarch64-linux-musl-gcc ./configure \
-  --prefix=/etc/nginx \
-  --sbin-path=/bin/nginx \
-  --conf-path=/etc/nginx/nginx.conf \
-  --error-log-path=/tmp/nginx-error.log \
-  --pid-path=/tmp/nginx.pid \
-  --lock-path=/tmp/nginx.lock \
-  --http-log-path=/tmp/nginx-access.log \
-  --with-cc=aarch64-linux-musl-gcc \
-  --with-cc-opt='-static -fPIE' \
-  --with-ld-opt='-static -pie' \
-  --without-pcre \
-  --without-http_rewrite_module \
-  --without-http_gzip_module \
-  --without-http_ssi_module \
-  --without-http_userid_module \
-  --without-http_auth_basic_module \
-  --without-http_autoindex_module \
-  --without-http_geo_module \
-  --without-http_map_module \
-  --without-http_split_clients_module \
-  --without-http_referer_module \
-  --without-http_proxy_module \
-  --without-http_fastcgi_module \
-  --without-http_uwsgi_module \
-  --without-http_scgi_module \
-  --without-http_memcached_module \
-  --without-http_limit_conn_module \
-  --without-http_limit_req_module \
-  --without-http_empty_gif_module \
-  --without-http_browser_module \
-  --without-http_upstream_hash_module \
-  --without-http_upstream_ip_hash_module \
-  --without-http_upstream_least_conn_module \
-  --without-http_upstream_random_module \
-  --without-http_upstream_keepalive_module \
-  --without-http_upstream_zone_module \
-  --without-mail_pop3_module \
-  --without-mail_imap_module \
-  --without-mail_smtp_module \
-  --test-build-epoll
-```
-
-`--test-build-epoll` 会让 nginx 把 `src/event/modules/ngx_epoll_module.c` 纳入构建，并在 `objs/ngx_auto_config.h` 中生成 epoll 相关宏。
-
-## epoll 配置修正
-
-交叉编译时不能直接运行 configure 的 epoll 测试程序。`--test-build-epoll` 可以强制加入 epoll 模块，但它也会生成 `NGX_TEST_BUILD_EPOLL`，导致 nginx 在 `ngx_epoll_module.c` 中启用内部测试 stub。这个 stub 会重新定义 `EPOLLET`、`struct epoll_event`、`epoll_ctl()` 等符号，和 musl `<sys/epoll.h>` 冲突。
-
-configure 后编辑 `objs/ngx_auto_config.h`：
-
-保留这些宏：
-
-```c
-#define NGX_HAVE_EPOLL 1
-#define NGX_HAVE_EPOLLRDHUP 1
-#define NGX_HAVE_EPOLLEXCLUSIVE 1
-```
-
-删除这个宏：
-
-```c
-#define NGX_TEST_BUILD_EPOLL 1
-```
-
-同时删除 `NGX_HAVE_EVENTFD`，否则 AArch64 musl 环境下 nginx 会尝试使用旧的 `SYS_eventfd`，而工具链只提供 `SYS_eventfd2`：
-
-```c
-#define NGX_HAVE_EVENTFD 1
-```
-
-最终 `objs/ngx_auto_config.h` 里 epoll 相关状态应为：
-
-```c
-#define NGX_HAVE_EPOLL 1
-#define NGX_HAVE_EPOLLRDHUP 1
-#define NGX_HAVE_EPOLLEXCLUSIVE 1
-/* no NGX_TEST_BUILD_EPOLL */
-/* no NGX_HAVE_EVENTFD */
-```
-
-编译并复制到项目：
-
-```bash
-make -j$(nproc)
-cp objs/nginx /home/ajax/Desktop/Project/Kernel/avatar-next/apps/nginx-aarch64
-```
-
-确认二进制包含 epoll 模块：
-
-```bash
-aarch64-linux-musl-nm apps/nginx-aarch64 | grep 'ngx_epoll_module\|ngx_epoll_process_events'
-```
-
-预期能看到类似符号：
-
-```text
-000000000009aa80 D ngx_epoll_module
-0000000000036c10 t ngx_epoll_process_events
-```
-
-## rootfs 集成
-
-项目 `Makefile` 会在构建 rootfs 时安装：
-
-```text
-apps/nginx-aarch64 -> /bin/nginx
+apps/nginx-<arch> -> /bin/nginx
 /etc/nginx/nginx.conf
 /www/index.html
 ```
 
-重建内核和 rootfs：
-
-```bash
-make ARCH=aarch64 ETH=virtio NGINX_TEST=1 kernel
-make ARCH=aarch64 rootfs
-```
-
-`NGINX_TEST=1` 会禁用内核内建 HTTP server，避免它占用 `:80`。启动日志应包含：
-
-```text
-[http] kernel HTTP server disabled for nginx test
-```
-
-## 网络测试
-
-当前内核 lwIP 静态网络配置：
-
-```text
-guest IP: 192.168.100.2
-gateway:  192.168.100.1
-```
-
-建议使用 TAP，而不是 QEMU user net：
-
-```bash
-sudo ip tuntap add dev tap0 mode tap user "$USER"
-sudo ip addr add 192.168.100.1/24 dev tap0
-sudo ip link set tap0 up
-```
-
-启动 QEMU：
-
-```bash
-make ARCH=aarch64 ETH=virtio run-net LOG=info NGINX_TEST=1 \
-  QEMU_NET_FLAGS='-netdev tap,id=net0,ifname=tap0,script=no,downscript=no -device virtio-net-device,netdev=net0,mac=52:54:00:12:34:56' \
-  -j8
-```
-
-QEMU shell 中启动 nginx：
-
-```sh
-/bin/nginx -g 'master_process off;'
-```
-
-如果要强制 nginx 运行时选择 epoll，可以在 `/etc/nginx/nginx.conf` 的 `events` 块中指定：
+`nginx.conf` 关键内容：
 
 ```nginx
-events {
-    use epoll;
-    worker_connections 64;
+worker_processes  1;
+master_process off;
+error_log /tmp/nginx-error.log info;
+pid /tmp/nginx.pid;
+events { worker_connections 64; }
+http {
+    access_log off;
+    server {
+        listen 80;
+        root /www;
+        location / { index index.html; }
+    }
 }
 ```
 
-Host 上访问：
+---
+
+## 三、运行与验证
+
+内核默认在 `:80` 起了一个内建 HTTP server，会和 nginx 抢端口。构建内核
+时必须带 `NGINX_TEST=1`，它会跳过 `http_server_init()`：
 
 ```bash
-curl http://192.168.100.2/
+make PLATFORM=qemu-virt-aarch64 SMP=4 NGINX_TEST=1 kernel rootfs
 ```
 
-预期输出：
+启动 QEMU 时把 guest 的 80 端口 hostfwd 到宿主（`run-net` 默认只转发
+22，需要自己加 8080）：
 
-```html
-<html><body><h1>Avatar nginx</h1></body></html>
+```bash
+make PLATFORM=qemu-virt-aarch64 SMP=4 NGINX_TEST=1 run-net \
+  QEMU_NET_FLAGS='-netdev user,id=net0,net=192.168.7.0/24,host=192.168.7.2,hostfwd=tcp:127.0.0.1:2222-192.168.7.1:22,hostfwd=tcp:127.0.0.1:8080-192.168.7.1:80 -device virtio-net-device,netdev=net0,mac=52:54:00:12:34:56'
 ```
 
-## epoll 验证
-
-最直接的验证方式是看内核 epoll syscall 日志。启动 nginx 和发起 HTTP 请求后，应能看到：
-
-```text
-[epoll] create1: pid=... fd=... ep_idx=...
-[epoll] ctl ADD: ep=... fd=... events=0x2001
-[epoll] ctl DEL: ep=... fd=...
-```
-
-这些日志说明 nginx 实际走了 AArch64 Linux epoll syscall：
-
-```text
-20  epoll_create1
-21  epoll_ctl
-22  epoll_pwait
-```
-
-nginx 自身也会在 error log 中记录事件模型。配置 `error_log /tmp/nginx-error.log info;` 后，可在 QEMU shell 中查看：
+guest 里：
 
 ```sh
-cat /tmp/nginx-error.log
+/bin/nginx
 ```
 
-使用 epoll 时应出现类似：
+宿主机：
+
+```bash
+curl http://127.0.0.1:8080/
+# <html><body><h1>Avatar nginx</h1></body></html>
+```
+
+启动日志在 guest 的 `/tmp/nginx-error.log`：
 
 ```text
 using the "epoll" event method
+nginx/1.26.3
+start worker processes
 ```
 
-## 已知限制
+（单进程模式下 nginx 仍会打印 “start worker processes”，但不会再 fork
+worker，也不会有 `socketpair()` 告警。）
 
-当前二进制是手工外部构建产物，还没有纳入项目内可复现构建流程。
+riscv64 / x86_64 只是把 `PLATFORM`、`NET_SSH_PORT`、hostfwd 的端口换掉，
+流程一样。
 
-当前 epoll 版仍依赖手工修改 `objs/ngx_auto_config.h`。如果要长期保留，需要把 nginx 下载、patch、configure、post-config 修正和复制二进制整理成项目内脚本。
+---
+
+## 四、已知限制
+
+- **master/worker 模式不可用**：默认配置已经改成 `master_process off`。
+  如果手动改回 `master_process on`，会依次遇到：
+  - `socketpair() failed ... Function not implemented`（AF_UNIX socketpair）；
+  - 即使补上 socketpair，`ngx_channel` 还需要 `sendmsg()/recvmsg()` 的
+    `SCM_RIGHTS` fd 传递；
+  - master 空闲循环还会用到 `rt_sigsuspend()`。
+  这些都不在本次改动范围内。
+- `--without-http_*` 的模块集合与旧文档一致：没有 rewrite/gzip/proxy/
+  fastcgi 等；静态文件、index、access、headers 等基础模块可用。
+- `/etc/nginx/nginx.conf` 是 rootfs 生成的固定配置；要改配置，直接改
+  guest 里的 `/etc/nginx/nginx.conf` 后 `/bin/nginx -s reload`（单进程
+  模式 reload 的语义也依赖信号，当前建议直接 kill 后重启）。
+- 旧文档里的 `192.168.100.x` 是历史配置，当前是 `192.168.7.0/24`。

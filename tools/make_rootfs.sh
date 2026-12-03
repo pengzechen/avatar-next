@@ -125,6 +125,7 @@ if [ -n "${NGINX_BIN:-}" ] && [ -f "$NGINX_BIN" ]; then
     chmod +x "$ROOTFS_STAGE/bin/nginx"
     printf '%s\n' \
         'worker_processes  1;' \
+        'master_process off;' \
         'error_log /tmp/nginx-error.log info;' \
         'pid /tmp/nginx.pid;' \
         'events { worker_connections 64; }' \
@@ -137,7 +138,10 @@ if [ -n "${NGINX_BIN:-}" ] && [ -f "$NGINX_BIN" ]; then
         '    }' \
         '}' >"$ROOTFS_STAGE/etc/nginx/nginx.conf"
     printf '%s\n' '<html><body><h1>Avatar nginx</h1></body></html>' >"$ROOTFS_STAGE/www/index.html"
-    echo "  [nginx installed → /bin/nginx]"
+    # master_process off：内核还没有 AF_UNIX socketpair（master/worker 的
+    # ngx_channel 需要它），也没有 rt_sigsuspend（master 空闲循环）。
+    # 单进程模式能正常 daemon 化并 serve；等 socketpair 补上再切回默认。
+    echo "  [nginx installed → /bin/nginx (master_process off)]"
 fi
 
 # 安装 guest Linux 镜像（AI rootfs 跳过：K3 的 AI 镜像不需要 guest，省 ~21 MiB；
