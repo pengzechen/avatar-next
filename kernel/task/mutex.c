@@ -55,7 +55,17 @@ void mutex_lock(mutex_t *mutex)
         }
 
         cur->state = TASK_BLOCKED;
-        list_insert_last(&mutex->wait_queue, &cur->wait_node);
+        /*
+           同一个 task 的 wait_node 只能挂在一个等待队列上。正常路径下
+           mutex_unlock 会先 list_delete_first 再唤醒，sched_schedule()
+           返回时节点已经不在队列里；但 select/poll 这类会反复重试的路径
+           如果在还没真正切出时被唤醒，可能再次走到这里。重复
+           list_insert_last 会把 wait_queue 的 count/last 破坏成
+           count>0、last==NULL，下一次插入就写 NULL+8（异常 #14）。
+           插入前检查一次，既修重复插入，也让这种竞态变成无操作。
+        */
+        if (!list_contains(&mutex->wait_queue, &cur->wait_node))
+            list_insert_last(&mutex->wait_queue, &cur->wait_node);
         spin_unlock_irqrestore(&mutex->lock, flags);
 
         /*

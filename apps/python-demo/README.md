@@ -11,11 +11,25 @@
 - `/api/echo`：POST JSON/文本回显
 - `/healthz`：健康检查
 
-启动：
+启动（开发服务器）：
 
 ```sh
 python3 /root/daemonize.py /tmp/flask.log /usr/bin/python3 /root/flask_app.py
 ```
+
+也可以用 **gunicorn**（已实测）：
+
+```sh
+pip install --no-cache-dir gunicorn
+cd /root
+python3 /root/daemonize.py /tmp/gunicorn.log /usr/bin/gunicorn \
+    --chdir /root --workers 2 --bind 0.0.0.0:8000 --access-logfile - \
+    flask_app:app
+```
+
+gunicorn 监听 `0.0.0.0:8000`，宿主机 `18000 -> 8000`，响应头会变成
+`Server: gunicorn`。uWSGI 目前未跑通：它需要 Python 开发头文件，而且
+源码构建在本 guest 上失败；优先用 gunicorn。
 
 宿主机访问：
 
