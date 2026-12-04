@@ -18,6 +18,19 @@ ifeq ($(origin QEMU_NET_FLAGS),command line)
 else
 	@echo "  SSH: ssh -p $(NET_SSH_PORT) root@127.0.0.1   # root 空密码，sshd 由 /etc/rcS 自动启动"
 endif
+	@# guest ping 外网需要 QEMU(slirp) 能创建 ICMP socket；不满足时明确提示，
+	@# 否则现象是「ping 192.168.7.2 通、ping baidu 超时」，很容易误判成内核没实现。
+	@if [ -r /proc/sys/net/ipv4/ping_group_range ]; then \
+		set -- $$(cat /proc/sys/net/ipv4/ping_group_range); \
+		gid=$$(id -g); \
+		qemu_bin=$$(command -v qemu-system-$(ARCH) 2>/dev/null || true); \
+		if ! ( [ -n "$$qemu_bin" ] && command -v getcap >/dev/null 2>&1 && getcap "$$qemu_bin" 2>/dev/null | grep -q cap_net_raw ); then \
+			if [ "$$gid" -lt "$$1" ] || [ "$$gid" -gt "$$2" ]; then \
+				echo "  NOTE: 宿主 ping_group_range=\"$$1 $$2\" 不允许 gid $$gid 发 ICMP，guest 只能 ping 192.168.7.2/.3；"; \
+				echo "        要 ping 外网: sudo sysctl -w net.ipv4.ping_group_range=\"0 2147483647\""; \
+			fi; \
+		fi; \
+	fi
 	$(QEMU) $(if $(QEMU_RUN_NET_FLAGS),$(QEMU_RUN_NET_FLAGS),$(QEMU_FLAGS)) $(QEMU_ROOTFS_FLAGS) $(QEMU_NET_FLAGS)
 
 test-epoll-perf: epoll-perf kernel $(ROOTFS_IMG)

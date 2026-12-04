@@ -111,8 +111,8 @@ python3 -c 'import requests; r=requests.get("https://pypi.org", timeout=20); pri
 - `/etc/pip.conf` 默认 `index-url` 指向清华 TUNA
   `https://pypi.tuna.tsinghua.edu.cn/simple`；
 - `/etc/hosts` 里固定镜像 IP（清华 `101.6.15.130`，PyPI/Fastly
-  `151.101.0.223`）：musl 的 `getaddrinfo()` 目前走不通（内核
-  `sendmsg/recvmsg` 未实现），但 raw UDP DNS 是通的；用 hosts 绕开解析；
+  `151.101.0.223`）作为兜底。内核已实现 `sendmsg/recvmsg`，musl 的
+  `getaddrinfo()` 现在走 `/etc/resolv.conf`（rootfs 默认 `192.168.7.3`）；
 - 内核把 ext4 rootfs superblock 的 `write_time` 作为墙上时钟起点
   （`fs/init.c`），`clock_gettime(CLOCK_REALTIME)`/`gettimeofday` 加上
   这个 base。没有 RTC，否则时间从 1970 开始，TLS 证书会
@@ -140,9 +140,9 @@ glibc；Python 包本身就是 musl 原生二进制。
   的 fd 问题，待查）。因此 `pip` 的 musllinux 标签探测已在 overlay 里
   改成固定 `musl 1.2`；依赖 `subprocess.PIPE` 的包/`pip` 构建 sdist 可能
   失败。纯 wheel 安装不受影响。
-- 镜像地址是 `/etc/hosts` 里写死的 IP：清华 `101.6.15.130`、
-  PyPI/Fastly `151.101.0.223`。镜像站换 IP 时需要同步更新；彻底解决要等
-  内核实现 `sendmsg/recvmsg` 或内置 DNS 客户端。
+- `/etc/hosts` 里仍写死镜像 IP：清华 `101.6.15.130`、PyPI/Fastly
+  `151.101.0.223`。DNS 已经可用（`/etc/resolv.conf` → `192.168.7.3`），
+  这些条目只是不依赖外部 DNS 的兜底；镜像站换 IP 时仍需同步更新。
 - 墙上时钟来自 rootfs 镜像的 ext4 `write_time`，不是真实 RTC。镜像构建
   很久以后再启动，时间会停在构建时刻；证书过期后 HTTPS 会失败。
 - `pip install` 下载纯 wheel 没问题；需要本地编译的 sdist / 依赖

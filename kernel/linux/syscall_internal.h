@@ -299,6 +299,19 @@ struct kernel_iovec {
     uint64_t iov_len;
 };
 
+/* ── sendmsg / recvmsg 用（Linux 64 位布局，三架构一致）────────────── */
+struct kernel_msghdr {
+    uint64_t msg_name;
+    uint32_t msg_namelen;
+    uint32_t __pad0;
+    uint64_t msg_iov;
+    uint64_t msg_iovlen;
+    uint64_t msg_control;
+    uint64_t msg_controllen;
+    int32_t msg_flags;
+    uint32_t __pad1;
+};
+
 /* ── clock_gettime / nanosleep 用 ────────────────────────────────── */
 struct kernel_timespec {
     int64_t tv_sec;
@@ -470,6 +483,8 @@ void accept_handler(uint64_t regs[6], task_t *current);
 void connect_handler(uint64_t regs[6], task_t *current);
 void sendto_handler(uint64_t regs[6], task_t *current);
 void recvfrom_handler(uint64_t regs[6], task_t *current);
+void sendmsg_handler(uint64_t regs[6], task_t *current);
+void recvmsg_handler(uint64_t regs[6], task_t *current);
 void setsockopt_handler(uint64_t regs[6], task_t *current);
 void getsockopt_handler(uint64_t regs[6], task_t *current);
 void getpeername_handler(uint64_t regs[6], task_t *current);

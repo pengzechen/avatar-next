@@ -199,9 +199,9 @@ SMP=4 只在上一轮 79 个用例时跑过，第四轮未重跑。
 
 - **103 个用例覆盖 66 个 syscall 目录**（按 LTP 目录计）。
 - `kernel/linux/syscall.c` 分发 **106 个 Linux syscall 入口**；扣除明确返回
-  `ENOSYS` / 空实现的 5 个（waitid、sendmsg、recvmsg、socketpair、madvise），
-  约 **101 个有实际实现**。
-- 因此已有 syscall 的**直接专测覆盖率约 66/101 ≈ 65%**。几乎所有用例还会
+  `ENOSYS` / 空实现的 3 个（waitid、socketpair、madvise），
+  约 **103 个有实际实现**。
+- 因此已有 syscall 的**直接专测覆盖率约 66/103 ≈ 64%**。几乎所有用例还会
   间接调用 openat/read/write/getpid/mmap 等，实际触达面高于这个数字。
 - 尚未直接覆盖的大块：socket 簇 15 个（ksocket 已实现，但没有 LTP 用例）、
   ioctl/pty、futex、sendfile、readlinkat、getdents64、renameat/unlinkat 的

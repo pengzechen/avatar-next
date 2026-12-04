@@ -1,6 +1,6 @@
 # kernel — C API
 
-[← 返回总览](index.md) · 972 个函数 · 说明覆盖率 82.6%
+[← 返回总览](index.md) · 976 个函数 · 说明覆盖率 82.4%
 
 <a id="mod-kernel-debug-backtrace.c"></a>
 
@@ -5499,7 +5499,7 @@ void getrandom_handler(uint64_t regs[6])
 
 ## kernel/linux/net/ksocket.c — kernel socket layer over lwIP raw API
 
-`kernel/linux/net/ksocket.c` · 33 个函数 · 29 个有说明 · 1042 行
+`kernel/linux/net/ksocket.c` · 34 个函数 · 30 个有说明 · 1216 行
 
 Provides blocking socket semantics.
 
@@ -5516,7 +5516,7 @@ net_core_unlock()，sched_schedule() 醒来后再拿回来。
 sched_unblock 看到 state 还不是 BLOCKED 就直接返回，唤醒丢失，
 任务永久睡死。SMP=4 下 SSH 卡在 EXT_INFO 之后就是这个。
 
-<a id="fn-kernel-linux-net-ksocket.c-85"></a>
+<a id="fn-kernel-linux-net-ksocket.c-105"></a>
 
 ### `ksock_ref`
 
@@ -5528,9 +5528,9 @@ void ksock_ref(int si)
 
 校验索引与状态后增加套接字引用计数。
 
-**位置**：`kernel/linux/net/ksocket.c:85`
+**位置**：`kernel/linux/net/ksocket.c:105`
 
-<a id="fn-kernel-linux-net-ksocket.c-91"></a>
+<a id="fn-kernel-linux-net-ksocket.c-111"></a>
 
 ### `ksock_alloc`
 
@@ -5542,9 +5542,9 @@ static int ksock_alloc(void)
 
 线性扫描套接字池，返回空闲槽索引，无空闲返回 -1。
 
-**位置**：`kernel/linux/net/ksocket.c:91`
+**位置**：`kernel/linux/net/ksocket.c:111`
 
-<a id="fn-kernel-linux-net-ksocket.c-100"></a>
+<a id="fn-kernel-linux-net-ksocket.c-120"></a>
 
 ### `ksock_get`
 
@@ -5556,9 +5556,9 @@ static ksock_t *ksock_get(int si)
 
 校验索引且非空闲状态，返回套接字指针，否则返回 NULL。
 
-**位置**：`kernel/linux/net/ksocket.c:100`
+**位置**：`kernel/linux/net/ksocket.c:120`
 
-<a id="fn-kernel-linux-net-ksocket.c-109"></a>
+<a id="fn-kernel-linux-net-ksocket.c-129"></a>
 
 ### `ksock_unblock`
 
@@ -5573,15 +5573,15 @@ static void ksock_unblock(ksock_t *sk)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 111 行**
+**第 131 行**
 
 > 调用者必须持有 net_core_lock()：回调都在 net_poll 里跑。
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:109`
+**位置**：`kernel/linux/net/ksocket.c:129`
 
-<a id="fn-kernel-linux-net-ksocket.c-127"></a>
+<a id="fn-kernel-linux-net-ksocket.c-147"></a>
 
 ### `ksock_wait`
 
@@ -5596,9 +5596,9 @@ ksock_wait - 在 ksock 条件上睡眠（调用者持有 net_core_lock）
 sched_unblock() 一定能看到 BLOCKED/on_cpu 并补 wake_pending。
 这一点是旧代码丢唤醒的根因：旧顺序正好相反。
 
-**位置**：`kernel/linux/net/ksocket.c:127`
+**位置**：`kernel/linux/net/ksocket.c:147`
 
-<a id="fn-kernel-linux-net-ksocket.c-143"></a>
+<a id="fn-kernel-linux-net-ksocket.c-163"></a>
 
 ### `ksock_notify_epoll`
 
@@ -5610,9 +5610,9 @@ static void ksock_notify_epoll(int si, uint32_t events)
 
 遍历 fd 池，对匹配该套接字的文件通知 epoll 等待者事件。
 
-**位置**：`kernel/linux/net/ksocket.c:143`
+**位置**：`kernel/linux/net/ksocket.c:163`
 
-<a id="fn-kernel-linux-net-ksocket.c-167"></a>
+<a id="fn-kernel-linux-net-ksocket.c-187"></a>
 
 ### `ksock_tcp_recv_cb`
 
@@ -5627,15 +5627,15 @@ static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, 
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 177 行（行尾）**
+**第 197 行（行尾）**
 
 > EIO
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:167`
+**位置**：`kernel/linux/net/ksocket.c:187`
 
-<a id="fn-kernel-linux-net-ksocket.c-212"></a>
+<a id="fn-kernel-linux-net-ksocket.c-232"></a>
 
 ### `ksock_tcp_accept_cb`
 
@@ -5647,9 +5647,9 @@ static err_t ksock_tcp_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
 
 队列或槽位不足时 abort 新连接，否则初始化新套接字、设回调并入 accept 队列后唤醒。
 
-**位置**：`kernel/linux/net/ksocket.c:212`
+**位置**：`kernel/linux/net/ksocket.c:232`
 
-<a id="fn-kernel-linux-net-ksocket.c-253"></a>
+<a id="fn-kernel-linux-net-ksocket.c-273"></a>
 
 ### `ksock_tcp_connected_cb`
 
@@ -5664,15 +5664,15 @@ static err_t ksock_tcp_connected_cb(void *arg, struct tcp_pcb *tpcb, err_t err)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 265 行（行尾）**
+**第 285 行（行尾）**
 
 > ECONNREFUSED
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:253`
+**位置**：`kernel/linux/net/ksocket.c:273`
 
-<a id="fn-kernel-linux-net-ksocket.c-272"></a>
+<a id="fn-kernel-linux-net-ksocket.c-292"></a>
 
 ### `ksock_tcp_err_cb`
 
@@ -5687,23 +5687,23 @@ static void ksock_tcp_err_cb(void *arg, err_t err)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 282 行（行尾）**
+**第 302 行（行尾）**
 
 > ECONNRESET
 
-**第 285 行（行尾）**
+**第 305 行（行尾）**
 
 > ECONNABORTED
 
-**第 288 行（行尾）**
+**第 308 行（行尾）**
 
 > EIO
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:272`
+**位置**：`kernel/linux/net/ksocket.c:292`
 
-<a id="fn-kernel-linux-net-ksocket.c-295"></a>
+<a id="fn-kernel-linux-net-ksocket.c-315"></a>
 
 ### `ksock_tcp_sent_cb`
 
@@ -5715,9 +5715,9 @@ static err_t ksock_tcp_sent_cb(void *arg, struct tcp_pcb *tpcb, u16_t len)
 
 发送完成后唤醒阻塞任务并通知 EPOLLOUT，返回 ERR_OK。
 
-**位置**：`kernel/linux/net/ksocket.c:295`
+**位置**：`kernel/linux/net/ksocket.c:315`
 
-<a id="fn-kernel-linux-net-ksocket.c-309"></a>
+<a id="fn-kernel-linux-net-ksocket.c-329"></a>
 
 ### `ksock_udp_recv_cb`
 
@@ -5729,9 +5729,44 @@ static void ksock_udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p, co
 
 队列未满时记录来源地址端口，把 pbuf 链入接收队列，唤醒等待者并通知 EPOLLIN。
 
-**位置**：`kernel/linux/net/ksocket.c:309`
+**位置**：`kernel/linux/net/ksocket.c:329`
 
-<a id="fn-kernel-linux-net-ksocket.c-339"></a>
+<a id="fn-kernel-linux-net-ksocket.c-364"></a>
+
+### `ksock_raw_recv_cb`
+
+```c
+static u8_t ksock_raw_recv_cb(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *addr)
+```
+
+只吃 ICMP echo reply：echo request 必须交回 lwIP，内核才能继续回别人的
+ping。raw_input 在 ip4_input 剥 IP 头之前调用，所以 p->payload 指向 IP
+头，正好符合 Linux raw socket "recvfrom 返回 IP 头 + 载荷" 的语义。
+
+<details>
+<summary>函数内备注（4 条）</summary>
+
+**第 381 行（行尾）**
+
+> echo request / ICMP 错误留给 lwIP
+
+**第 384 行（行尾）**
+
+> 队列满：不吃，lwIP 会丢掉
+
+**第 386 行**
+
+> 拍平：raw 包本身可能是链，队列按&quot;一包一个 pbuf&quot;管理
+
+**第 400 行（行尾）**
+
+> 吃掉：raw recv 返回 1 时由回调负责释放
+
+</details>
+
+**位置**：`kernel/linux/net/ksocket.c:364`
+
+<a id="fn-kernel-linux-net-ksocket.c-408"></a>
 
 ### `ksock_create`
 
@@ -5744,41 +5779,50 @@ int ksock_create(int domain, int type, int protocol)
 仅支持 AF_INET，分配槽后按 SOCK_STREAM 或 SOCK_DGRAM 创建 TCP/UDP 控制块并设回调，返回索引。
 
 <details>
-<summary>函数内备注（7 条）</summary>
+<summary>函数内备注（9 条）</summary>
 
-**第 344 行（行尾）**
+**第 412 行（行尾）**
 
 > AF_INET
 
-**第 345 行（行尾）**
+**第 413 行（行尾）**
 
 > EAFNOSUPPORT
 
-**第 351 行（行尾）**
+**第 419 行（行尾）**
 
 > EMFILE
 
-**第 360 行（行尾）**
+**第 428 行（行尾）**
 
 > SOCK_STREAM
 
-**第 365 行（行尾）**
+**第 433 行（行尾）**
 
 > ENOBUFS
 
-**第 372 行（行尾）**
+**第 440 行（行尾）**
 
 > SOCK_DGRAM
 
-**第 382 行（行尾）**
+**第 450 行**
+
+> raw socket：目前只支持 ICMP（ping 用）。限定协议也避免 SOCK_RAW +
+> IPPROTO_TCP/UDP 绕过 tcp/udp 的 pcb 管理。
+
+**第 455 行（行尾）**
+
+> EPROTONOSUPPORT
+
+**第 467 行（行尾）**
 
 > ENOTSUP
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:339`
+**位置**：`kernel/linux/net/ksocket.c:408`
 
-<a id="fn-kernel-linux-net-ksocket.c-394"></a>
+<a id="fn-kernel-linux-net-ksocket.c-479"></a>
 
 ### `ksock_bind`
 
@@ -5793,23 +5837,23 @@ int ksock_bind(int si, uint32_t addr, uint16_t port)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 402 行（行尾）**
+**第 487 行（行尾）**
 
 > EBADF
 
-**第 417 行（行尾）**
+**第 504 行（行尾）**
 
 > EADDRINUSE
 
-**第 422 行（行尾）**
+**第 509 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:394`
+**位置**：`kernel/linux/net/ksocket.c:479`
 
-<a id="fn-kernel-linux-net-ksocket.c-435"></a>
+<a id="fn-kernel-linux-net-ksocket.c-522"></a>
 
 ### `ksock_listen`
 
@@ -5824,27 +5868,27 @@ int ksock_listen(int si, int backlog)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 450 行（行尾）**
+**第 537 行（行尾）**
 
 > EINVAL
 
-**第 463 行（行尾）**
+**第 550 行（行尾）**
 
 > EADDRINUSE
 
-**第 465 行（行尾）**
+**第 552 行（行尾）**
 
 > ENOBUFS
 
-**第 467 行（行尾）**
+**第 554 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:435`
+**位置**：`kernel/linux/net/ksocket.c:522`
 
-<a id="fn-kernel-linux-net-ksocket.c-481"></a>
+<a id="fn-kernel-linux-net-ksocket.c-568"></a>
 
 ### `ksock_accept`
 
@@ -5859,15 +5903,15 @@ int ksock_accept(int si, uint32_t *out_addr, uint16_t *out_port, int flags)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 500 行（行尾）**
+**第 587 行（行尾）**
 
 > EAGAIN
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:481`
+**位置**：`kernel/linux/net/ksocket.c:568`
 
-<a id="fn-kernel-linux-net-ksocket.c-533"></a>
+<a id="fn-kernel-linux-net-ksocket.c-620"></a>
 
 ### `ksock_connect`
 
@@ -5882,15 +5926,15 @@ TCP 发起连接并阻塞等待回调唤醒，失败返回错误码；UDP 仅设
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 551 行（行尾）**
+**第 638 行（行尾）**
 
 > ENETUNREACH
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:533`
+**位置**：`kernel/linux/net/ksocket.c:620`
 
-<a id="fn-kernel-linux-net-ksocket.c-574"></a>
+<a id="fn-kernel-linux-net-ksocket.c-669"></a>
 
 ### `ksock_send_locked`
 
@@ -5901,32 +5945,36 @@ static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（4 条）</summary>
+<summary>函数内备注（5 条）</summary>
 
-**第 586 行（行尾）**
+**第 681 行（行尾）**
 
 > ENOTCONN
 
-**第 603 行**
+**第 698 行**
 
 > 对端已经关闭（FIN/RST 都算）：继续等发送窗口只会永久睡死。
 > dropbear 的 pre-auth 子进程正是在这里给一个已经断开的连接
 > 写 banner，然后永远卡住 —— 每个这样的僵尸子进程占一个
 > TASK_MAX 槽 + 一个 ksock/fd，几十次重连后 SSH 就进不来了。
 
-**第 610 行（行尾）**
+**第 705 行（行尾）**
 
 > EPIPE
 
-**第 614 行（行尾）**
+**第 709 行（行尾）**
 
 > EAGAIN
 
+**第 729 行（行尾）**
+
+> ENOTCONN
+
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:574`
+**位置**：`kernel/linux/net/ksocket.c:669`
 
-<a id="fn-kernel-linux-net-ksocket.c-640"></a>
+<a id="fn-kernel-linux-net-ksocket.c-741"></a>
 
 ### `ksock_send`
 
@@ -5938,9 +5986,9 @@ int ksock_send(int si, const void *buf, size_t len, int flags)
 
 TCP 在发送缓冲剩余空间内循环 tcp_write 并 output，空间不足时非阻塞 EAGAIN 或阻塞；UDP 转 sendto。
 
-**位置**：`kernel/linux/net/ksocket.c:640`
+**位置**：`kernel/linux/net/ksocket.c:741`
 
-<a id="fn-kernel-linux-net-ksocket.c-648"></a>
+<a id="fn-kernel-linux-net-ksocket.c-749"></a>
 
 ### `ksock_recv_locked`
 
@@ -5953,19 +6001,19 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 669 行（行尾）**
+**第 770 行（行尾）**
 
 > EAGAIN
 
-**第 680 行**
+**第 781 行**
 
 > DEBUG: 显示读取的字节 (仅对1字节读取打印前32次)
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:648`
+**位置**：`kernel/linux/net/ksocket.c:749`
 
-<a id="fn-kernel-linux-net-ksocket.c-710"></a>
+<a id="fn-kernel-linux-net-ksocket.c-811"></a>
 
 ### `ksock_recv`
 
@@ -5977,9 +6025,9 @@ int ksock_recv(int si, void *buf, size_t len, int flags)
 
 TCP 无数据时按 EOF、错误、非阻塞、阻塞分别处理，用 pbuf 拷贝数据并推进偏移，读尽释放；UDP 转 recvfrom。
 
-**位置**：`kernel/linux/net/ksocket.c:710`
+**位置**：`kernel/linux/net/ksocket.c:811`
 
-<a id="fn-kernel-linux-net-ksocket.c-718"></a>
+<a id="fn-kernel-linux-net-ksocket.c-819"></a>
 
 ### `ksock_sendto_locked`
 
@@ -5989,9 +6037,9 @@ static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, u
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/net/ksocket.c:718`
+**位置**：`kernel/linux/net/ksocket.c:819`
 
-<a id="fn-kernel-linux-net-ksocket.c-750"></a>
+<a id="fn-kernel-linux-net-ksocket.c-871"></a>
 
 ### `ksock_sendto`
 
@@ -6003,9 +6051,9 @@ int ksock_sendto(int si, const void *buf, size_t len, int flags, uint32_t addr, 
 
 TCP 转 send，UDP 分配 pbuf 拷贝数据后 udp_sendto，成功返回长度，失败返回 -ENOBUFS。
 
-**位置**：`kernel/linux/net/ksocket.c:750`
+**位置**：`kernel/linux/net/ksocket.c:871`
 
-<a id="fn-kernel-linux-net-ksocket.c-758"></a>
+<a id="fn-kernel-linux-net-ksocket.c-879"></a>
 
 ### `ksock_recvfrom_locked`
 
@@ -6016,17 +6064,21 @@ static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint3
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（1 条）</summary>
+<summary>函数内备注（2 条）</summary>
 
-**第 779 行（行尾）**
+**第 897 行（行尾）**
+
+> EAGAIN
+
+**第 927 行（行尾）**
 
 > EAGAIN
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:758`
+**位置**：`kernel/linux/net/ksocket.c:879`
 
-<a id="fn-kernel-linux-net-ksocket.c-806"></a>
+<a id="fn-kernel-linux-net-ksocket.c-954"></a>
 
 ### `ksock_recvfrom`
 
@@ -6038,9 +6090,9 @@ int ksock_recvfrom(int si, void *buf, size_t len, int flags, uint32_t *out_addr,
 
 TCP 转 recv，UDP 无数据时阻塞或 EAGAIN，拷出队首 pbuf 数据并出队释放，回填来源地址端口。
 
-**位置**：`kernel/linux/net/ksocket.c:806`
+**位置**：`kernel/linux/net/ksocket.c:954`
 
-<a id="fn-kernel-linux-net-ksocket.c-814"></a>
+<a id="fn-kernel-linux-net-ksocket.c-962"></a>
 
 ### `ksock_close`
 
@@ -6053,21 +6105,25 @@ int ksock_close(int si)
 减少引用，归零时关闭监听子套接字、注销并关闭 tcp/udp 控制块、释放接收队列后清空结构。
 
 <details>
-<summary>函数内备注（2 条）</summary>
+<summary>函数内备注（3 条）</summary>
 
-**第 829 行**
+**第 977 行**
 
 > close pre-allocated sockets in accept queue
 
-**第 849 行**
+**第 1000 行**
+
+> free raw packet queue
+
+**第 1008 行**
 
 > free recv queue
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:814`
+**位置**：`kernel/linux/net/ksocket.c:962`
 
-<a id="fn-kernel-linux-net-ksocket.c-866"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1025"></a>
 
 ### `ksock_shutdown`
 
@@ -6079,9 +6135,9 @@ int ksock_shutdown(int si, int how)
 
 对已连接的 TCP 按 how 调用 tcp_shutdown 关闭接收或发送方向，始终返回 0。
 
-**位置**：`kernel/linux/net/ksocket.c:866`
+**位置**：`kernel/linux/net/ksocket.c:1025`
 
-<a id="fn-kernel-linux-net-ksocket.c-888"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1047"></a>
 
 ### `ksock_setsockopt`
 
@@ -6094,17 +6150,21 @@ int ksock_setsockopt(int si, int level, int optname, const void *optval, uint32_
 仅处理 TCP_NODELAY 开关 Nagle，其他选项一律返回 0。
 
 <details>
-<summary>函数内备注（1 条）</summary>
+<summary>函数内备注（2 条）</summary>
 
-**第 900 行（行尾）**
+**第 1059 行（行尾）**
+
+> EINVAL
+
+**第 1077 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:888`
+**位置**：`kernel/linux/net/ksocket.c:1047`
 
-<a id="fn-kernel-linux-net-ksocket.c-927"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1097"></a>
 
 ### `ksock_getsockopt`
 
@@ -6117,43 +6177,47 @@ int ksock_getsockopt(int si, int level, int optname, void *optval, uint32_t *opt
 有输出缓冲时写入 last_err 的负值或 0 并把长度设为 4，返回 0。
 
 <details>
-<summary>函数内备注（7 条）</summary>
+<summary>函数内备注（8 条）</summary>
 
-**第 940 行（行尾）**
+**第 1110 行（行尾）**
 
 > SOL_SOCKET
 
-**第 940 行（行尾）**
+**第 1110 行（行尾）**
 
 > SO_TYPE
 
-**第 941 行**
+**第 1111 行**
 
 > Python ssl.py 用 getsockopt(SO_TYPE) 判断是不是流式 socket；
 > 原来这里一律返回 last_err=0，ssl 就报
 > &quot;only stream sockets are supported&quot;，pip 的 HTTPS 全挂。
 
-**第 944 行（行尾）**
+**第 1114 行（行尾）**
 
 > SOCK_DGRAM
 
-**第 944 行（行尾）**
+**第 1115 行（行尾）**
+
+> SOCK_RAW
+
+**第 1116 行（行尾）**
 
 > SOCK_STREAM
 
-**第 945 行（行尾）**
+**第 1117 行（行尾）**
 
 > SOL_SOCKET
 
-**第 945 行（行尾）**
+**第 1117 行（行尾）**
 
 > SO_ERROR
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:927`
+**位置**：`kernel/linux/net/ksocket.c:1097`
 
-<a id="fn-kernel-linux-net-ksocket.c-962"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1134"></a>
 
 ### `ksock_getsockname`
 
@@ -6165,9 +6229,9 @@ int ksock_getsockname(int si, uint32_t *addr, uint16_t *port)
 
 取套接字后输出本地地址与端口，套接字无效返回 EBADF。
 
-**位置**：`kernel/linux/net/ksocket.c:962`
+**位置**：`kernel/linux/net/ksocket.c:1134`
 
-<a id="fn-kernel-linux-net-ksocket.c-982"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1154"></a>
 
 ### `ksock_getpeername`
 
@@ -6179,9 +6243,9 @@ int ksock_getpeername(int si, uint32_t *addr, uint16_t *port)
 
 非已连接状态返回 ENOTCONN，否则输出对端地址与端口。
 
-**位置**：`kernel/linux/net/ksocket.c:982`
+**位置**：`kernel/linux/net/ksocket.c:1154`
 
-<a id="fn-kernel-linux-net-ksocket.c-1006"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1178"></a>
 
 ### `ksock_poll_readable`
 
@@ -6193,9 +6257,9 @@ bool ksock_poll_readable(int si)
 
 监听态返回 accept 队列是否有连接，否则返回是否有接收数据或已到 EOF。
 
-**位置**：`kernel/linux/net/ksocket.c:1006`
+**位置**：`kernel/linux/net/ksocket.c:1178`
 
-<a id="fn-kernel-linux-net-ksocket.c-1025"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1199"></a>
 
 ### `ksock_poll_writable`
 
@@ -6207,18 +6271,18 @@ bool ksock_poll_writable(int si)
 
 TCP 有控制块时返回发送缓冲是否大于 0，其他协议总是可写。
 
-**位置**：`kernel/linux/net/ksocket.c:1025`
+**位置**：`kernel/linux/net/ksocket.c:1199`
 
 <a id="mod-kernel-linux-net-sock_syscall.c"></a>
 
 ## kernel/linux/net/sock_syscall.c — socket syscall handlers
 
-`kernel/linux/net/sock_syscall.c` · 15 个函数 · 15 个有说明 · 381 行
+`kernel/linux/net/sock_syscall.c` · 18 个函数 · 15 个有说明 · 598 行
 
 Translates Linux syscall ABI (sockaddr_in, etc.) into
 kernel socket API (ksocket.h) calls.
 
-<a id="fn-kernel-linux-net-sock_syscall.c-35"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-36"></a>
 
 ### `ntohs_val`
 
@@ -6230,9 +6294,9 @@ static uint16_t ntohs_val(uint16_t x)
 
 交换 16 位值的高低字节完成网络字节序到主机字节序转换。
 
-**位置**：`kernel/linux/net/sock_syscall.c:35`
+**位置**：`kernel/linux/net/sock_syscall.c:36`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-40"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-41"></a>
 
 ### `htons_val`
 
@@ -6244,9 +6308,9 @@ static uint16_t htons_val(uint16_t x)
 
 交换 16 位值的高低字节完成主机字节序到网络字节序转换。
 
-**位置**：`kernel/linux/net/sock_syscall.c:40`
+**位置**：`kernel/linux/net/sock_syscall.c:41`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-45"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-46"></a>
 
 ### `socket_handler`
 
@@ -6258,9 +6322,9 @@ void socket_handler(uint64_t regs[6], task_t *current)
 
 创建套接字，分配池槽与 vfs 套接字文件、按 SOCK_NONBLOCK 记录非阻塞并分配 fd，失败逐级回收。
 
-**位置**：`kernel/linux/net/sock_syscall.c:45`
+**位置**：`kernel/linux/net/sock_syscall.c:46`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-85"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-86"></a>
 
 ### `get_sock_idx`
 
@@ -6272,9 +6336,9 @@ static int get_sock_idx(task_t *current, int fd)
 
 由 fd 取对象并返回其 vfs 套接字索引，无对象返回 -1。
 
-**位置**：`kernel/linux/net/sock_syscall.c:85`
+**位置**：`kernel/linux/net/sock_syscall.c:86`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-93"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-94"></a>
 
 ### `bind_handler`
 
@@ -6286,9 +6350,9 @@ void bind_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引并校验地址指针，端口转主机序后调用 ksock_bind 并写回结果。
 
-**位置**：`kernel/linux/net/sock_syscall.c:93`
+**位置**：`kernel/linux/net/sock_syscall.c:94`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-112"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-113"></a>
 
 ### `listen_handler`
 
@@ -6300,9 +6364,9 @@ void listen_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引后调用 ksock_listen，返回错误码或 0。
 
-**位置**：`kernel/linux/net/sock_syscall.c:112`
+**位置**：`kernel/linux/net/sock_syscall.c:113`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-127"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-128"></a>
 
 ### `accept_handler`
 
@@ -6314,9 +6378,9 @@ void accept_handler(uint64_t regs[6], task_t *current)
 
 取监听索引与阻塞标志调用 ksock_accept，为新连接分配 fd 并回填对端 sockaddr 与长度。
 
-**位置**：`kernel/linux/net/sock_syscall.c:127`
+**位置**：`kernel/linux/net/sock_syscall.c:128`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-194"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-195"></a>
 
 ### `connect_handler`
 
@@ -6328,9 +6392,9 @@ void connect_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引并校验地址指针，端口转换后调用 ksock_connect 并写回结果。
 
-**位置**：`kernel/linux/net/sock_syscall.c:194`
+**位置**：`kernel/linux/net/sock_syscall.c:195`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-213"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-214"></a>
 
 ### `sendto_handler`
 
@@ -6342,9 +6406,9 @@ void sendto_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引，有目的地址则调用 sendto，否则调用 send，返回字节数或错误码。
 
-**位置**：`kernel/linux/net/sock_syscall.c:213`
+**位置**：`kernel/linux/net/sock_syscall.c:214`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-236"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-237"></a>
 
 ### `recvfrom_handler`
 
@@ -6356,9 +6420,9 @@ void recvfrom_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引，有来源地址时调用 recvfrom 并回填 sockaddr 与长度，否则调用 recv。
 
-**位置**：`kernel/linux/net/sock_syscall.c:236`
+**位置**：`kernel/linux/net/sock_syscall.c:237`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-270"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-271"></a>
 
 ### `setsockopt_handler`
 
@@ -6370,9 +6434,18 @@ void setsockopt_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引后调用 ksock_setsockopt，返回 0 或错误码。
 
-**位置**：`kernel/linux/net/sock_syscall.c:270`
+<details>
+<summary>函数内备注（1 条）</summary>
 
-<a id="fn-kernel-linux-net-sock_syscall.c-288"></a>
+**第 285 行**
+
+> optval 是用户指针：先校验并拷进内核，ksock 里不再碰用户地址
+
+</details>
+
+**位置**：`kernel/linux/net/sock_syscall.c:271`
+
+<a id="fn-kernel-linux-net-sock_syscall.c-303"></a>
 
 ### `getsockopt_handler`
 
@@ -6384,9 +6457,9 @@ void getsockopt_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引后调用 ksock_getsockopt，返回 0 或错误码。
 
-**位置**：`kernel/linux/net/sock_syscall.c:288`
+**位置**：`kernel/linux/net/sock_syscall.c:303`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-306"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-342"></a>
 
 ### `getsockname_handler`
 
@@ -6398,9 +6471,9 @@ void getsockname_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引与本地名，回填 sockaddr_in 和地址长度后返回 0。
 
-**位置**：`kernel/linux/net/sock_syscall.c:306`
+**位置**：`kernel/linux/net/sock_syscall.c:342`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-337"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-373"></a>
 
 ### `getpeername_handler`
 
@@ -6412,9 +6485,9 @@ void getpeername_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引与对端名，回填 sockaddr_in 和地址长度后返回 0。
 
-**位置**：`kernel/linux/net/sock_syscall.c:337`
+**位置**：`kernel/linux/net/sock_syscall.c:373`
 
-<a id="fn-kernel-linux-net-sock_syscall.c-368"></a>
+<a id="fn-kernel-linux-net-sock_syscall.c-404"></a>
 
 ### `shutdown_handler`
 
@@ -6426,13 +6499,49 @@ void shutdown_handler(uint64_t regs[6], task_t *current)
 
 取套接字索引后调用 ksock_shutdown 关闭连接方向，返回 0 或错误码。
 
-**位置**：`kernel/linux/net/sock_syscall.c:368`
+**位置**：`kernel/linux/net/sock_syscall.c:404`
+
+<a id="fn-kernel-linux-net-sock_syscall.c-427"></a>
+
+### `copy_iov_array`
+
+```c
+static int copy_iov_array(struct kernel_iovec *dst, uint64_t uiov, uint64_t iovcnt)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`kernel/linux/net/sock_syscall.c:427`
+
+<a id="fn-kernel-linux-net-sock_syscall.c-441"></a>
+
+### `sendmsg_handler`
+
+```c
+void sendmsg_handler(uint64_t regs[6], task_t *current)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`kernel/linux/net/sock_syscall.c:441`
+
+<a id="fn-kernel-linux-net-sock_syscall.c-509"></a>
+
+### `recvmsg_handler`
+
+```c
+void recvmsg_handler(uint64_t regs[6], task_t *current)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`kernel/linux/net/sock_syscall.c:509`
 
 <a id="mod-kernel-linux-syscall.c"></a>
 
 ## kernel/linux/syscall.c — ext4 镜像 write_time 作为墙上时钟基准，见 sys_gettimeofday()。
 
-`kernel/linux/syscall.c` · 15 个函数 · 14 个有说明 · 1827 行
+`kernel/linux/syscall.c` · 15 个函数 · 14 个有说明 · 1833 行
 
 <a id="fn-kernel-linux-syscall.c-61"></a>
 
@@ -7298,58 +7407,58 @@ Main syscall dispatcher
 > 用与 /proc 统计一致的&quot;墙钟 - 内核时间&quot;算活着的 utime；
 > 直接读 utime_ns 只有 task_exit 才会填。
 
-**第 1454 行**
+**第 1460 行**
 
 > membarrier (283 on riscv64/aarch64, 324 on x86_64):
 > musl calls MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED at pthread_create.
 > We run on a simple uniprocessor kernel with coherent shared memory,
 > so just acknowledge without doing anything.
 
-**第 1459 行（行尾）**
+**第 1465 行（行尾）**
 
 > riscv64 / aarch64 __NR_sync
 
-**第 1460 行（行尾）**
+**第 1466 行（行尾）**
 
 > x86_64  __NR_sync
 
-**第 1461 行（行尾）**
+**第 1467 行（行尾）**
 
 > riscv64 / aarch64 __NR_membarrier
 
-**第 1462 行（行尾）**
+**第 1468 行（行尾）**
 
 > x86_64  __NR_membarrier
 
-**第 1466 行（行尾）**
+**第 1472 行（行尾）**
 
 > riscv64/aarch64 __NR_linkat == 37
 
-**第 1467 行（行尾）**
+**第 1473 行（行尾）**
 
 > x86_64 __NR_linkat
 
-**第 1471 行（行尾）**
+**第 1477 行（行尾）**
 
 > riscv64/aarch64 __NR_fchmodat
 
-**第 1472 行（行尾）**
+**第 1478 行（行尾）**
 
 > riscv64/aarch64 __NR_fchownat
 
-**第 1473 行（行尾）**
+**第 1479 行（行尾）**
 
 > riscv64/aarch64 __NR_fchown
 
-**第 1477 行（行尾）**
+**第 1483 行（行尾）**
 
 > riscv64/aarch64 __NR_setitimer
 
-**第 1478 行（行尾）**
+**第 1484 行（行尾）**
 
 > riscv64/aarch64 __NR_getitimer
 
-**第 1479 行**
+**第 1485 行**
 
 > ITIMER_REAL(alarm/setitimer)。实现见 kernel/time/itimer.c。
 
@@ -7365,29 +7474,29 @@ Main syscall dispatcher
 > [+0] it_interval.tv_sec   [+8]  it_interval.tv_usec
 > [+16] it_value.tv_sec     [+24] it_value.tv_usec
 
-**第 1503 行**
+**第 1509 行**
 
 > 只支持 ITIMER_REAL：本内核没有虚拟/统计 CPU 时间。明确报 EINVAL,
 > 不假装成功 —— 装一个永远不会响的定时器比报错更难查。
 
-**第 1506 行（行尾）**
+**第 1512 行（行尾）**
 
 > ITIMER_REAL
 
-**第 1514 行**
+**第 1520 行**
 
 > setitimer：先读用户传的新值并装载, 再回填旧值(Linux 语义：
 > old_value 拿到的正是本次替换掉的那一份)。
 
-**第 1527 行**
+**第 1533 行**
 
 > new_value == NULL：取消定时器(Linux 同样语义)
 
-**第 1539 行**
+**第 1545 行**
 
 > 用户指针一律经 copy_to_user_bytes, 禁止裸解引用(见 CLAUDE.md)
 
-**第 1550 行**
+**第 1556 行**
 
 > riscv64 的编号（aarch64 相同）：
 > 122 = sched_setaffinity
@@ -7399,105 +7508,105 @@ Main syscall dispatcher
 > 并让 setaffinity 真正记录目标核（调度器在任务阻塞/唤醒时按
 > cpu_affinity 入队；用户态再 sleep 一下即可完成迁移）。
 
-**第 1561 行（行尾）**
+**第 1567 行（行尾）**
 
 > __NR_sched_setaffinity
 
-**第 1562 行（行尾）**
+**第 1568 行（行尾）**
 
 > __NR_sched_getaffinity
 
-**第 1575 行**
+**第 1581 行**
 
 > 签名是 (usrc, kdst, len)：用户掩码 -&gt; 内核栈。
 
-**第 1598 行**
+**第 1604 行**
 
 > 执行类隔离：class 0 只能 0–7，class 1 只能 8–15
 
-**第 1648 行（行尾）**
+**第 1654 行（行尾）**
 
 > riscv64/aarch64 __NR_utimensat
 
-**第 1649 行（行尾）**
+**第 1655 行（行尾）**
 
 > riscv64/aarch64 __NR_msync
 
-**第 1653 行（行尾）**
+**第 1659 行（行尾）**
 
 > riscv64 __NR_riscv_hwprobe: let libc fall back quietly.
 
-**第 1657 行（行尾）**
+**第 1663 行（行尾）**
 
 > riscv64 __NR_riscv_flush_icache
 
-**第 1661 行（行尾）**
+**第 1667 行（行尾）**
 
 > riscv64/aarch64 __NR_statfs
 
-**第 1662 行（行尾）**
+**第 1668 行（行尾）**
 
 > riscv64/aarch64 __NR_fstatfs
 
-**第 1663 行（行尾）**
+**第 1669 行（行尾）**
 
 > x86_64 __NR_statfs
 
-**第 1664 行（行尾）**
+**第 1670 行（行尾）**
 
 > x86_64 __NR_fstatfs
 
-**第 1671 行（行尾）**
+**第 1677 行（行尾）**
 
 > f_type = EXT4_SUPER_MAGIC
 
-**第 1672 行（行尾）**
+**第 1678 行（行尾）**
 
 > f_bsize
 
-**第 1673 行（行尾）**
+**第 1679 行（行尾）**
 
 > f_blocks (1GB)
 
-**第 1674 行（行尾）**
+**第 1680 行（行尾）**
 
 > f_bfree
 
-**第 1675 行（行尾）**
+**第 1681 行（行尾）**
 
 > f_bavail
 
-**第 1676 行（行尾）**
+**第 1682 行（行尾）**
 
 > f_files
 
-**第 1677 行（行尾）**
+**第 1683 行（行尾）**
 
 > f_ffree
 
-**第 1678 行（行尾）**
+**第 1684 行（行尾）**
 
 > f_namelen
 
-**第 1679 行（行尾）**
+**第 1685 行（行尾）**
 
 > f_frsize
 
-**第 1685 行**
+**第 1691 行**
 
 > 连分类都没有 —— 够得上 ERROR。但用户态探测(busybox 启动时会试一批
 > 调号)会让它刷屏, 所以只说一次。
 
-**第 1694 行**
+**第 1700 行**
 
 > 结束 syscall stime 计时(EXIT 类 syscall 不会到达这里)
 
-**第 1703 行**
+**第 1709 行**
 
 > 回填环形缓冲里的返回值。不返回的 syscall(execve/exit)走不到这里,
 > 那条记录会一直保持&quot;待返回&quot;哨兵 —— dump 时显示成 &quot;= ?&quot;, 本身就是信息。
 
-**第 1715 行**
+**第 1721 行**
 
 > 在返回用户态前投递 pending 信号
 > 注意：必须在 syscall_abi_set_ret 之后调用,
@@ -7507,7 +7616,7 @@ Main syscall dispatcher
 
 **位置**：`kernel/linux/syscall.c:724`
 
-<a id="fn-kernel-linux-syscall.c-1728"></a>
+<a id="fn-kernel-linux-syscall.c-1734"></a>
 
 ### `sys_write`
 
@@ -7522,7 +7631,7 @@ int64_t sys_write(const char *str, uint64_t len)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 1737 行**
+**第 1743 行**
 
 > 注意： str 来自 regs[], 是用户指针 —— 必须先经 copy_from_user_bytes
 > 落进内核缓冲再输出, 绝不能裸解引用(用户传个非法地址就是内核态
@@ -7534,9 +7643,9 @@ int64_t sys_write(const char *str, uint64_t len)
 
 </details>
 
-**位置**：`kernel/linux/syscall.c:1728`
+**位置**：`kernel/linux/syscall.c:1734`
 
-<a id="fn-kernel-linux-syscall.c-1754"></a>
+<a id="fn-kernel-linux-syscall.c-1760"></a>
 
 ### `sys_yield`
 
@@ -7548,9 +7657,9 @@ int64_t sys_yield(void)
 
 调用 task_yield 让出 CPU 后返回 0。
 
-**位置**：`kernel/linux/syscall.c:1754`
+**位置**：`kernel/linux/syscall.c:1760`
 
-<a id="fn-kernel-linux-syscall.c-1760"></a>
+<a id="fn-kernel-linux-syscall.c-1766"></a>
 
 ### `sys_getpid`
 
@@ -7562,9 +7671,9 @@ int64_t sys_getpid(void)
 
 取当前任务并返回其 id。
 
-**位置**：`kernel/linux/syscall.c:1760`
+**位置**：`kernel/linux/syscall.c:1766`
 
-<a id="fn-kernel-linux-syscall.c-1766"></a>
+<a id="fn-kernel-linux-syscall.c-1772"></a>
 
 ### `sys_sleep`
 
@@ -7576,9 +7685,9 @@ int64_t sys_sleep(uint64_t ms)
 
 毫秒数为 0 时立即返回，否则调用 timer_delay_ms 延时指定毫秒后返回 0。
 
-**位置**：`kernel/linux/syscall.c:1766`
+**位置**：`kernel/linux/syscall.c:1772`
 
-<a id="fn-kernel-linux-syscall.c-1775"></a>
+<a id="fn-kernel-linux-syscall.c-1781"></a>
 
 ### `sys_read`
 
@@ -7590,9 +7699,9 @@ int64_t sys_read(char *buf, uint64_t len)
 
 缓冲区为空或长度为 0 时返回 -1，否则直接返回 0，未做任何读取。
 
-**位置**：`kernel/linux/syscall.c:1775`
+**位置**：`kernel/linux/syscall.c:1781`
 
-<a id="fn-kernel-linux-syscall.c-1783"></a>
+<a id="fn-kernel-linux-syscall.c-1789"></a>
 
 ### `sys_open`
 
@@ -7607,16 +7716,16 @@ int64_t sys_open(const char *pathname, int flags, int mode)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 1787 行**
+**第 1793 行**
 
 > 返回失败是&quot;未实现&quot;的正确行为, 不是错误；但&quot;缺哪些&quot;正是 bring-up
 > 想知道的清单, 而 shell 会高频调用它 —— 所以 WARN + 只说一次。
 
 </details>
 
-**位置**：`kernel/linux/syscall.c:1783`
+**位置**：`kernel/linux/syscall.c:1789`
 
-<a id="fn-kernel-linux-syscall.c-1794"></a>
+<a id="fn-kernel-linux-syscall.c-1800"></a>
 
 ### `sys_close`
 
@@ -7628,9 +7737,9 @@ int64_t sys_close(int fd)
 
 用 WARN_ONCE 记录一次未实现告警并返回 -1。
 
-**位置**：`kernel/linux/syscall.c:1794`
+**位置**：`kernel/linux/syscall.c:1800`
 
-<a id="fn-kernel-linux-syscall.c-1803"></a>
+<a id="fn-kernel-linux-syscall.c-1809"></a>
 
 ### `sys_set_wall_time_base`
 
@@ -7642,9 +7751,9 @@ ext4 镜像的 superblock write_time 作为墙上时钟基准；由 fs_init() �
 没有 RTC，开机时 kernel_get_ns() 从 0 开始，直接返回会让 TLS 证书
 "not yet valid"（pip/requests 的 HTTPS 全挂）。
 
-**位置**：`kernel/linux/syscall.c:1803`
+**位置**：`kernel/linux/syscall.c:1809`
 
-<a id="fn-kernel-linux-syscall.c-1808"></a>
+<a id="fn-kernel-linux-syscall.c-1814"></a>
 
 ### `sys_gettimeofday`
 
@@ -7659,7 +7768,7 @@ tv 非空时用 kernel_get_ns 换算秒与微秒填入，返回 0，否则返回
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 1812 行**
+**第 1818 行**
 
 > tv 是用户指针，必须经 copy_to_user_bytes 写回 —— 直接 tv-&gt;tv_sec
 > 会让用户传 (void *)-1 时内核态 #PF，整机挂死(见 CLAUDE.md 的用户
@@ -7667,13 +7776,13 @@ tv 非空时用 kernel_get_ns 换算秒与微秒填入，返回 0，否则返回
 
 </details>
 
-**位置**：`kernel/linux/syscall.c:1808`
+**位置**：`kernel/linux/syscall.c:1814`
 
 <a id="mod-kernel-linux-syscall_internal.h"></a>
 
 ## kernel/linux/syscall_internal.h — 内核 syscall 实现内部共享头
 
-`kernel/linux/syscall_internal.h` · 1 个函数 · 1 个有说明 · 496 行
+`kernel/linux/syscall_internal.h` · 1 个函数 · 1 个有说明 · 511 行
 
 仅供 kernel/linux 目录下的 C 文件使用。包含：
 - Linux/x86 syscall 号常量
@@ -7684,7 +7793,7 @@ tv 非空时用 kernel_get_ns 换算秒与微秒填入，返回 0，否则返回
 
 不要在驱动或用户接口中包含。
 
-<a id="fn-kernel-linux-syscall_internal.h-339"></a>
+<a id="fn-kernel-linux-syscall_internal.h-352"></a>
 
 ### `kernel_get_ns`
 
@@ -7696,7 +7805,7 @@ static inline uint64_t kernel_get_ns(void)
 
 直接返回 timer_get_ns() 的纳秒计数。
 
-**位置**：`kernel/linux/syscall_internal.h:339`
+**位置**：`kernel/linux/syscall_internal.h:352`
 
 <a id="mod-kernel-linux-syscall_trace.c"></a>
 

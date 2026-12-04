@@ -17,6 +17,13 @@ FAT_PART_MB      ?= 16
 ROOTFS_IMG       := $(BUILD_DIR)/rootfs$(if $(filter 1,$(ROOTFS_MBR)),-mbr,)-$(ARCH).img
 ROOTFS_STAGE     := $(BUILD_DIR)/rootfs-stage-$(ARCH)
 
+# rootfs 的 /etc/resolv.conf。QEMU user-net（slirp）的虚拟 nameserver 默认是
+# 网段第 3 个地址（net=192.168.7.0/24 → 192.168.7.3），和静态网关 .2 不是同一个。
+# 换 QEMU_NET_FLAGS 的网段时记得同步改这里，或 make rootfs DNS_SERVER=...
+# ⚠️ 改 DNS_SERVER 不会让已存在的 rootfs 过期（make 不跟踪变量值）：
+#    先 rm -f $(ROOTFS_IMG) 或 make clean。
+DNS_SERVER       ?= 192.168.7.3
+
 # GCC_DEV=1：给 rootfs 加 Alpine musl GCC/binutils/make 开发环境（约 140 MiB）。
 # 默认不装，普通镜像保持精简。也可以手工先 `make ... gcc-dev`，再设
 # GCC_DEV_ROOTFS=build/gcc-dev-<arch> 跑 rootfs。
@@ -209,6 +216,7 @@ $(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs
 	 FAT_MOUNT_POINT="$(FAT_MOUNT_POINT)" \
 	 BUILD_DIR="$(BUILD_DIR)" \
 	 LTP_BIN_DIR="$(LTP_BIN_DIR)" \
+	 DNS_SERVER="$(DNS_SERVER)" \
 	 VMM_RUN_BIN="$(VMM_RUN_BIN)" \
 	 VMM="$(VMM)" \
 	 SSH_AUTHORIZED_KEYS="$(SSH_AUTHORIZED_KEYS)" \

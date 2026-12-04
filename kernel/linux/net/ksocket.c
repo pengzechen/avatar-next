@@ -34,10 +34,19 @@
 
 #include "lwip/tcp.h"
 #include "lwip/udp.h"
+#include "lwip/raw.h"
+#include "lwip/ip.h"
 #include "lwip/ip_addr.h"
 
 #define KSOCK_IPPROTO_TCP 6
 #define KSOCK_TCP_NODELAY 1
+
+/* socket(AF_INET, SOCK_RAW, proto) 只放行 ICMP；IPPROTO/IP_TTL 供 setsockopt 用 */
+#define KSOCK_SOCK_RAW        3
+#define KSOCK_IPPROTO_ICMP    1
+#define KSOCK_IPPROTO_IP      0
+#define KSOCK_IP_TTL          2
+#define KSOCK_ICMP_ECHO_REPLY 0
 
 /* ── socket pool ─────────────────────────────────────────────── */
 
@@ -47,6 +56,7 @@ typedef struct ksock {
 
     struct tcp_pcb *tcp_pcb;
     struct udp_pcb *udp_pcb;
+    struct raw_pcb *raw_pcb;
 
     /* recv queue: chain of pbufs */
     struct pbuf *recv_head;
@@ -64,6 +74,16 @@ typedef struct ksock {
     /* UDP recvfrom: source address of last received packet */
     uint32_t udp_recv_addr;
     uint16_t udp_recv_port;
+
+    /*
+       raw socket 接收队列：一包一个**拍平**的 pbuf（p->next 不参与排队）。
+       与 TCP/UDP 共用的 recv_head 链不同，这里必须保留"每个包的边界"，
+       因为 raw recvfrom 返回的是 IP 头 + payload，不能把两个包拼在一起。
+    */
+    struct pbuf *raw_q[KSOCK_RECV_QMAX];
+    uint32_t raw_q_src[KSOCK_RECV_QMAX];
+    uint16_t raw_q_head;
+    uint16_t raw_q_count;
 
     /* local/remote address */
     uint32_t local_addr;
@@ -334,11 +354,59 @@ static void ksock_udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p, co
     ksock_notify_epoll((int)(sk - g_ksocks), EPOLLIN);
 }
 
+/* ── lwIP RAW(ICMP) callback ─────────────────────────────────── */
+
+/*
+   只吃 ICMP echo reply：echo request 必须交回 lwIP，内核才能继续回别人的
+   ping。raw_input 在 ip4_input 剥 IP 头之前调用，所以 p->payload 指向 IP
+   头，正好符合 Linux raw socket "recvfrom 返回 IP 头 + 载荷" 的语义。
+*/
+static u8_t ksock_raw_recv_cb(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *addr)
+{
+    (void)pcb;
+    ksock_t *sk = (ksock_t *)arg;
+
+    if (!sk || !p || p->tot_len < sizeof(struct ip_hdr))
+        return 0;
+
+    struct ip_hdr iph;
+    if (pbuf_copy_partial(p, &iph, sizeof(iph), 0) != sizeof(iph))
+        return 0;
+    if (IPH_PROTO(&iph) != KSOCK_IPPROTO_ICMP)
+        return 0;
+
+    uint16_t hlen = IPH_HL_BYTES(&iph);
+    uint8_t type = 0;
+    if (pbuf_copy_partial(p, &type, 1, hlen) != 1 || type != KSOCK_ICMP_ECHO_REPLY)
+        return 0; /* echo request / ICMP 错误留给 lwIP */
+
+    if (sk->raw_q_count >= KSOCK_RECV_QMAX)
+        return 0; /* 队列满：不吃，lwIP 会丢掉 */
+
+    /* 拍平：raw 包本身可能是链，队列按"一包一个 pbuf"管理 */
+    struct pbuf *flat = pbuf_alloc(PBUF_RAW, p->tot_len, PBUF_RAM);
+    if (!flat)
+        return 0;
+    if (pbuf_copy(flat, p) != ERR_OK) {
+        pbuf_free(flat);
+        return 0;
+    }
+
+    uint16_t tail = (uint16_t)((sk->raw_q_head + sk->raw_q_count) % KSOCK_RECV_QMAX);
+    sk->raw_q[tail] = flat;
+    sk->raw_q_src[tail] = addr ? ip4_addr_get_u32(addr) : 0;
+    sk->raw_q_count++;
+
+    pbuf_free(p); /* 吃掉：raw recv 返回 1 时由回调负责释放 */
+    ksock_unblock(sk);
+    ksock_notify_epoll((int)(sk - g_ksocks), EPOLLIN);
+    return 1;
+}
+
 /* ── public API ──────────────────────────────────────────────── */
 
 int ksock_create(int domain, int type, int protocol)
 {
-    (void)protocol;
     int rc = 0;
 
     if (domain != 2 /* AF_INET */)
@@ -378,6 +446,23 @@ int ksock_create(int domain, int type, int protocol)
             goto out;
         }
         udp_recv(sk->udp_pcb, ksock_udp_recv_cb, sk);
+    } else if (sock_type == KSOCK_SOCK_RAW) {
+        /*
+           raw socket：目前只支持 ICMP（ping 用）。限定协议也避免 SOCK_RAW +
+           IPPROTO_TCP/UDP 绕过 tcp/udp 的 pcb 管理。
+        */
+        if (protocol != KSOCK_IPPROTO_ICMP) {
+            rc = -93; /* EPROTONOSUPPORT */
+            goto out;
+        }
+        sk->proto = KSOCK_RAW;
+        sk->raw_pcb = raw_new((u8_t)protocol);
+        if (!sk->raw_pcb) {
+            sk->state = KSOCK_FREE;
+            rc = -105;
+            goto out;
+        }
+        raw_recv(sk->raw_pcb, ksock_raw_recv_cb, sk);
     } else {
         rc = -95; /* ENOTSUP */
         goto out;
@@ -409,6 +494,8 @@ int ksock_bind(int si, uint32_t addr, uint16_t port)
 
     if (sk->proto == KSOCK_TCP) {
         rc = tcp_bind(sk->tcp_pcb, &bind_addr, port);
+    } else if (sk->proto == KSOCK_RAW) {
+        rc = raw_bind(sk->raw_pcb, &bind_addr);
     } else {
         rc = udp_bind(sk->udp_pcb, &bind_addr, port);
     }
@@ -556,6 +643,14 @@ int ksock_connect(int si, uint32_t addr, uint16_t port)
             ksock_wait(sk);
 
         ret = sk->last_err ? sk->last_err : 0;
+    } else if (sk->proto == KSOCK_RAW) {
+        ip_addr_t dest;
+        ip_addr_set_ip4_u32(&dest, addr);
+        raw_connect(sk->raw_pcb, &dest);
+        sk->remote_addr = addr;
+        sk->remote_port = port;
+        sk->state = KSOCK_CONNECTED;
+        ret = 0;
     } else {
         ip_addr_t dest;
         ip_addr_set_ip4_u32(&dest, addr);
@@ -629,6 +724,12 @@ static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
         }
         tcp_output(sk->tcp_pcb);
         ret = (int)sent;
+    } else if (sk->proto == KSOCK_RAW) {
+        if (sk->state != KSOCK_CONNECTED) {
+            ret = -107; /* ENOTCONN */
+            goto out;
+        }
+        ret = ksock_sendto_locked(si, buf, len, flags, sk->remote_addr, sk->remote_port);
     } else {
         ret = ksock_sendto_locked(si, buf, len, flags, sk->remote_addr, sk->remote_port);
     }
@@ -729,6 +830,26 @@ static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, u
         goto out;
     }
 
+    if (sk->proto == KSOCK_RAW) {
+        struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)len, PBUF_RAM);
+        if (!p) {
+            ret = -105;
+            goto out;
+        }
+        if (pbuf_take(p, buf, (u16_t)len) != ERR_OK) {
+            pbuf_free(p);
+            ret = -105;
+            goto out;
+        }
+
+        ip_addr_t dest;
+        ip_addr_set_ip4_u32(&dest, addr);
+        err_t rc = raw_sendto(sk->raw_pcb, p, &dest);
+        pbuf_free(p);
+        ret = rc == ERR_OK ? (int)len : -105;
+        goto out;
+    }
+
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)len, PBUF_RAM);
     if (!p) {
         ret = -105;
@@ -767,6 +888,33 @@ static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint3
 
     if (sk->proto == KSOCK_TCP) {
         ret = ksock_recv_locked(si, buf, len, flags);
+        goto out;
+    }
+
+    if (sk->proto == KSOCK_RAW) {
+        while (sk->raw_q_count == 0) {
+            if (nonblock) {
+                ret = -11; /* EAGAIN */
+                goto out;
+            }
+            ksock_wait(sk);
+        }
+
+        struct pbuf *p = sk->raw_q[sk->raw_q_head];
+        uint32_t src = sk->raw_q_src[sk->raw_q_head];
+        sk->raw_q[sk->raw_q_head] = NULL;
+        sk->raw_q_head = (uint16_t)((sk->raw_q_head + 1) % KSOCK_RECV_QMAX);
+        sk->raw_q_count--;
+
+        uint16_t to_copy = (uint16_t)(len < p->tot_len ? len : p->tot_len);
+        uint16_t copied = pbuf_copy_partial(p, buf, to_copy, 0);
+        pbuf_free(p);
+
+        if (out_addr)
+            *out_addr = src;
+        if (out_port)
+            *out_port = 0;
+        ret = (int)copied;
         goto out;
     }
 
@@ -844,6 +992,17 @@ int ksock_close(int si)
         tcp_close(sk->tcp_pcb);
     } else if (sk->proto == KSOCK_UDP && sk->udp_pcb) {
         udp_remove(sk->udp_pcb);
+    } else if (sk->proto == KSOCK_RAW && sk->raw_pcb) {
+        raw_recv(sk->raw_pcb, NULL, NULL);
+        raw_remove(sk->raw_pcb);
+    }
+
+    /* free raw packet queue */
+    for (int i = 0; i < KSOCK_RECV_QMAX; i++) {
+        if (sk->raw_q[i]) {
+            pbuf_free(sk->raw_q[i]);
+            sk->raw_q[i] = NULL;
+        }
     }
 
     /* free recv queue */
@@ -913,6 +1072,17 @@ int ksock_setsockopt(int si, int level, int optname, const void *optval, uint32_
         goto out;
     }
 
+    if (sk->proto == KSOCK_RAW && level == KSOCK_IPPROTO_IP && optname == KSOCK_IP_TTL) {
+        if (!optval || optlen < sizeof(int)) {
+            ret = -22; /* EINVAL */
+            goto out;
+        }
+        if (sk->raw_pcb)
+            sk->raw_pcb->ttl = (u8_t)(*(const int *)optval);
+        ret = 0;
+        goto out;
+    }
+
     (void)level;
     (void)optname;
     (void)optval;
@@ -941,7 +1111,9 @@ int ksock_getsockopt(int si, int level, int optname, void *optval, uint32_t *opt
             /* Python ssl.py 用 getsockopt(SO_TYPE) 判断是不是流式 socket；
                原来这里一律返回 last_err=0，ssl 就报
                "only stream sockets are supported"，pip 的 HTTPS 全挂。 */
-            value = (sk->proto == KSOCK_UDP) ? 2 /* SOCK_DGRAM */ : 1 /* SOCK_STREAM */;
+            value = (sk->proto == KSOCK_UDP)   ? 2 /* SOCK_DGRAM */
+                    : (sk->proto == KSOCK_RAW) ? 3 /* SOCK_RAW */
+                                               : 1 /* SOCK_STREAM */;
         } else if (level == 1 /* SOL_SOCKET */ && optname == 4 /* SO_ERROR */) {
             value = sk->last_err ? -sk->last_err : 0;
             sk->last_err = 0;
@@ -1014,6 +1186,8 @@ bool ksock_poll_readable(int si)
         goto out;
     if (sk->state == KSOCK_LISTENING)
         ret = sk->accept_count > 0;
+    else if (sk->proto == KSOCK_RAW)
+        ret = sk->raw_q_count > 0;
     else
         ret = sk->recv_head != NULL || sk->recv_eof;
 

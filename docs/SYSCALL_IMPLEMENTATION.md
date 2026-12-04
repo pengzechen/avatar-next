@@ -14,13 +14,13 @@
 | 状态 | 数量 | 占比 |
 |------|------|------|
 | ✅ 相对完整 | **38** | 36% |
-| ⚠️ 不完整（能用，但缺选项/边界/错误语义） | **63** | 59% |
-| ❌ 桩（ENOSYS 或静默返回成功） | **5** | 5% |
+| ⚠️ 不完整（能用，但缺选项/边界/错误语义） | **65** | 61% |
+| ❌ 桩（ENOSYS 或静默返回成功） | **3** | 3% |
 | **合计** | **106** | 100% |
 
-5 个桩里 4 个明确返回 `ENOSYS`（`waitid`、`sendmsg`、`recvmsg`、
-`socketpair`）；只剩 `madvise` 一个是**静默成功型桩**，调用方会以为
-操作生效了。2026-11 的第四轮已经把原先 10 个静默桩（`mprotect`、
+3 个桩里 2 个明确返回 `ENOSYS`（`waitid`、`socketpair`）；只剩 `madvise`
+一个是**静默成功型桩**，调用方会以为操作生效了。`sendmsg/recvmsg` 已在
+2026-12 补上（iovec 聚合/散开 + 用户指针拷贝），musl 的 DNS 解析因此可用。2026-11 的第四轮已经把原先 10 个静默桩（`mprotect`、
 `nanosleep`、`getrlimit`/`setrlimit`/`prlimit64`、`umask`、`prctl`、
 `set_robust_list`、`getgroups`/`setgroups`）改成真实实现。
 
@@ -106,17 +106,20 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 `futex`（仅 `FUTEX_WAIT`/`FUTEX_WAKE`）、
 `prctl`（PDEATHSIG/DUMPABLE/NAME/NO_NEW_PRIVS 已实现；未实现选项返回 EINVAL）。
 
-**网络（13）**：`socket`, `bind`, `listen`, `accept`, `accept4`, `connect`,
-`getsockname`, `getpeername`, `sendto`, `recvfrom`, `setsockopt`, `getsockopt`,
-`shutdown`。全部只支持 AF_INET + TCP/UDP；sockaddr/缓冲区多数仍是裸用户指针；
+**网络（15）**：`socket`, `bind`, `listen`, `accept`, `accept4`, `connect`,
+`getsockname`, `getpeername`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg`,
+`setsockopt`, `getsockopt`, `shutdown`。只支持 AF_INET；`SOCK_STREAM`/`SOCK_DGRAM`
+之外新增 `SOCK_RAW + IPPROTO_ICMP`（ping）。`sendmsg/recvmsg` 支持 iovec 聚合/
+散开（≤16 个 iovec、单次 ≤256 KiB），`setsockopt/getsockopt` 的 optval 已改为
+先拷进内核再处理；`bind/getsockname/getpeername` 的 sockaddr 仍是裸用户指针；
 `socket()` 不处理 `SOCK_CLOEXEC`；`accept4()` 只处理 `SOCK_NONBLOCK`。
 
-### ❌ 桩（5）
+### ❌ 桩（3）
 
 | syscall | 当前行为 |
 |---|---|
 | `waitid` | `ENOSYS` |
-| `sendmsg` / `recvmsg` / `socketpair` | `ENOSYS` |
+| `socketpair` | `ENOSYS` |
 | `madvise` | 直接返回 0（建议不生效） |
 
 ## 四、裸号兼容项（不计入上面的 106）
@@ -182,8 +185,8 @@ Linux 用户程序不走这里，仅保留给早期裸机测试：
    `sendfile` 的 offset/文件位置逐条对齐 —— 都是 LTP 现成能测的。
 4. **时间**：`clock_gettime` 支持 MONOTONIC；`nanosleep` 已真睡眠但精度
    受 100Hz tick 限制。
-5. **网络**：要再往上做，先补 `sendmsg/recvmsg/socketpair` 和用户指针拷贝；
-   否则保持“仅 AF_INET”并在文档中明确。
+5. **网络**：`sendmsg/recvmsg` 已补；再往上做要先补 `socketpair`，并把
+   `bind/getsockname/getpeername` 的 sockaddr 改成经 `copy_*_user_bytes` 访问。
 
 ---
-**更新时间**: 2026-11-10
+**更新时间**: 2026-12-04

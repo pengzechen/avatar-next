@@ -17,6 +17,7 @@
 #include "klog.h"
 #include "string.h"
 #include "fs/vfs.h"
+#include "mm/kmalloc.h"
 
 /* Linux sockaddr_in layout */
 struct kernel_sockaddr_in {
@@ -281,6 +282,20 @@ void setsockopt_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
+    /* optval 是用户指针：先校验并拷进内核，ksock 里不再碰用户地址 */
+    uint8_t kbuf[64];
+    if (v && len > 0) {
+        if (len > sizeof(kbuf)) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+        if (copy_from_user_bytes(v, kbuf, len) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        v = kbuf;
+    }
+
     int rc = ksock_setsockopt(si, level, optname, v, len);
     regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
 }
@@ -299,8 +314,29 @@ void getsockopt_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    int rc = ksock_getsockopt(si, level, optname, v, len);
-    regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
+    uint32_t klen = 0;
+    if (len && copy_from_user_bytes(len, &klen, sizeof(klen)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+    if (klen > 64)
+        klen = 64;
+
+    uint8_t kbuf[64];
+    memset(kbuf, 0, sizeof(kbuf));
+    int rc = ksock_getsockopt(si, level, optname, kbuf, &klen);
+    if (rc < 0) {
+        regs[0] = (uint64_t)(int64_t)rc;
+        return;
+    }
+    if (v && len && klen > 0) {
+        uint32_t n = klen > sizeof(kbuf) ? (uint32_t)sizeof(kbuf) : klen;
+        if (copy_to_user_bytes(kbuf, v, n) < 0 || copy_to_user_bytes(&klen, len, sizeof(klen)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+    }
+    regs[0] = 0;
 }
 
 void getsockname_handler(uint64_t regs[6], task_t *current)
@@ -378,4 +414,185 @@ void shutdown_handler(uint64_t regs[6], task_t *current)
 
     int rc = ksock_shutdown(si, how);
     regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
+}
+
+/* ── sendmsg / recvmsg ─────────────────────────────────────────
+   musl 的 DNS 解析（getaddrinfo）走 sendto + poll + recvmsg；内核之前
+   把 sendmsg/recvmsg 一律 ENOSYS，所以 /etc/hosts 之外的域名都解析失败。
+   这里把 iovec 聚合成/散开成一整块内核缓冲，再复用 sendto/recvfrom 路径。
+*/
+#define SOCK_IOV_MAX 16
+#define SOCK_MSG_MAX (256U * 1024U)
+
+static int copy_iov_array(struct kernel_iovec *dst, uint64_t uiov, uint64_t iovcnt)
+{
+    if (iovcnt > SOCK_IOV_MAX)
+        return -EINVAL;
+    for (uint64_t i = 0; i < iovcnt; i++) {
+        const void *u = (const void *)(uintptr_t)(uiov + i * sizeof(struct kernel_iovec));
+        if (copy_from_user_bytes(u, &dst[i], sizeof(dst[i])) < 0)
+            return -EFAULT;
+        if (dst[i].iov_len > (1ULL << 31))
+            return -EINVAL;
+    }
+    return 0;
+}
+
+void sendmsg_handler(uint64_t regs[6], task_t *current)
+{
+    int fd = (int)regs[0];
+    int flags = (int)regs[2];
+    struct kernel_msghdr mh;
+
+    if (copy_from_user_bytes((const void *)regs[1], &mh, sizeof(mh)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    struct kernel_iovec iov[SOCK_IOV_MAX];
+    int rc = copy_iov_array(iov, mh.msg_iov, mh.msg_iovlen);
+    if (rc < 0) {
+        regs[0] = (uint64_t)(int64_t)rc;
+        return;
+    }
+
+    uint64_t total = 0;
+    for (uint64_t i = 0; i < mh.msg_iovlen; i++) {
+        total += iov[i].iov_len;
+        if (total > SOCK_MSG_MAX) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+    }
+
+    uint8_t *kbuf = kmalloc((size_t)(total ? total : 1));
+    if (!kbuf) {
+        regs[0] = (uint64_t)(int64_t)-ENOMEM;
+        return;
+    }
+
+    uint64_t off = 0;
+    for (uint64_t i = 0; i < mh.msg_iovlen; i++) {
+        if (iov[i].iov_len == 0)
+            continue;
+        if (copy_from_user_bytes((const void *)(uintptr_t)iov[i].iov_base, kbuf + off, iov[i].iov_len) < 0) {
+            kfree(kbuf);
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        off += iov[i].iov_len;
+    }
+
+    int si = get_sock_idx(current, fd);
+    if (si < 0) {
+        kfree(kbuf);
+        regs[0] = (uint64_t)(int64_t)-EBADF;
+        return;
+    }
+
+    if (mh.msg_name && mh.msg_namelen >= sizeof(struct kernel_sockaddr_in)) {
+        struct kernel_sockaddr_in dest;
+        if (copy_from_user_bytes((const void *)mh.msg_name, &dest, sizeof(dest)) < 0) {
+            kfree(kbuf);
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        rc = ksock_sendto(si, kbuf, total, flags, dest.sin_addr, ntohs_val(dest.sin_port));
+    } else {
+        rc = ksock_send(si, kbuf, total, flags);
+    }
+
+    kfree(kbuf);
+    regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : (uint64_t)rc;
+}
+
+void recvmsg_handler(uint64_t regs[6], task_t *current)
+{
+    int fd = (int)regs[0];
+    int flags = (int)regs[2];
+    struct kernel_msghdr mh;
+
+    if (copy_from_user_bytes((const void *)regs[1], &mh, sizeof(mh)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    struct kernel_iovec iov[SOCK_IOV_MAX];
+    int rc = copy_iov_array(iov, mh.msg_iov, mh.msg_iovlen);
+    if (rc < 0) {
+        regs[0] = (uint64_t)(int64_t)rc;
+        return;
+    }
+
+    uint64_t total = 0;
+    for (uint64_t i = 0; i < mh.msg_iovlen; i++) {
+        total += iov[i].iov_len;
+        if (total > SOCK_MSG_MAX) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+    }
+
+    uint8_t *kbuf = kmalloc((size_t)(total ? total : 1));
+    if (!kbuf) {
+        regs[0] = (uint64_t)(int64_t)-ENOMEM;
+        return;
+    }
+
+    int si = get_sock_idx(current, fd);
+    if (si < 0) {
+        kfree(kbuf);
+        regs[0] = (uint64_t)(int64_t)-EBADF;
+        return;
+    }
+
+    uint32_t src = 0;
+    uint16_t sport = 0;
+    rc = ksock_recvfrom(si, kbuf, total, flags, &src, &sport);
+    if (rc < 0) {
+        kfree(kbuf);
+        regs[0] = (uint64_t)(int64_t)rc;
+        return;
+    }
+
+    uint64_t off = 0;
+    uint32_t left = (uint32_t)rc;
+    for (uint64_t i = 0; i < mh.msg_iovlen && left > 0; i++) {
+        uint64_t n = iov[i].iov_len < left ? iov[i].iov_len : left;
+        if (n == 0)
+            continue;
+        if (copy_to_user_bytes(kbuf + off, (void *)(uintptr_t)iov[i].iov_base, n) < 0) {
+            kfree(kbuf);
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        off += n;
+        left -= (uint32_t)n;
+    }
+
+    if (mh.msg_name && mh.msg_namelen >= sizeof(struct kernel_sockaddr_in) && (src || sport)) {
+        struct kernel_sockaddr_in sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons_val(sport);
+        sa.sin_addr = src;
+        if (copy_to_user_bytes(&sa, (void *)mh.msg_name, sizeof(sa)) < 0) {
+            kfree(kbuf);
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        mh.msg_namelen = sizeof(sa);
+    } else {
+        mh.msg_namelen = 0;
+    }
+    mh.msg_flags = 0;
+    mh.msg_controllen = 0;
+    if (copy_to_user_bytes(&mh, (void *)regs[1], sizeof(mh)) < 0) {
+        kfree(kbuf);
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    kfree(kbuf);
+    regs[0] = (uint64_t)rc;
 }

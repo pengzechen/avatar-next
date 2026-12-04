@@ -326,8 +326,9 @@ if [ -n "${PYTHON_DEV_ROOTFS:-}" ]; then
     fi
     cp apps/python-demo/hello.py "$ROOTFS_STAGE/root/hello.py"
 
-    # pip 访问 PyPI：musl 的 getaddrinfo 目前走不通（内核 sendmsg/recvmsg
-    # 未实现），先用 /etc/hosts 固定 Fastly 的 anycast IP。时间由内核从
+    # pip 访问 PyPI：/etc/hosts 固定 Fastly 的 anycast IP。历史上 musl 的
+    # getaddrinfo 因内核 sendmsg/recvmsg 未实现而走不通；现在内核已补上，
+    # 但这里保留固定入口作为兜底（不依赖外部 DNS 的可用性）。时间由内核从
     # ext4 superblock 的 write_time 设置，TLS 证书校验正常，不需要
     # trusted-host / 关闭校验。
     mkdir -p "$ROOTFS_STAGE/etc"
@@ -354,6 +355,11 @@ fi
 
 # /etc/passwd: root 无密码；nobody 供 LTP getpwnam("nobody") 使用
 printf 'root::0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/tmp:/bin/sh\n' >"$ROOTFS_STAGE/etc/passwd"
+
+# /etc/resolv.conf：静态 IP 模型下 QEMU user-net 的 DNS 是网段第 3 个地址
+# （192.168.7.3），不是网关 .2。musl 的 getaddrinfo 会读这里。
+printf 'nameserver %s\n' "${DNS_SERVER:-192.168.7.3}" >"$ROOTFS_STAGE/etc/resolv.conf"
+echo "  [/etc/resolv.conf → DNS ${DNS_SERVER:-192.168.7.3}]"
 printf 'root:x:0:\nnogroup:x:65534:\n' >"$ROOTFS_STAGE/etc/group"
 echo "  [/etc/passwd + group created]"
 

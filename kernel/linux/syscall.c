@@ -1433,7 +1433,13 @@ void syscall_handler(trap_frame_t *frame)
         break;
 
     case LINUX_SYS_SENDMSG:
+        sendmsg_handler(regs, current);
+        break;
+
     case LINUX_SYS_RECVMSG:
+        recvmsg_handler(regs, current);
+        break;
+
     case LINUX_SYS_SOCKETPAIR:
         regs[0] = (uint64_t)(int64_t)-ENOSYS;
         break;

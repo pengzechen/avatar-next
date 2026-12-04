@@ -29,6 +29,7 @@ typedef enum {
 typedef enum {
     KSOCK_TCP = 0,
     KSOCK_UDP,
+    KSOCK_RAW,
 } ksock_proto_t;
 
 int ksock_create(int domain, int type, int protocol);

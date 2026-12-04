@@ -33,6 +33,30 @@ lwIP 是 `NO_SYS=1` 构建，raw API 不是线程安全的。内核用
 SMP=4 下修过的几个丢唤醒/丢 SIGCHLD 问题见
 [`docs/bugfix/SMP_SSH_LWIP_RACES.md`](bugfix/SMP_SSH_LWIP_RACES.md)。
 
+### DNS 与 ping（2026-12）
+
+- **DNS**：rootfs 的 `/etc/resolv.conf` 由 `tools/make_rootfs.sh` 生成，
+  默认 `nameserver 192.168.7.3`。这是 QEMU user-net 的虚拟 DNS 地址
+  （网段第 3 个地址），**不是**网关 `.2`。换网段时用
+  `make ... rootfs DNS_SERVER=<addr>` 覆盖。
+- 用户态解析走 musl 的 `getaddrinfo()` → `/etc/resolv.conf`，依赖内核的
+  `sendmsg/recvmsg`（2026-12 已实现）。`busybox nslookup baidu.com` 和
+  `ping baidu.com` 都能拿到地址。
+- **ping**：busybox 用 `socket(AF_INET, SOCK_RAW, IPPROTO_ICMP)`。内核
+  `ksocket` 用 lwIP raw API 实现：只放行 ICMP；收到的 packet 里
+  **echo request 仍交回 lwIP**（所以别人 ping 内核照常回），只把 echo reply
+  交给 socket。`recvfrom` 返回 **IP 头 + ICMP**，与 Linux raw socket 语义一致。
+- ⚠️ **外部地址能不能 ping 通还取决于宿主**。QEMU user-net（slirp）转发
+  ICMP echo 需要宿主允许非特权 ping socket（sysctl
+  `net.ipv4.ping_group_range` 覆盖 QEMU 进程的 gid），或者 QEMU 有
+  `CAP_NET_RAW`。否则 `ping 192.168.7.2`/`192.168.7.3`（slirp 自己的虚拟
+  地址）能回，ping 外网会超时 —— 这不是内核的问题。验证方法：
+
+  ```bash
+  cat /proc/sys/net/ipv4/ping_group_range   # 例如 "1 0" 表示禁用
+  sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+  ```
+
 ## 2. QEMU 主机侧：默认 user-net（slirp）
 
 `mk/toolchain.mk` 的默认 `QEMU_NET_FLAGS`：
