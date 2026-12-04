@@ -340,12 +340,9 @@ if [ -n "${PYTHON_DEV_ROOTFS:-}" ]; then
     # trusted-host / 关闭校验。
     mkdir -p "$ROOTFS_STAGE/etc"
     touch "$ROOTFS_STAGE/etc/hosts"
-    if ! grep -q 'pypi.org' "$ROOTFS_STAGE/etc/hosts" 2>/dev/null; then
-        cat >> "$ROOTFS_STAGE/etc/hosts" <<'HOSTS'
-151.101.0.223 pypi.org
-151.101.0.223 files.pythonhosted.org
-HOSTS
-    fi
+    # 只固定 TUNA。不要把 pypi.org / files.pythonhosted.org 钉到 Fastly 的
+    # anycast IP：该地址在部分网络下不可达或证书不匹配，pip 会报
+    # "[SSL] record layer failure"；pypi.org 需要时让它走正常 DNS。
     if ! grep -q 'pypi.tuna.tsinghua.edu.cn' "$ROOTFS_STAGE/etc/hosts" 2>/dev/null; then
         echo '101.6.15.130 pypi.tuna.tsinghua.edu.cn' >> "$ROOTFS_STAGE/etc/hosts"
     fi
@@ -354,8 +351,7 @@ HOSTS
     cat > "$ROOTFS_STAGE/etc/pip.conf" <<'PIPCONF'
 [global]
 index-url = https://pypi.tuna.tsinghua.edu.cn/simple
-# 不走 pypi.org 的版本自检：那条路会连 /etc/hosts 里写死的 Fastly IP，
-# 一旦该 anycast 地址在当前网络不可达，pip 启动就要等 TCP 超时。
+# 不走 pypi.org 的版本自检：pypi.org 可能不可达，pip 启动会先等 TCP 超时。
 disable-pip-version-check = true
 timeout = 60
 PIPCONF

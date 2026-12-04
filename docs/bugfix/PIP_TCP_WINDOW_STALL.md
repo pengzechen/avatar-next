@@ -109,6 +109,27 @@ while (sk->recv_head) {
 验证：guest 连续下载 35 个 requests wheel，每个 0.3–0.6s；修复前第 2/3 个
 就 20s 超时。
 
+## 追加 2：消费后不摘 pbuf 链，u16 长度回绕
+
+修完窗口记账后，`numpy` 这类**大 wheel** 又暴露了一个问题：
+
+```
+Downloading numpy-2.5.5-...whl (17.1 MB)
+[SSL] record layer failure (_ssl.c:2580)
+```
+
+裸 TLS 下载 numpy 的索引页（1.36 MB）也会在 5 MB 左右报同样的 SSL 错误。
+原因在 `ksock_recv_locked()`：数据 copy 给用户后只推进 `recv_offset`，
+却把已经消费的 pbuf 继续挂在 `recv_head` 上；应用每次 read 都
+`tcp_recved()` 开窗，链就越长，而 `pbuf->tot_len` / `recv_offset` 是 **u16**。
+几十 KB 后回绕，TLS 读到的 record 头就是坏的。
+
+修复：每次 copy 后把已完整消费的前缀 pbuf 从链上摘掉并 `pbuf_free()`，
+`recv_offset` 相应减少；链里只保留“应用还没读走”的数据。
+
+验证：裸 TLS 下载 17.1 MB numpy wheel，4.67s 完成；`pip install
+--no-cache-dir numpy` 17.1 MB / 1.6 MB/s / 22s，RC=0。
+
 ## 结果
 
 x86_64 QEMU/KVM，全新 rootfs：

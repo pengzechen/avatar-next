@@ -843,6 +843,29 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
         if (copied && sk->tcp_pcb)
             tcp_recved(sk->tcp_pcb, copied);
 
+        /*
+           把已经 copy 给用户的前缀 pbuf 从链上摘掉。
+
+           不能等整条链读完再 pbuf_free(recv_head)：应用每次 read 都
+           tcp_recved() 开窗，但旧 pbuf 一直挂在 recv_head 上，链的
+           tot_len/recv_offset 是 u16 —— 大文件（numpy wheel 几 MB）下
+           几十 KB 后就会回绕，TLS 看到的就是 record layer failure。
+           这里每消费掉一个完整 pbuf 就摘链释放，链长始终只包含"还没被
+           应用读走"的数据，窗口和内存都跟应用消费对齐。
+        */
+        while (sk->recv_head && sk->recv_offset >= sk->recv_head->len) {
+            struct pbuf *old = sk->recv_head;
+            sk->recv_head = old->next;
+            sk->recv_offset = (uint16_t)(sk->recv_offset - old->len);
+            old->next = NULL;
+            pbuf_free(old);
+        }
+        if (!sk->recv_head) {
+            sk->recv_tail = NULL;
+            sk->recv_count = 0;
+            sk->recv_offset = 0;
+        }
+
         /* DEBUG: 显示读取的字节 (仅对1字节读取打印前32次) */
         {
             static int dbg_cnt = 0;
@@ -854,14 +877,6 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
             }
         }
 
-        if (sk->recv_offset >= sk->recv_head->tot_len) {
-            struct pbuf *old = sk->recv_head;
-            sk->recv_head = NULL;
-            sk->recv_tail = NULL;
-            sk->recv_count = 0;
-            sk->recv_offset = 0;
-            pbuf_free(old);
-        }
         ret = (int)copied;
     } else {
         uint32_t dummy_addr;
