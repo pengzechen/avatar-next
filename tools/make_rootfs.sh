@@ -375,10 +375,10 @@ echo "  [/etc/passwd + group created]"
 
 # 用 staging 目录直接构建 ext4 镜像，无需挂载
 if [ "$ROOTFS_MBR" = "1" ]; then
-    "$SCRIPT_DIR/make_mbr_image.sh" "$ROOTFS_STAGE" "$ROOTFS_IMG" "$ROOTFS_SIZE_MB" "$FAT_PART_MB"
+    ROOTFS_BLOCK_SIZE="${ROOTFS_BLOCK_SIZE:-1024}" "$SCRIPT_DIR/make_mbr_image.sh" "$ROOTFS_STAGE" "$ROOTFS_IMG" "$ROOTFS_SIZE_MB" "$FAT_PART_MB"
 else
     dd if=/dev/zero of="$ROOTFS_IMG" bs=1M count="$ROOTFS_SIZE_MB" status=none
-    mkfs.ext4 -q -b 1024 -L "avatarfs" -d "$ROOTFS_STAGE" "$ROOTFS_IMG"
+    mkfs.ext4 -q -b "${ROOTFS_BLOCK_SIZE:-1024}" -L "avatarfs" -d "$ROOTFS_STAGE" "$ROOTFS_IMG"
 fi
 rm -rf "$ROOTFS_STAGE"
 echo "Rootfs ready: $ROOTFS_IMG"

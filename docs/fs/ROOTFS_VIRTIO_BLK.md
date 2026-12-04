@@ -59,6 +59,31 @@ make --version
 cd /root/demo && make && ./hello && ./hello++
 ```
 
+## 性能：4 KiB 块 + QEMU cache=unsafe
+
+旧的 virtio 镜像用 ext4 **1 KiB 块**，QEMU 默认 `cache=writeback`；每个 1 KiB
+脏页一次 virtio 请求，且 host 每次写约 3ms，`pip install pandas` 会到 300s。
+现在：
+
+- `ROOTFS=virtio` 默认 `ROOTFS_BLOCK_SIZE=4096`（ext4 4 KiB 块，一次请求
+  覆盖 8 个 512B sector）；
+- `QEMU_ROOTFS_CACHE` 默认 `unsafe`，跳过 host 每次写入同步；
+- 仍保留 ext4 journal，正常 guest 关机/重启可用；`unsafe` 只影响 **host
+  掉电**时的最近写入，开发镜像可以接受。要更强持久性：
+  `QEMU_ROOTFS_CACHE=writeback`（会慢很多）。
+
+实测 x86_64、2 GiB 镜像（4 KiB 块，GCC+Python）：
+
+| 操作 | 时间 |
+|---|---|
+| 写 8 MiB | < 1s |
+| 写 200 MiB | 10.7s（约 18.7 MiB/s） |
+| 读 200 MiB | 0.26s（约 770 MiB/s） |
+| `pip install pandas` | 约 160s（含 30MB 下载/解包；旧配置 307s） |
+
+镜像几何（容量/块大小）变化会通过 `.rootfs-size-<arch>` 时间戳自动触发
+rootfs 重建。
+
 ## 内核实现
 
 - `driver/blk/virtio_blk.c`：MMIO transport、一个 virtqueue、同步

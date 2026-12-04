@@ -29,6 +29,17 @@ ifneq ($(ROOTFS_IMG_MB),$(ROOTFS_SIZE_MB))
 $(error ROOTFS_IMG_MB=$(ROOTFS_IMG_MB) requires ROOTFS=virtio (ramfs loader only has ROOTFS_SIZE_MB=$(ROOTFS_SIZE_MB) MiB of RAM))
 endif
 endif
+# ext4 逻辑块大小。virtio 默认 4 KiB：lwext4 每个脏页就是一次 bwrite，
+# 1 KiB 块在 QEMU 下会产生大量小 virtio 请求；4 KiB 把请求数降 4 倍。
+# ramfs 保持 1 KiB（和既有镜像/test_imgs 一致）。可命令行覆盖。
+ifeq ($(ROOTFS),virtio)
+ROOTFS_BLOCK_SIZE ?= 4096
+else
+ROOTFS_BLOCK_SIZE ?= 1024
+endif
+ifeq ($(filter $(ROOTFS_BLOCK_SIZE),1024 2048 4096),)
+$(error Invalid ROOTFS_BLOCK_SIZE '$(ROOTFS_BLOCK_SIZE)'. Use 1024, 2048 or 4096)
+endif
 ROOTFS_SIZE_STAMP := $(BUILD_DIR)/.rootfs-size-$(ARCH)$(if $(filter 1,$(ROOTFS_MBR)),-mbr,)
 
 # rootfs 的 /etc/resolv.conf。QEMU user-net（slirp）的虚拟 nameserver 默认是
@@ -217,7 +228,11 @@ $(GUEST_GIC_STAMP):
 # ROOTFS_SIZE_MB / ROOTFS_PHYS_ADDR 来自自动生成的 $(PLATFORM_MK)
 ifeq ($(ROOTFS),virtio)
 # virtio-blk：镜像不再预加载到 RAM，由 QEMU 作为块设备挂给 guest。
-QEMU_ROOTFS_FLAGS = -drive file=$(ROOTFS_IMG),if=none,id=rootfs,format=raw -device virtio-blk-device,drive=rootfs
+# cache=unsafe 跳过每次 host write 的同步（qemu 默认 writeback 在
+# 这条 virtio-mmio + aio=threads 路径上每次 1KiB 写入约 3ms，是 300s
+# 装 pandas 的主因）。这是开发/测试镜像；host 掉电可能丢最近写入。
+QEMU_ROOTFS_CACHE ?= unsafe
+QEMU_ROOTFS_FLAGS = -drive file=$(ROOTFS_IMG),if=none,id=rootfs,format=raw,cache=$(QEMU_ROOTFS_CACHE) -device virtio-blk-device,drive=rootfs
 else
 QEMU_ROOTFS_FLAGS = -device loader,file=$(ROOTFS_IMG),addr=$(ROOTFS_PHYS_ADDR),force-raw=on
 endif
@@ -231,14 +246,15 @@ FORCE:
 
 $(ROOTFS_SIZE_STAMP): FORCE
 	@mkdir -p $(BUILD_DIR)
-	@if [ "$$(cat $@ 2>/dev/null)" != "$(ROOTFS_IMG_MB)" ]; then \
-		printf '%s\n' "$(ROOTFS_IMG_MB)" > $@; \
+	@if [ "$$(cat $@ 2>/dev/null)" != "$(ROOTFS_IMG_MB) $(ROOTFS_BLOCK_SIZE)" ]; then \
+		printf '%s\n' "$(ROOTFS_IMG_MB) $(ROOTFS_BLOCK_SIZE)" > $@; \
 	fi
 
 $(ROOTFS_IMG): $(ROOTFS_SIZE_STAMP) $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(GCC_DEV_STAMP) $(PYTHON_DEV_STAMP) $(wildcard apps/gcc-demo/*) $(wildcard apps/python-demo/*) $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(AI_TEST_BIN) $(TCM_PROBE_BIN) $(IME_PROBE_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
 	@ARCH="$(ARCH)" \
 	 ROOTFS_STAGE="$(ROOTFS_STAGE)" \
 	 ROOTFS_SIZE_MB="$(ROOTFS_IMG_MB)" \
+	 ROOTFS_BLOCK_SIZE="$(ROOTFS_BLOCK_SIZE)" \
 	 ROOTFS_MBR="$(ROOTFS_MBR)" \
 	 FAT_PART_MB="$(FAT_PART_MB)" \
 	 FAT_MOUNT_POINT="$(FAT_MOUNT_POINT)" \

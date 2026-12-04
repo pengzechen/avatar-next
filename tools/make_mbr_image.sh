@@ -56,7 +56,7 @@ mcopy -i "$FATIMG" -o "$SEED/hello.txt" "$SEED/boot.cmd" ::/
 
 # ── p2: ext4 ─────────────────────────────────────────────────────────────
 dd if=/dev/zero of="$EXT4IMG" bs=1M count="$EXT4_MB" status=none
-mkfs.ext4 -q -b 1024 -L "avatarfs" -d "$STAGE" "$EXT4IMG"
+mkfs.ext4 -q -b "${ROOTFS_BLOCK_SIZE:-1024}" -L "avatarfs" -d "$STAGE" "$EXT4IMG"
 
 # ── 磁盘 + MBR ───────────────────────────────────────────────────────────
 dd if=/dev/zero of="$OUT" bs=1M count="$TOTAL_MB" status=none
