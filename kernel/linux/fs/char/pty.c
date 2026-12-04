@@ -14,6 +14,7 @@
 #include "linux/fs/fd/fd_pool.h"
 #include "linux/io/epoll.h"
 #include "linux/syscall_internal.h"
+#include "linux/signal.h"
 #include "task/task.h"
 #include "klog.h"
 #include "string.h"
@@ -101,6 +102,13 @@ int pty_alloc_master(task_t *task)
     p->c_iflag = 0x0500; /* ICRNL|IXON */
     p->c_oflag = 0x0005; /* OPOST|ONLCR */
     p->c_cflag = 0x00BF; /* CS8|CREAD|HUPCL|B38400 */
+    /* c_cc 默认值：VINTR/SIGINT 的信号产生依赖它（index 见 Linux asm-generic） */
+    p->c_cc[0] = 0x03;  /* VINTR  = Ctrl+C */
+    p->c_cc[1] = 0x1c;  /* VQUIT  = Ctrl+\ */
+    p->c_cc[2] = 0x7f;  /* VERASE */
+    p->c_cc[3] = 0x15;  /* VKILL  = Ctrl+U */
+    p->c_cc[4] = 0x04;  /* VEOF   = Ctrl+D */
+    p->c_cc[10] = 0x1a; /* VSUSP  = Ctrl+Z */
 
     vfs_file_t *vf = NULL;
     if (vfs_create_pty_file(pi, true, 0, "/dev/ptmx", &vf) != 0) {
@@ -169,6 +177,8 @@ int pty_open_slave(task_t *task, int pty_idx)
 
     p->slave_open = true;
     p->slave_refcnt++;
+    if (task)
+        p->slave_pgid = task->pgid;
     return fd;
 }
 
@@ -198,6 +208,13 @@ int pty_master_read(int pty_idx, void *buf, size_t count, bool nonblock)
     return (int)n;
 }
 
+static void pty_signal_fg(pty_pair_t *p, int sig)
+{
+    uint32_t pg = p->fg_pgid ? p->fg_pgid : p->slave_pgid;
+    if (pg)
+        task_send_signal_to_pgid(pg, sig);
+}
+
 int pty_master_write(int pty_idx, const void *buf, size_t count, bool nonblock)
 {
     if (pty_idx < 0 || pty_idx >= PTY_MAX)
@@ -206,11 +223,39 @@ int pty_master_write(int pty_idx, const void *buf, size_t count, bool nonblock)
 
     const uint8_t *src = (const uint8_t *)buf;
     bool icrnl = (p->c_iflag & 0x0100) != 0;
+    bool isig = (p->c_lflag & 0x0001) != 0; /* ISIG */
+    uint8_t vintr = p->c_cc[0] ? p->c_cc[0] : 0x03;
+    uint8_t vquit = p->c_cc[1];
+    uint8_t vsusp = p->c_cc[10];
     size_t total = 0;
 
     while (total < count) {
         while (total < count && p->m2s.count < PTY_BUF_SIZE) {
             uint8_t c = src[total];
+
+            /*
+               SSH/PTY 的 Ctrl+C 走 master→slave 方向；内核必须像串口 tty 一样
+               把它翻译成前台进程组的 SIGINT，而不是当成普通字节交给 ping 的
+               read()（否则 ping 永远读不到 0x03，Ctrl+C 看起来毫无反应）。
+            */
+            if (isig) {
+                if (c == vintr) {
+                    pty_signal_fg(p, SIGINT);
+                    total++;
+                    continue;
+                }
+                if (vquit && c == vquit) {
+                    pty_signal_fg(p, SIGQUIT);
+                    total++;
+                    continue;
+                }
+                if (vsusp && c == vsusp) {
+                    pty_signal_fg(p, SIGTSTP);
+                    total++;
+                    continue;
+                }
+            }
+
             if (icrnl && c == '\r')
                 c = '\n';
             p->m2s.buf[p->m2s.wr % PTY_BUF_SIZE] = c;

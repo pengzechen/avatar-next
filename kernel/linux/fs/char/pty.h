@@ -30,6 +30,7 @@ typedef struct {
     int master_refcnt;
 
     uint32_t fg_pgid;
+    uint32_t slave_pgid; /* 打开 slave 的任务的 pgrp，fg_pgid 未设置时兜底 */
 
     pty_ring_t m2s; /* master write → slave read */
     pty_ring_t s2m; /* slave write → master read */
