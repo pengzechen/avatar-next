@@ -332,6 +332,12 @@ if [ -n "${PYTHON_DEV_ROOTFS:-}" ]; then
         cp -a "$PYTHON_DEV_ROOTFS/etc/ssl" "$ROOTFS_STAGE/etc/"
     fi
     cp apps/python-demo/hello.py "$ROOTFS_STAGE/root/hello.py"
+    if [ -f apps/python-demo/flask_app.py ]; then
+        cp apps/python-demo/flask_app.py "$ROOTFS_STAGE/root/flask_app.py"
+        cp apps/python-demo/daemonize.py "$ROOTFS_STAGE/root/daemonize.py"
+        chmod +x "$ROOTFS_STAGE/root/daemonize.py"
+        echo "  [Flask demo installed → /root/flask_app.py]"
+    fi
 
     # pip 访问 PyPI：/etc/hosts 固定 Fastly 的 anycast IP。历史上 musl 的
     # getaddrinfo 因内核 sendmsg/recvmsg 未实现而走不通；现在内核已补上，
