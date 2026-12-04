@@ -1,6 +1,6 @@
 # kernel — C API
 
-[← 返回总览](index.md) · 1009 个函数 · 说明覆盖率 84.4%
+[← 返回总览](index.md) · 972 个函数 · 说明覆盖率 82.6%
 
 <a id="mod-kernel-debug-backtrace.c"></a>
 
@@ -914,7 +914,7 @@ void proc_ids_handler(uint64_t syscall_num, uint64_t regs[6], task_t *current)
 
 ## kernel/linux/core/proc_lifecycle.c — 进程/线程生命周期 syscall
 
-`kernel/linux/core/proc_lifecycle.c` · 8 个函数 · 8 个有说明 · 892 行
+`kernel/linux/core/proc_lifecycle.c` · 9 个函数 · 9 个有说明 · 981 行
 
 从 kernel/linux/syscall.c 抽出, 覆盖：
 exit / exit_group        → sys_exit() + exit_handler()
@@ -924,7 +924,7 @@ wait4 / waitid           → wait_handler()
 
 sys_exit / sys_execve 在 syscall.h 中已有 public 声明。
 
-<a id="fn-kernel-linux-core-proc_lifecycle.c-155"></a>
+<a id="fn-kernel-linux-core-proc_lifecycle.c-156"></a>
 
 ### `sys_exit`
 
@@ -939,41 +939,41 @@ void sys_exit(int status)
 <details>
 <summary>函数内备注（7 条）</summary>
 
-**第 163 行**
+**第 164 行**
 
 > CLONE_CHILD_CLEARTID: 清零 tid 并唤醒 pthread_join 等待者
 
-**第 169 行**
+**第 170 行**
 
 > CLONE_VM/CLONE_FILES threads share fd objects with the process.
 
-**第 172 行**
+**第 173 行**
 
 > 摘表项要原子：进程退出时可能还有别的线程在 close 同一个 fd,
 > 两边都拿到同一个 idx 就会把同一个槽归还两次。
 
-**第 183 行**
+**第 184 行**
 
 > prctl(PR_SET_PDEATHSIG)：父进程退出时给仍然存活的子进程投递信号。
 > Linux 的语义是&quot;父线程死亡&quot;，所以 is_thread 的父任务退出也要发。
 
-**第 199 行**
+**第 200 行**
 
 > 被阻塞的子进程要能醒来看见信号（默认动作通常是终止）
 
-**第 204 行**
+**第 205 行**
 
 > 在退出前计算 utime： wall_time − stime
 
-**第 219 行**
+**第 220 行**
 
 > 不应该到达这里
 
 </details>
 
-**位置**：`kernel/linux/core/proc_lifecycle.c:155`
+**位置**：`kernel/linux/core/proc_lifecycle.c:156`
 
-<a id="fn-kernel-linux-core-proc_lifecycle.c-224"></a>
+<a id="fn-kernel-linux-core-proc_lifecycle.c-225"></a>
 
 ### `exit_handler`
 
@@ -985,9 +985,9 @@ void exit_handler(uint64_t regs[6])
 
 把 regs[0] 当作退出状态调用 sys_exit。
 
-**位置**：`kernel/linux/core/proc_lifecycle.c:224`
+**位置**：`kernel/linux/core/proc_lifecycle.c:225`
 
-<a id="fn-kernel-linux-core-proc_lifecycle.c-229"></a>
+<a id="fn-kernel-linux-core-proc_lifecycle.c-230"></a>
 
 ### `exit_group_handler`
 
@@ -1002,7 +1002,7 @@ void exit_group_handler(uint64_t regs[6])
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 245 行**
+**第 246 行**
 
 > 不能直接写 state = DEAD 再 sched_dequeue：兄弟线程可能正在
 > 自己的 sched_schedule() 里，DEAD 会被覆盖回 RUNNING（LTP
@@ -1011,9 +1011,9 @@ void exit_group_handler(uint64_t regs[6])
 
 </details>
 
-**位置**：`kernel/linux/core/proc_lifecycle.c:229`
+**位置**：`kernel/linux/core/proc_lifecycle.c:230`
 
-<a id="fn-kernel-linux-core-proc_lifecycle.c-261"></a>
+<a id="fn-kernel-linux-core-proc_lifecycle.c-262"></a>
 
 ### `sys_execve`
 
@@ -1028,24 +1028,24 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
 <details>
 <summary>函数内备注（5 条）</summary>
 
-**第 270 行**
+**第 271 行**
 
 > execve 现在原地替换映像: fd 表保留, 只有 FD_CLOEXEC 项由
 > task_execve 关闭(Linux 语义)。连接 socket、控制台等不受影响。
 
-**第 274 行**
+**第 275 行**
 
 > 从 userspace 复制 argv(按 CPU 取行, 理由见 g_exec_arg_store 的注释)
 
-**第 304 行**
+**第 305 行**
 
 > envp 也必须从用户空间拷进来；以前直接传 NULL，子进程拿不到任何环境变量
 
-**第 329 行**
+**第 330 行**
 
 > 将相对路径转为绝对路径
 
-**第 333 行**
+**第 334 行**
 
 > 成功时当前进程已被原地替换成新程序(PID 不变), 返回 0;
 > 调用方的 syscall 返回路径会把控制权交给新入口。
@@ -1053,9 +1053,9 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
 
 </details>
 
-**位置**：`kernel/linux/core/proc_lifecycle.c:261`
+**位置**：`kernel/linux/core/proc_lifecycle.c:262`
 
-<a id="fn-kernel-linux-core-proc_lifecycle.c-342"></a>
+<a id="fn-kernel-linux-core-proc_lifecycle.c-343"></a>
 
 ### `execve_handler`
 
@@ -1067,9 +1067,52 @@ void execve_handler(uint64_t regs[6], trap_frame_t *frame)
 
 取出路径、argv、envp 参数调用 sys_execve，并把返回值写回 regs[0]。
 
-**位置**：`kernel/linux/core/proc_lifecycle.c:342`
+**位置**：`kernel/linux/core/proc_lifecycle.c:343`
 
-<a id="fn-kernel-linux-core-proc_lifecycle.c-354"></a>
+<a id="fn-kernel-linux-core-proc_lifecycle.c-371"></a>
+
+### `execveat_handler`
+
+```c
+void execveat_handler(uint64_t regs[6], trap_frame_t *frame)
+```
+
+execveat(dirfd, pathname, argv, envp, flags)
+
+aarch64/riscv64 上是 syscall 281，x86_64 上是 322。musl 的 fexecve()
+就是 execveat(fd, "", argv, envp, AT_EMPTY_PATH)；dropbear 的 session
+子进程靠它 re-exec 自己。内核以前没有这个入口，于是：
+
+[ERROR] Unknown syscall: 281
+[WARN]  Failed to open '/proc/self/fd/4': 2
+fexecve failed, disabling re-exec: Bad file descriptor
+
+musl 在 execveat 返回 ENOSYS 后会退到 /proc/self/fd/N，而我们的 procfs
+不提供 fd 链接，所以第二次也失败。这里直接支持两种形式：
+
+- AT_EMPTY_PATH：从 dirfd 对应的 vfs_file->path 取路径（dropbear 走这条）；
+- 普通 execveat：用 resolve_path_at() 解析 dirfd + 相对/绝对路径。
+
+解析出的绝对路径直接交给 sys_execve()；它内部还会 resolve 一次，但
+abs_path 以 '/' 开头，等价于原样使用。真正执行仍复用现有的 ELF 加载路径。
+
+<details>
+<summary>函数内备注（2 条）</summary>
+
+**第 390 行**
+
+> Linux 要求 pathname 为空串。必须经 copy_from_user_bytes 探测 ——
+> 用户传个非法指针时，裸读 pathname[0] 会让内核 #PF。
+
+**第 411 行**
+
+> FAT 上不能执行 ELF；其它类型也不是可执行文件。
+
+</details>
+
+**位置**：`kernel/linux/core/proc_lifecycle.c:371`
+
+<a id="fn-kernel-linux-core-proc_lifecycle.c-436"></a>
 
 ### `clone_handler`
 
@@ -1082,7 +1125,7 @@ clone (fork + thread)
 <details>
 <summary>函数内备注（17 条）</summary>
 
-**第 362 行**
+**第 444 行**
 
 > 分配子任务槽。走和 task_create 同一条路(task_alloc_slot)——
 > 以前这里内联抄了一份自己的认领循环, 三个问题：
@@ -1094,39 +1137,39 @@ clone (fork + thread)
 > waitpid 于是拿到 ECHILD(实测 SMP=4 下约 72%)。
 > task_alloc_slot 内部已经处理了这三条。
 
-**第 391 行（行尾）**
+**第 473 行（行尾）**
 
 > fork/线程继承调度策略
 
-**第 393 行（行尾）**
+**第 475 行（行尾）**
 
 > rt_mutex 继承优先级不跨 fork 复制
 
-**第 419 行**
+**第 501 行**
 
 > 信号处置继承：真正的线程组(CLONE_THREAD + CLONE_VM)共享
 > signal_struct，fork/vfork 复制一份。放在分支之前做，失败时
 > 子任务还没分配页表，回收只需要释放槽位。
 
-**第 440 行**
+**第 522 行**
 
 > ── 共享地址空间路径：pthread 才是同一 thread group, vfork 仍是子进程。 ──
 > task_alloc_slot 给每个任务分了一份空 mm；线程组改成共享父任务的
 > 那一份（引用计数 +1），fork 路径则继续用自己那份新 mm。
 
-**第 494 行**
+**第 576 行**
 
 > ── fork 路径 ──
 
-**第 498 行（行尾）**
+**第 580 行（行尾）**
 
 > signal/files/fs/mm 都还没发布
 
-**第 507 行**
+**第 589 行**
 
 > 子进程 PGD 同样需要架构要求的内核映射。
 
-**第 559 行**
+**第 641 行**
 
 > mmap 区从本进程真实的基址扫起, 不是写死的 USER_MMAP_BASE_EXEC。
 > PIE 进程的基址是 0x50000000, 用 0x30000000 当起点会逐页空扫
@@ -1135,7 +1178,7 @@ clone (fork + thread)
 > 回退下限也是 mmap_base(见 mmap.c), 所以 [mmap_base, mmap_next)
 > 必然覆盖该进程全部的 mmap 映射。
 
-**第 572 行**
+**第 654 行**
 
 > 动态链接器(ld-musl)那一带必须单独复制。
 
@@ -1158,7 +1201,7 @@ clone (fork + thread)
 > 空洞, 每个 fork 白扫 65536 页 —— 正是 mmap_base 那条注释里抱怨过的
 > 那种浪费。interp_end 只覆盖真正映射过的部分(ld-musl 约几十页)。
 
-**第 598 行**
+**第 680 行**
 
 > x86_64 的信号返回蹦床页, 必须单独补一页。
 
@@ -1181,26 +1224,26 @@ clone (fork + thread)
 > 宏内部对未映射页有 `src_pa == 0 → continue` 的保护, 父进程若也没有
 > 这一页(例如父进程自己就是修复前 fork 出来的), 这里是安全的空操作。
 
-**第 629 行**
+**第 711 行**
 
 > 不能只 free 根页表：mm_vm_map_pages 已经建好的中间页表,
 > 已复制的私有页, 已 ref 的共享页(NOFREE)都挂在树上。
 > vm_destroy_user_process() 会整棵回收, 并按 KEEP/NOFREE
 > 的规则处理 leaf。
 
-**第 650 行**
+**第 732 行**
 
 > 上面已按 [USER_INTERP_BASE, interp_end) 复制过, 子进程同样要记住
 
-**第 664 行**
+**第 746 行**
 
 > 深拷贝 fd_table
 
-**第 706 行**
+**第 788 行**
 
 > 信号继承（signal_struct 已在进入分支前共享/复制）
 
-**第 714 行**
+**第 796 行**
 
 > Linux fork 的进程属性继承：
 > - umask / 附加组 / rlimits / CPU 亲和性：继承
@@ -1208,15 +1251,15 @@ clone (fork + thread)
 > - set_robust_list：不继承
 > - nanosleep 状态：清零
 
-**第 748 行**
+**第 837 行**
 
 > 父进程返回子进程 PID
 
 </details>
 
-**位置**：`kernel/linux/core/proc_lifecycle.c:354`
+**位置**：`kernel/linux/core/proc_lifecycle.c:436`
 
-<a id="fn-kernel-linux-core-proc_lifecycle.c-765"></a>
+<a id="fn-kernel-linux-core-proc_lifecycle.c-854"></a>
 
 ### `wait_write_result`
 
@@ -1235,15 +1278,15 @@ ustatus / urusage 是用户给的指针(可为 NULL)。必须走 copy_to_user_by
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 774 行（行尾）**
+**第 863 行（行尾）**
 
 > sizeof(struct rusage) == 144
 
 </details>
 
-**位置**：`kernel/linux/core/proc_lifecycle.c:765`
+**位置**：`kernel/linux/core/proc_lifecycle.c:854`
 
-<a id="fn-kernel-linux-core-proc_lifecycle.c-787"></a>
+<a id="fn-kernel-linux-core-proc_lifecycle.c-876"></a>
 
 ### `wait_handler`
 
@@ -1258,25 +1301,25 @@ void wait_handler(uint64_t regs[6], task_t *me)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 797 行**
+**第 886 行**
 
 > 先判断是否存在匹配的子进程
 
-**第 819 行**
+**第 908 行**
 
 > 查找已退出的子进程
 
-**第 849 行**
+**第 938 行**
 
 > 无已退出的子进程
 
-**第 856 行**
+**第 945 行**
 
 > 阻塞等待
 
 </details>
 
-**位置**：`kernel/linux/core/proc_lifecycle.c:787`
+**位置**：`kernel/linux/core/proc_lifecycle.c:876`
 
 <a id="mod-kernel-linux-core-resource.c"></a>
 
@@ -2352,7 +2395,7 @@ static int load_from_file_depth(const char *pathname, char **argv, char **envp, 
 
 ## kernel/linux/exec/exec.c — execve 进程执行语义(Linux 风格: 原地替换映像)
 
-`kernel/linux/exec/exec.c` · 6 个函数 · 5 个有说明 · 543 行
+`kernel/linux/exec/exec.c` · 6 个函数 · 5 个有说明 · 567 行
 
 职责：
 1. 新用户页表初始化(PGD 分配 + 内核映射复制)
@@ -2397,7 +2440,7 @@ argc
 <- new sp
 
 <details>
-<summary>函数内备注（9 条）</summary>
+<summary>函数内备注（12 条）</summary>
 
 **第 87 行（行尾）**
 
@@ -2411,27 +2454,43 @@ argc
 
 > AT_RANDOM
 
-**第 159 行（行尾）**
+**第 159 行**
+
+> AT_HWCAP：Linux RISC-V 把 ISA 字符串的每个字母映射成一位
+> (1 &lt;&lt; (letter - &#x27;A&#x27;))。ncnn 的 cpu_support_riscv_v() 用
+> HWCAP 的 V/F 位判断要不要走 RVV 内核；没有这一项时
+> cpu_riscv_vlenb() 返回 0，卷积内核会用 packn=0 越界。
+> 这里至少给出 i/m/a/f/d/c/v；Zfh/Zvfh 不声明（内核没有单独探测）。
+
+**第 167 行（行尾）**
+
+> AT_HWCAP2
+
+**第 171 行（行尾）**
+
+> AT_HWCAP
+
+**第 174 行（行尾）**
 
 > AT_PAGESZ
 
-**第 161 行（行尾）**
+**第 176 行（行尾）**
 
 > AT_ENTRY
 
-**第 164 行（行尾）**
+**第 179 行（行尾）**
 
 > AT_BASE: interpreter 加载基址(静态连接时为 0)
 
-**第 168 行（行尾）**
+**第 183 行（行尾）**
 
 > AT_PHNUM
 
-**第 170 行（行尾）**
+**第 185 行（行尾）**
 
 > AT_PHENT
 
-**第 172 行（行尾）**
+**第 187 行（行尾）**
 
 > AT_PHDR
 
@@ -2439,7 +2498,7 @@ argc
 
 **位置**：`kernel/linux/exec/exec.c:83`
 
-<a id="fn-kernel-linux-exec-exec.c-195"></a>
+<a id="fn-kernel-linux-exec-exec.c-210"></a>
 
 ### `exec_free_loader_buffer`
 
@@ -2449,9 +2508,9 @@ static void exec_free_loader_buffer(const void *data, uint64_t size)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/exec/exec.c:195`
+**位置**：`kernel/linux/exec/exec.c:210`
 
-<a id="fn-kernel-linux-exec-exec.c-210"></a>
+<a id="fn-kernel-linux-exec-exec.c-225"></a>
 
 ### `exec_close_cloexec_fds`
 
@@ -2464,9 +2523,9 @@ exec_close_cloexec_fds - 关闭带 FD_CLOEXEC 的 fd(其余保留)
 旧实现是"新任务继承 fd 后把 wrapper 的全部 fd 关掉"; 原地 exec 保留
 当前 fd 表, 只按 Linux 语义清理 CLOEXEC 项。
 
-**位置**：`kernel/linux/exec/exec.c:210`
+**位置**：`kernel/linux/exec/exec.c:225`
 
-<a id="fn-kernel-linux-exec-exec.c-235"></a>
+<a id="fn-kernel-linux-exec-exec.c-250"></a>
 
 ### `exec_reset_signal_state`
 
@@ -2486,15 +2545,15 @@ pending_sigs 不清：Linux 也没有在 execve 里清 pending 信号。
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 237 行**
+**第 252 行**
 
 > signal_struct 可能被线程共享，exec 会先 unshare；SIG_IGN 保留。
 
 </details>
 
-**位置**：`kernel/linux/exec/exec.c:235`
+**位置**：`kernel/linux/exec/exec.c:250`
 
-<a id="fn-kernel-linux-exec-exec.c-249"></a>
+<a id="fn-kernel-linux-exec-exec.c-264"></a>
 
 ### `exec_set_name`
 
@@ -2507,9 +2566,9 @@ exec_set_name - 更新 comm(/proc/<pid>/stat 的 Name)和 /proc/self/exe
 Linux 的 comm 是可执行文件的 basename(15 字节), /proc/self/exe 是
 解析过符号链接的绝对路径。以前两者都是加载时的原始入参。
 
-**位置**：`kernel/linux/exec/exec.c:249`
+**位置**：`kernel/linux/exec/exec.c:264`
 
-<a id="fn-kernel-linux-exec-exec.c-286"></a>
+<a id="fn-kernel-linux-exec-exec.c-301"></a>
 
 ### `task_execve`
 
@@ -2527,82 +2586,82 @@ task_execve - 把 ELF 映像原地装进当前进程并执行
 失败时：返回负错误码, 当前进程的旧映像/fd/信号状态完全不变。
 
 <details>
-<summary>函数内备注（26 条）</summary>
+<summary>函数内备注（27 条）</summary>
 
-**第 294 行（行尾）**
+**第 309 行（行尾）**
 
 > 仅当旧 mm 仍被线程共享时才新分配
 
-**第 303 行**
+**第 318 行**
 
 > 内核线程 exec（开机 busybox_loader）没有 Linux 用户进程的 files/fs；
 > 在提交 exec 之前补齐，否则 exec_close_cloexec_fds() 会解引用 NULL。
 > 普通用户进程这里已经是 no-op。
 
-**第 315 行**
+**第 330 行**
 
 > 1. 分配并清零新用户页表 —— 旧映像此时完全不受影响
 
-**第 326 行**
+**第 341 行**
 
 > 2. 注入架构要求的内核映射(AArch64 为空操作)
 
-**第 329 行**
+**第 344 行**
 
 > 3. 加载主程序 ELF 段 + RELA 重定位
 
-**第 336 行**
+**第 351 行**
 
 > 3b. 加载动态连接器(如果有)——加载到同一 PGD 的独立地址区
 
-**第 337 行（行尾）**
+**第 352 行（行尾）**
 
 > 静态连接时：直接跳入主程序
 
-**第 340 行**
+**第 355 行**
 
 > interp 区的末端, 记到 task-&gt;mm-&gt;interp_end 供 fork 复制用。
 > 0 = 本进程是静态链接的(绝大多数程序), fork 时不必扫这一带。
 
-**第 352 行（行尾）**
+**第 367 行（行尾）**
 
 > 动态连接：跳入 ld-musl
 
-**第 353 行（行尾）**
+**第 368 行（行尾）**
 
 > AT_BASE = interpreter 实际加载基址
 
-**第 362 行**
+**第 377 行**
 
 > 4. 分配并映射用户栈
 
-**第 381 行**
+**第 396 行**
 
 > 4b. 映射信号返回蹦床页(x86_64 用户栈 NX, 不能放 trampoline 在栈上)
 
-**第 387 行（行尾）**
+**第 402 行（行尾）**
 
 > int3 填充(安全兜底)
 
-**第 388 行**
+**第 403 行**
 
 > mov $15, %eax; syscall  — rt_sigreturn on x86_64
 
-**第 401 行**
+**第 416 行**
 
 > 5. 构建 Linux ABI 初始栈
 
-**第 410 行**
+**第 425 行**
 
 > 6. 计算堆/ mmap 基址(与原实现一致)
 
-**第 416 行**
+**第 431 行**
 
 > 新映像已经完整可用, loader 缓冲不再需要。从这里开始进入提交阶段,
 > 没有失败路径。缓冲归本函数所有: elf_loader 在 task_execve 返回后
 > 不得再释放它们。
 
-**第 424 行**
+**第 439 行**
 
 > 选出 exec 之后的 mm：
 > - 旧 mm 只被当前任务引用（refcount==1）→ 直接复用；
@@ -2610,50 +2669,56 @@ task_execve - 把 ELF 映像原地装进当前进程并执行
 > 新 mm 必须在关中断前准备好（mm_alloc 会拿池锁）；池大小保证
 > 共享场景下一定有空槽（共享意味着 struct 数 &lt; 任务数）。
 
-**第 444 行**
+**第 459 行**
 
 > ── 提交点 ──────────────────────────────────────────────────
 > 关中断的原因：改 mm-&gt;pgd 与真正切换 MMU 之间如果被抢占,
 > aarch64 的 arch_task_switch 会把&quot;当前 TTBR0&quot;(还是旧页表)存回
 > prev-&gt;mm-&gt;pgd, 把刚写进去的新页表指针覆盖掉。
 
-**第 460 行**
+**第 475 行**
 
 > 换映像。PID/tgid、parent_id、优先级、cwd、uid/gid、pgid/sid、
 > blocked_sigs、累计 CPU 时间都保留(Linux 语义)。
 
-**第 480 行**
+**第 495 行**
 
 > exec 重置 robust_list（Linux 语义）；pdeathsig/umask/groups/rlimits 保留
 
-**第 485 行**
+**第 500 行**
 
 > 7. 把本 CPU 切到新页表; 必须早于销毁旧页表
 
-**第 489 行**
+**第 504 行**
 
 > 返回用户态不再经过调度器(sched.c 里的 CR3/TSS/FS 设置), 这里补上:
 > - 内核任务 exec 时 TSS.RSP0 还指着别人/初始值
 > - exec 不继承 TLS, FS_BASE 必须清零
 
-**第 502 行**
+**第 518 行**
+
+> exec 是原地替换、不经过 sched_schedule()，所以不会触发
+> riscv_vec_switch 的“新任务清零”路径；这里必须显式清掉旧程序的
+> v0–v31，否则新程序可能读到旧舍入/量化数据。
+
+**第 526 行**
 
 > 用户进程：改写 trap frame, 按原路(syscall 返回)回到新程序的入口。
 > 内核任务：没有 trap frame, 直接进入用户态, 不返回。
 
-**第 510 行**
+**第 534 行**
 
 > 复用的 mm：旧 pgd 已经不在任何人的地址空间里，直接销毁。
 > 新分配的 mm：旧 mm 仍归其它线程，mm_put 只在最后一个引用
 > 退出时才销毁页表。
 
-**第 526 行**
+**第 550 行**
 
 > 内核线程 exec：没有 trap frame，释放旧 mm 后直接进入用户态。
 
 </details>
 
-**位置**：`kernel/linux/exec/exec.c:286`
+**位置**：`kernel/linux/exec/exec.c:301`
 
 <a id="mod-kernel-linux-fs-char-pipe.c"></a>
 
@@ -3270,13 +3335,13 @@ int tty_getchar_nb(char *c)
 
 ## kernel/linux/fs/fd/fd_pool.c — 全局文件描述符对象池实现
 
-`kernel/linux/fs/fd/fd_pool.c` · 13 个函数 · 1 个有说明 · 352 行
+`kernel/linux/fs/fd/fd_pool.c` · 13 个函数 · 1 个有说明 · 364 行
 
 从 kernel/linux/syscall.c 抽出。
 fd_table[i] in task_t 持有进入本池的索引(-1 = 未打开)。
 fd 0/1/2(stdin/stdout/stderr)特殊处理(UART), 不占用本池槽位。
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-39"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-40"></a>
 
 ### `fd_pool_alloc`
 
@@ -3286,9 +3351,9 @@ int fd_pool_alloc(void)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:39`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:40`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-65"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-66"></a>
 
 ### `fd_pool_free`
 
@@ -3298,9 +3363,9 @@ void fd_pool_free(int idx)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:65`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:66`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-83"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-84"></a>
 
 ### `fd_obj_ref`
 
@@ -3310,9 +3375,22 @@ int fd_obj_ref(int idx)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:83`
+<details>
+<summary>函数内备注（1 条）</summary>
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-101"></a>
+**第 95 行**
+
+> PTY 的 master/slave 还有独立的引用计数：fork/dup/dup2 复制 fd 时
+> 必须同步 +1，否则子进程关掉自己那份副本就会把「另一份还开着」的
+> master 判成已关闭（dropbear 的 session child 正是这样：它继承
+> master fd、关掉后去 open /dev/pts/N，结果 ENOENT，
+> 交互式 SSH 登录就卡死）。
+
+</details>
+
+**位置**：`kernel/linux/fs/fd/fd_pool.c:84`
+
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-113"></a>
 
 ### `fd_obj_close`
 
@@ -3322,9 +3400,9 @@ void fd_obj_close(int idx)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:101`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:113`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-120"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-132"></a>
 
 ### `fd_obj_attach_vfs`
 
@@ -3334,9 +3412,9 @@ void fd_obj_attach_vfs(int idx, vfs_file_t *file)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:120`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:132`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-139"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-151"></a>
 
 ### `task_alloc_fd`
 
@@ -3349,37 +3427,37 @@ int task_alloc_fd(task_t *task, int pool_idx)
 <details>
 <summary>函数内备注（5 条）</summary>
 
-**第 141 行**
+**第 153 行**
 
 > 同一进程的两个线程共享 fd_table, 所以&quot;找 -1 槽 -&gt; 写上&quot;同样要互斥,
 > 否则两个线程会拿到同一个 fd 号, 后写的那个把先写的挤掉。
 
-**第 149 行**
+**第 161 行**
 
 > RLIMIT_NOFILE(7) 是软限制：fd 号必须小于 rlim_cur。
 > 默认 1024 &gt; TASK_MAX_FD(256)，所以通常还是受静态表限制；
 > 用户用 setrlimit 调小之后这里要真正生效(LTP setrlimit01 的 NOFILE 项)。
 
-**第 155 行**
+**第 167 行**
 
 > fd 0,1,2 reserved for stdin/stdout/stderr
 
-**第 162 行**
+**第 174 行**
 
 > 新 fd 默认不是 CLOEXEC。必须在这里清掉上一个占位者留下的位：
 > close() 只把 fd_table 置 -1, 不动位图; 而 execve 现在会按位图
 > 真正关闭 FD_CLOEXEC 的 fd —— 不清的话, 复用一个曾经标过
 > CLOEXEC 的 fd 号会让新 fd 在下次 exec 时被意外关掉。
 
-**第 181 行**
+**第 193 行**
 
 > 打印 fd_table 的前几个槽位用于调试
 
 </details>
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:139`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:151`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-198"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-210"></a>
 
 ### `task_take_fd`
 
@@ -3394,9 +3472,9 @@ close 路径必须用它而不是"先读 fd_table[fd] 再去做关闭"：同一�
 关两次, 归还两次 —— 第二次归还时槽可能已经被别的 open 拿走了, 直接把
 别人正在用的槽标成 FREE。摘表项这一步是"谁抢到谁负责关"的分界点。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:198`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:210`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-213"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-225"></a>
 
 ### `task_get_fd`
 
@@ -3406,9 +3484,9 @@ fd_obj_t *task_get_fd(task_t *task, int fd)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:213`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:225`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-225"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-237"></a>
 
 ### `task_alloc_ion_fd`
 
@@ -3418,9 +3496,9 @@ int task_alloc_ion_fd(task_t *task, uint32_t handle, const fd_ops_t *ops, void *
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:225`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:237`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-257"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-269"></a>
 
 ### `task_get_ion_handle`
 
@@ -3430,9 +3508,9 @@ int task_get_ion_handle(task_t *task, int fd, uint32_t *handle)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:257`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:269`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-266"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-278"></a>
 
 ### `task_alloc_dmabuf_fd`
 
@@ -3442,9 +3520,9 @@ int task_alloc_dmabuf_fd(task_t *task, uint32_t idx, const fd_ops_t *ops, void *
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:266`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:278`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-298"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-310"></a>
 
 ### `task_get_dmabuf_idx`
 
@@ -3454,9 +3532,9 @@ int task_get_dmabuf_idx(task_t *task, int fd, uint32_t *idx)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:298`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:310`
 
-<a id="fn-kernel-linux-fs-fd-fd_pool.c-307"></a>
+<a id="fn-kernel-linux-fs-fd-fd_pool.c-319"></a>
 
 ### `fd_table_inherit`
 
@@ -3469,7 +3547,7 @@ void fd_table_inherit(task_t *child, task_t *parent)
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 309 行**
+**第 321 行**
 
 > 只在内核任务/进程之间谈继承没意义：idle 之类的内核任务一张 fd 表都没有
 > (正常全是 -1), 而且它们的 fd_table 一旦忘了初始化就是一片 0 ——
@@ -3477,13 +3555,13 @@ void fd_table_inherit(task_t *child, task_t *parent)
 > 吃光(实测过：idle/1 作父进程, 128 个槽瞬间占满, 此后宿主里所有
 > open() 都失败)。这里直接按「没有可继承的 fd」处理, 表清成 -1。
 
-**第 323 行**
+**第 335 行**
 
 > execve: FD_CLOEXEC 标记的 fd 不继承
 
 </details>
 
-**位置**：`kernel/linux/fs/fd/fd_pool.c:307`
+**位置**：`kernel/linux/fs/fd/fd_pool.c:319`
 
 <a id="mod-kernel-linux-fs-fd-fd_pool.h"></a>
 
@@ -5038,11 +5116,11 @@ void *sys_sbrk(int64_t increment)
 
 ## kernel/linux/mm/mmap.c — sys_mmap 实现(包含匿名映射与文件映射)
 
-`kernel/linux/mm/mmap.c` · 9 个函数 · 9 个有说明 · 649 行
+`kernel/linux/mm/mmap.c` · 10 个函数 · 10 个有说明 · 713 行
 
 从 kernel/linux/syscall.c 迁出。文件映射通过 VFS 读取文件内容。
 
-<a id="fn-kernel-linux-mm-mmap.c-44"></a>
+<a id="fn-kernel-linux-mm-mmap.c-47"></a>
 
 ### `mmap_prot_is_none`
 
@@ -5054,9 +5132,9 @@ static bool mmap_prot_is_none(int prot)
 
 判断 prot 中读、写、执行三个权限位是否全为 0。
 
-**位置**：`kernel/linux/mm/mmap.c:44`
+**位置**：`kernel/linux/mm/mmap.c:47`
 
-<a id="fn-kernel-linux-mm-mmap.c-49"></a>
+<a id="fn-kernel-linux-mm-mmap.c-52"></a>
 
 ### `shared_mmap_next`
 
@@ -5068,9 +5146,9 @@ static uint64_t shared_mmap_next(task_t *current)
 
 取当前 mmap_next，并扫描同页表的其他存活用户任务取最大值。
 
-**位置**：`kernel/linux/mm/mmap.c:49`
+**位置**：`kernel/linux/mm/mmap.c:52`
 
-<a id="fn-kernel-linux-mm-mmap.c-64"></a>
+<a id="fn-kernel-linux-mm-mmap.c-67"></a>
 
 ### `sync_shared_mmap_next`
 
@@ -5082,9 +5160,9 @@ static void sync_shared_mmap_next(task_t *current, uint64_t next)
 
 把更大的 mmap_next 同步到所有共享同一页表的存活用户任务。
 
-**位置**：`kernel/linux/mm/mmap.c:64`
+**位置**：`kernel/linux/mm/mmap.c:67`
 
-<a id="fn-kernel-linux-mm-mmap.c-75"></a>
+<a id="fn-kernel-linux-mm-mmap.c-78"></a>
 
 ### `mmap_user_range_ok`
 
@@ -5096,9 +5174,9 @@ static int mmap_user_range_ok(uint64_t start, uint64_t size)
 
 拒绝零长度、地址回绕、起始低于一页或越过用户栈底的区间。
 
-**位置**：`kernel/linux/mm/mmap.c:75`
+**位置**：`kernel/linux/mm/mmap.c:78`
 
-<a id="fn-kernel-linux-mm-mmap.c-88"></a>
+<a id="fn-kernel-linux-mm-mmap.c-91"></a>
 
 ### `sync_shared_mmap_next_to`
 
@@ -5110,9 +5188,9 @@ static void sync_shared_mmap_next_to(task_t *current, uint64_t val)
 
 把所有共享同一页表的存活用户任务的 mmap_next 直接设为给定值。
 
-**位置**：`kernel/linux/mm/mmap.c:88`
+**位置**：`kernel/linux/mm/mmap.c:91`
 
-<a id="fn-kernel-linux-mm-mmap.c-99"></a>
+<a id="fn-kernel-linux-mm-mmap.c-102"></a>
 
 ### `sys_munmap`
 
@@ -5127,17 +5205,17 @@ uint64_t sys_munmap(uint64_t addr, uint64_t len)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 108 行**
+**第 111 行**
 
 > vm_unmap_user_range 的副作用是必须的, 只是返回值目前只有下面那条
 > 被注释掉的调试日志在用 —— 所以标 UNUSED 而不是删掉整个调用。
 
-**第 115 行**
+**第 118 行**
 
 > KLOG_SYSCALL(&quot;[munmap] pid=%d addr=0x%llx len=0x%llx size=0x%llx top=0x%llx next=0x%llx freed=%llu\n&quot;,
 > current-&gt;id, addr, len, size, top, next, freed);
 
-**第 121 行**
+**第 124 行**
 
 > 回退下限是本进程 mmap 区的基址, 不是 heap_end。
 
@@ -5149,16 +5227,16 @@ uint64_t sys_munmap(uint64_t addr, uint64_t len)
 > 顺带这也是 fork 拷贝 mmap 区的前提：[mmap_base, mmap_next) 要
 > 能覆盖该进程全部 mmap 映射, 就得保证 mmap_next 永不小于基址。
 
-**第 140 行**
+**第 143 行**
 
 > KLOG_SYSCALL(&quot;[munmap] pid=%d shrink mmap_next: 0x%llx -&gt; 0x%llx lo=0x%llx\n&quot;,
 > current-&gt;id, next, new_next, lo);
 
 </details>
 
-**位置**：`kernel/linux/mm/mmap.c:99`
+**位置**：`kernel/linux/mm/mmap.c:102`
 
-<a id="fn-kernel-linux-mm-mmap.c-162"></a>
+<a id="fn-kernel-linux-mm-mmap.c-165"></a>
 
 ### `map_contiguous_buf`
 
@@ -5180,7 +5258,7 @@ ION 与 dma-buf 的句柄不同(一个是 ion handle, 一个是 dma_buf 表下�
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 176 行**
+**第 179 行**
 
 > 标成&quot;设备缓冲&quot;：这一页归 dma_buf / ION 的句柄所有, 不归这个映射。
 
@@ -5195,9 +5273,26 @@ ION 与 dma-buf 的句柄不同(一个是 ion handle, 一个是 dma_buf 表下�
 
 </details>
 
-**位置**：`kernel/linux/mm/mmap.c:162`
+**位置**：`kernel/linux/mm/mmap.c:165`
 
-<a id="fn-kernel-linux-mm-mmap.c-212"></a>
+<a id="fn-kernel-linux-mm-mmap.c-208"></a>
+
+### `map_tcm_buf`
+
+```c
+static int map_tcm_buf(task_t *current, void *pgd, uint64_t map_addr, uint64_t map_size, uint64_t offset, uint64_t flags)
+```
+
+把 TCM 的逻辑连续窗口映射进用户地址空间。
+
+用户看到 block i 在 offset i*0x60000；物理上 cluster0 的 4 个 block
+在 0x0..0x180000，cluster1 的 4 个 block 在 0x2000000..0x2180000。
+所以不能像普通 dma-buf 那样“一个 pa + 连续长度”，必须逐 block
+计算物理地址。TCM 不是 RAM，页归 TCM 硬件所有，统一打 PTE_KEEP。
+
+**位置**：`kernel/linux/mm/mmap.c:208`
+
+<a id="fn-kernel-linux-mm-mmap.c-250"></a>
 
 ### `sys_mprotect`
 
@@ -5220,9 +5315,9 @@ mmap 时就不建 PTE，mprotect 保持 PROT_NONE 时继续无映射。
 细分，内核目前也没有权限位可改）
 - 地址范围必须落在 mmap 区（沿用 mmap_user_range_ok 的检查）
 
-**位置**：`kernel/linux/mm/mmap.c:212`
+**位置**：`kernel/linux/mm/mmap.c:250`
 
-<a id="fn-kernel-linux-mm-mmap.c-250"></a>
+<a id="fn-kernel-linux-mm-mmap.c-288"></a>
 
 ### `sys_mmap`
 
@@ -5235,21 +5330,26 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
 处理文件映射，校验地址区间与偏移后经设备 get_phys 或 rtctl、rknpu 令牌查物理页并建立映射，失败返回错误码。
 
 <details>
-<summary>函数内备注（15 条）</summary>
+<summary>函数内备注（16 条）</summary>
 
-**第 252 行**
+**第 290 行**
 
 > 保护属性本身尚未实现；prot 目前只用于调试日志。
 
-**第 260 行**
+**第 298 行**
 
 > ── 文件映射(ld.so 用于映射 .so 段)─────────────────────
 
-**第 291 行**
+**第 329 行**
 
 > PROT_NONE：保留 VA 区间，不建映射（见文件头说明）
 
-**第 326 行**
+**第 339 行**
+
+> /dev/tcm：offset 是 TCM 逻辑字节偏移（必须页对齐），
+> 整个窗口 3 MiB。只允许 root；Phase 2 再做 per-job 配额。
+
+**第 390 行**
 
 > DRM 渲染节点的假偏移：RKNPU_MEM_MAP 回一个不透明的 offset,
 > 用户态拿它 mmap(fd, ..., offset)。这是 DRM GEM 的老约定
@@ -5258,62 +5358,62 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
 > 只有 offset 非 0 才走这里 —— offset 0 落回下面&quot;不是普通文件&quot;的
 > 拒绝路径, 语义不变。
 
-**第 336 行**
+**第 400 行**
 
 > /dev/rtctl 的共享页：mmap(..., fd, worker_id &lt;&lt; PAGE_SHIFT)。
 > 页面归 worker 槽位长期持有（PTE_KEEP），worker destroy 不清
 > 物理页，只把 magic/state 清掉；旧映射不会指向已归还 PMM 的页。
 
-**第 345 行**
+**第 409 行**
 
 > offset 是页对齐的令牌：worker_id &lt;&lt; PAGE_SHIFT。
 > musl 的 mmap()  wrapper 会先检查 offset 页对齐，非对齐值
 > 连 syscall 都到不了，所以不能直接用 worker id。
 
-**第 418 行**
+**第 482 行**
 
 > 先 ref 再映射：ref 失败(共享页表满)时, 这次映射必须
 > 在页表里留下零个 NOFREE 痕迹, 否则 unmap 找不到账本。
 
-**第 438 行**
+**第 502 行**
 
 > 从文件读取对应区间的数据, 剩余已由 memset 清零
 
-**第 448 行**
+**第 512 行**
 
 > 新页在映射前已经 ref 过；MAP_FIXED 复用旧页时才在这里
 > 补一次。ref 失败时不要改 PTE —— 旧映射保持原样。
 
-**第 473 行**
+**第 537 行**
 
 > KLOG_SYSCALL(&quot;[mmap] file path=%s req=0x%llx 0x%llx-0x%llx prot=0x%x flags=0x%x fd=%d off=0x%llx\n&quot;,
 > fobj-&gt;path, addr, map_addr, map_addr + map_size,
 > prot, flags, fd, offset);
 
-**第 531 行**
+**第 595 行**
 
 > KLOG_SYSCALL(&quot;[mmap] req: addr=0x%llx len=0x%llx flags=0x%x fd=%d off=0x%llx -&gt; base=0x%llx size=0x%llx\n&quot;,
 > addr, len, flags, fd, offset, map_addr, size);
 
-**第 535 行**
+**第 599 行**
 
 > PROT_NONE 匿名映射：只占地址区间，不分配物理页/不建 PTE
 
-**第 569 行**
+**第 633 行**
 
 > 先 ref 再映射：失败时页表里不能出现没有账本的 NOFREE 页。
 
-**第 620 行**
+**第 684 行**
 
 > 先 ref 再映射：失败时页表里不能出现没有账本的 NOFREE 页。
 
-**第 647 行**
+**第 711 行**
 
 > KLOG_SYSCALL(&quot;[mmap] 0x%llx - 0x%llx (len=0x%llx)\n&quot;, map_addr, map_addr + size, len);
 
 </details>
 
-**位置**：`kernel/linux/mm/mmap.c:250`
+**位置**：`kernel/linux/mm/mmap.c:288`
 
 <a id="mod-kernel-linux-mm-pmap_compat.c"></a>
 
@@ -5399,13 +5499,24 @@ void getrandom_handler(uint64_t regs[6])
 
 ## kernel/linux/net/ksocket.c — kernel socket layer over lwIP raw API
 
-`kernel/linux/net/ksocket.c` · 28 个函数 · 28 个有说明 · 774 行
+`kernel/linux/net/ksocket.c` · 33 个函数 · 29 个有说明 · 1042 行
 
-Provides blocking socket semantics using task_block/task_unblock.
-lwIP runs in NO_SYS=1 mode (no OS integration); all lwIP calls
-happen from the net-poll task context via callbacks.
+Provides blocking socket semantics.
 
-<a id="fn-kernel-linux-net-ksocket.c-72"></a>
+SMP 约束（2026-12 修 SSH 卡死时补的，别退回）：
+- lwIP 是 NO_SYS=1 构建，raw API 不是线程安全的。所有 lwIP 调用
+（包括 pbuf、tcp_ 系列、udp_ 系列）都必须持有 net_core_lock()。
+- ksock 的字段（recv 队列、accept 队列、state）也由同一把锁保护；
+lwIP 回调在 net_poll 任务里执行，那里已经持锁。
+- 等待 recv/send/accept 条件时不能持锁睡眠：ksock_wait() 先
+net_core_unlock()，sched_schedule() 醒来后再拿回来。
+- 旧代码是 `sk->blocked_task = current; task_block(NULL);`，在
+“发布 blocked_task” 和 “task_block 把 state 置 BLOCKED” 之间有
+一个窗口：另一个 CPU 的收包回调正好在窗口里调用 task_unblock，
+sched_unblock 看到 state 还不是 BLOCKED 就直接返回，唤醒丢失，
+任务永久睡死。SMP=4 下 SSH 卡在 EXT_INFO 之后就是这个。
+
+<a id="fn-kernel-linux-net-ksocket.c-85"></a>
 
 ### `ksock_ref`
 
@@ -5417,9 +5528,9 @@ void ksock_ref(int si)
 
 校验索引与状态后增加套接字引用计数。
 
-**位置**：`kernel/linux/net/ksocket.c:72`
+**位置**：`kernel/linux/net/ksocket.c:85`
 
-<a id="fn-kernel-linux-net-ksocket.c-78"></a>
+<a id="fn-kernel-linux-net-ksocket.c-91"></a>
 
 ### `ksock_alloc`
 
@@ -5431,9 +5542,9 @@ static int ksock_alloc(void)
 
 线性扫描套接字池，返回空闲槽索引，无空闲返回 -1。
 
-**位置**：`kernel/linux/net/ksocket.c:78`
+**位置**：`kernel/linux/net/ksocket.c:91`
 
-<a id="fn-kernel-linux-net-ksocket.c-87"></a>
+<a id="fn-kernel-linux-net-ksocket.c-100"></a>
 
 ### `ksock_get`
 
@@ -5445,9 +5556,9 @@ static ksock_t *ksock_get(int si)
 
 校验索引且非空闲状态，返回套接字指针，否则返回 NULL。
 
-**位置**：`kernel/linux/net/ksocket.c:87`
+**位置**：`kernel/linux/net/ksocket.c:100`
 
-<a id="fn-kernel-linux-net-ksocket.c-96"></a>
+<a id="fn-kernel-linux-net-ksocket.c-109"></a>
 
 ### `ksock_unblock`
 
@@ -5459,9 +5570,35 @@ static void ksock_unblock(ksock_t *sk)
 
 若有被阻塞任务，清空指针并调用 task_unblock 唤醒。
 
-**位置**：`kernel/linux/net/ksocket.c:96`
+<details>
+<summary>函数内备注（1 条）</summary>
 
-<a id="fn-kernel-linux-net-ksocket.c-105"></a>
+**第 111 行**
+
+> 调用者必须持有 net_core_lock()：回调都在 net_poll 里跑。
+
+</details>
+
+**位置**：`kernel/linux/net/ksocket.c:109`
+
+<a id="fn-kernel-linux-net-ksocket.c-127"></a>
+
+### `ksock_wait`
+
+```c
+static void ksock_wait(ksock_t *sk)
+```
+
+ksock_wait - 在 ksock 条件上睡眠（调用者持有 net_core_lock）
+
+先把 state 置 BLOCKED、再发布 blocked_task，然后才放锁；
+唤醒方（lwIP 回调）在 net_core_lock 下看到 blocked_task 时，
+sched_unblock() 一定能看到 BLOCKED/on_cpu 并补 wake_pending。
+这一点是旧代码丢唤醒的根因：旧顺序正好相反。
+
+**位置**：`kernel/linux/net/ksocket.c:127`
+
+<a id="fn-kernel-linux-net-ksocket.c-143"></a>
 
 ### `ksock_notify_epoll`
 
@@ -5473,9 +5610,9 @@ static void ksock_notify_epoll(int si, uint32_t events)
 
 遍历 fd 池，对匹配该套接字的文件通知 epoll 等待者事件。
 
-**位置**：`kernel/linux/net/ksocket.c:105`
+**位置**：`kernel/linux/net/ksocket.c:143`
 
-<a id="fn-kernel-linux-net-ksocket.c-121"></a>
+<a id="fn-kernel-linux-net-ksocket.c-167"></a>
 
 ### `ksock_tcp_recv_cb`
 
@@ -5490,15 +5627,15 @@ static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, 
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 131 行（行尾）**
+**第 177 行（行尾）**
 
 > EIO
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:121`
+**位置**：`kernel/linux/net/ksocket.c:167`
 
-<a id="fn-kernel-linux-net-ksocket.c-166"></a>
+<a id="fn-kernel-linux-net-ksocket.c-212"></a>
 
 ### `ksock_tcp_accept_cb`
 
@@ -5510,9 +5647,9 @@ static err_t ksock_tcp_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
 
 队列或槽位不足时 abort 新连接，否则初始化新套接字、设回调并入 accept 队列后唤醒。
 
-**位置**：`kernel/linux/net/ksocket.c:166`
+**位置**：`kernel/linux/net/ksocket.c:212`
 
-<a id="fn-kernel-linux-net-ksocket.c-207"></a>
+<a id="fn-kernel-linux-net-ksocket.c-253"></a>
 
 ### `ksock_tcp_connected_cb`
 
@@ -5527,15 +5664,15 @@ static err_t ksock_tcp_connected_cb(void *arg, struct tcp_pcb *tpcb, err_t err)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 219 行（行尾）**
+**第 265 行（行尾）**
 
 > ECONNREFUSED
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:207`
+**位置**：`kernel/linux/net/ksocket.c:253`
 
-<a id="fn-kernel-linux-net-ksocket.c-226"></a>
+<a id="fn-kernel-linux-net-ksocket.c-272"></a>
 
 ### `ksock_tcp_err_cb`
 
@@ -5550,23 +5687,23 @@ static void ksock_tcp_err_cb(void *arg, err_t err)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 236 行（行尾）**
+**第 282 行（行尾）**
 
 > ECONNRESET
 
-**第 239 行（行尾）**
+**第 285 行（行尾）**
 
 > ECONNABORTED
 
-**第 242 行（行尾）**
+**第 288 行（行尾）**
 
 > EIO
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:226`
+**位置**：`kernel/linux/net/ksocket.c:272`
 
-<a id="fn-kernel-linux-net-ksocket.c-249"></a>
+<a id="fn-kernel-linux-net-ksocket.c-295"></a>
 
 ### `ksock_tcp_sent_cb`
 
@@ -5578,9 +5715,9 @@ static err_t ksock_tcp_sent_cb(void *arg, struct tcp_pcb *tpcb, u16_t len)
 
 发送完成后唤醒阻塞任务并通知 EPOLLOUT，返回 ERR_OK。
 
-**位置**：`kernel/linux/net/ksocket.c:249`
+**位置**：`kernel/linux/net/ksocket.c:295`
 
-<a id="fn-kernel-linux-net-ksocket.c-263"></a>
+<a id="fn-kernel-linux-net-ksocket.c-309"></a>
 
 ### `ksock_udp_recv_cb`
 
@@ -5592,9 +5729,9 @@ static void ksock_udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p, co
 
 队列未满时记录来源地址端口，把 pbuf 链入接收队列，唤醒等待者并通知 EPOLLIN。
 
-**位置**：`kernel/linux/net/ksocket.c:263`
+**位置**：`kernel/linux/net/ksocket.c:309`
 
-<a id="fn-kernel-linux-net-ksocket.c-293"></a>
+<a id="fn-kernel-linux-net-ksocket.c-339"></a>
 
 ### `ksock_create`
 
@@ -5609,39 +5746,39 @@ int ksock_create(int domain, int type, int protocol)
 <details>
 <summary>函数内备注（7 条）</summary>
 
-**第 296 行（行尾）**
+**第 344 行（行尾）**
 
 > AF_INET
 
-**第 297 行（行尾）**
+**第 345 行（行尾）**
 
 > EAFNOSUPPORT
 
-**第 301 行（行尾）**
+**第 351 行（行尾）**
 
 > EMFILE
 
-**第 308 行（行尾）**
+**第 360 行（行尾）**
 
 > SOCK_STREAM
 
-**第 313 行（行尾）**
+**第 365 行（行尾）**
 
 > ENOBUFS
 
-**第 319 行（行尾）**
+**第 372 行（行尾）**
 
 > SOCK_DGRAM
 
-**第 328 行（行尾）**
+**第 382 行（行尾）**
 
 > ENOTSUP
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:293`
+**位置**：`kernel/linux/net/ksocket.c:339`
 
-<a id="fn-kernel-linux-net-ksocket.c-335"></a>
+<a id="fn-kernel-linux-net-ksocket.c-394"></a>
 
 ### `ksock_bind`
 
@@ -5656,23 +5793,23 @@ int ksock_bind(int si, uint32_t addr, uint16_t port)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 339 行（行尾）**
+**第 402 行（行尾）**
 
 > EBADF
 
-**第 352 行（行尾）**
+**第 417 行（行尾）**
 
 > EADDRINUSE
 
-**第 355 行（行尾）**
+**第 422 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:335`
+**位置**：`kernel/linux/net/ksocket.c:394`
 
-<a id="fn-kernel-linux-net-ksocket.c-364"></a>
+<a id="fn-kernel-linux-net-ksocket.c-435"></a>
 
 ### `ksock_listen`
 
@@ -5687,27 +5824,27 @@ int ksock_listen(int si, int backlog)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 373 行（行尾）**
+**第 450 行（行尾）**
 
 > EINVAL
 
-**第 384 行（行尾）**
+**第 463 行（行尾）**
 
 > EADDRINUSE
 
-**第 386 行（行尾）**
+**第 465 行（行尾）**
 
 > ENOBUFS
 
-**第 387 行（行尾）**
+**第 467 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:364`
+**位置**：`kernel/linux/net/ksocket.c:435`
 
-<a id="fn-kernel-linux-net-ksocket.c-397"></a>
+<a id="fn-kernel-linux-net-ksocket.c-481"></a>
 
 ### `ksock_accept`
 
@@ -5722,15 +5859,15 @@ int ksock_accept(int si, uint32_t *out_addr, uint16_t *out_port, int flags)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 408 行（行尾）**
+**第 500 行（行尾）**
 
 > EAGAIN
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:397`
+**位置**：`kernel/linux/net/ksocket.c:481`
 
-<a id="fn-kernel-linux-net-ksocket.c-438"></a>
+<a id="fn-kernel-linux-net-ksocket.c-533"></a>
 
 ### `ksock_connect`
 
@@ -5745,15 +5882,51 @@ TCP 发起连接并阻塞等待回调唤醒，失败返回错误码；UDP 仅设
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 452 行（行尾）**
+**第 551 行（行尾）**
 
 > ENETUNREACH
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:438`
+**位置**：`kernel/linux/net/ksocket.c:533`
 
-<a id="fn-kernel-linux-net-ksocket.c-472"></a>
+<a id="fn-kernel-linux-net-ksocket.c-574"></a>
+
+### `ksock_send_locked`
+
+```c
+static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（4 条）</summary>
+
+**第 586 行（行尾）**
+
+> ENOTCONN
+
+**第 603 行**
+
+> 对端已经关闭（FIN/RST 都算）：继续等发送窗口只会永久睡死。
+> dropbear 的 pre-auth 子进程正是在这里给一个已经断开的连接
+> 写 banner，然后永远卡住 —— 每个这样的僵尸子进程占一个
+> TASK_MAX 槽 + 一个 ksock/fd，几十次重连后 SSH 就进不来了。
+
+**第 610 行（行尾）**
+
+> EPIPE
+
+**第 614 行（行尾）**
+
+> EAGAIN
+
+</details>
+
+**位置**：`kernel/linux/net/ksocket.c:574`
+
+<a id="fn-kernel-linux-net-ksocket.c-640"></a>
 
 ### `ksock_send`
 
@@ -5765,22 +5938,34 @@ int ksock_send(int si, const void *buf, size_t len, int flags)
 
 TCP 在发送缓冲剩余空间内循环 tcp_write 并 output，空间不足时非阻塞 EAGAIN 或阻塞；UDP 转 sendto。
 
+**位置**：`kernel/linux/net/ksocket.c:640`
+
+<a id="fn-kernel-linux-net-ksocket.c-648"></a>
+
+### `ksock_recv_locked`
+
+```c
+static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 482 行（行尾）**
-
-> ENOTCONN
-
-**第 494 行（行尾）**
+**第 669 行（行尾）**
 
 > EAGAIN
 
+**第 680 行**
+
+> DEBUG: 显示读取的字节 (仅对1字节读取打印前32次)
+
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:472`
+**位置**：`kernel/linux/net/ksocket.c:648`
 
-<a id="fn-kernel-linux-net-ksocket.c-516"></a>
+<a id="fn-kernel-linux-net-ksocket.c-710"></a>
 
 ### `ksock_recv`
 
@@ -5792,22 +5977,21 @@ int ksock_recv(int si, void *buf, size_t len, int flags)
 
 TCP 无数据时按 EOF、错误、非阻塞、阻塞分别处理，用 pbuf 拷贝数据并推进偏移，读尽释放；UDP 转 recvfrom。
 
-<details>
-<summary>函数内备注（2 条）</summary>
+**位置**：`kernel/linux/net/ksocket.c:710`
 
-**第 531 行（行尾）**
+<a id="fn-kernel-linux-net-ksocket.c-718"></a>
 
-> EAGAIN
+### `ksock_sendto_locked`
 
-**第 542 行**
+```c
+static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, uint32_t addr, uint16_t port)
+```
 
-> DEBUG: 显示读取的字节 (仅对1字节读取打印前32次)
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-</details>
+**位置**：`kernel/linux/net/ksocket.c:718`
 
-**位置**：`kernel/linux/net/ksocket.c:516`
-
-<a id="fn-kernel-linux-net-ksocket.c-569"></a>
+<a id="fn-kernel-linux-net-ksocket.c-750"></a>
 
 ### `ksock_sendto`
 
@@ -5819,9 +6003,30 @@ int ksock_sendto(int si, const void *buf, size_t len, int flags, uint32_t addr, 
 
 TCP 转 send，UDP 分配 pbuf 拷贝数据后 udp_sendto，成功返回长度，失败返回 -ENOBUFS。
 
-**位置**：`kernel/linux/net/ksocket.c:569`
+**位置**：`kernel/linux/net/ksocket.c:750`
 
-<a id="fn-kernel-linux-net-ksocket.c-592"></a>
+<a id="fn-kernel-linux-net-ksocket.c-758"></a>
+
+### `ksock_recvfrom_locked`
+
+```c
+static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint32_t *out_addr, uint16_t *out_port)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 779 行（行尾）**
+
+> EAGAIN
+
+</details>
+
+**位置**：`kernel/linux/net/ksocket.c:758`
+
+<a id="fn-kernel-linux-net-ksocket.c-806"></a>
 
 ### `ksock_recvfrom`
 
@@ -5833,18 +6038,9 @@ int ksock_recvfrom(int si, void *buf, size_t len, int flags, uint32_t *out_addr,
 
 TCP 转 recv，UDP 无数据时阻塞或 EAGAIN，拷出队首 pbuf 数据并出队释放，回填来源地址端口。
 
-<details>
-<summary>函数内备注（1 条）</summary>
+**位置**：`kernel/linux/net/ksocket.c:806`
 
-**第 607 行（行尾）**
-
-> EAGAIN
-
-</details>
-
-**位置**：`kernel/linux/net/ksocket.c:592`
-
-<a id="fn-kernel-linux-net-ksocket.c-631"></a>
+<a id="fn-kernel-linux-net-ksocket.c-814"></a>
 
 ### `ksock_close`
 
@@ -5859,19 +6055,19 @@ int ksock_close(int si)
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 640 行**
+**第 829 行**
 
 > close pre-allocated sockets in accept queue
 
-**第 660 行**
+**第 849 行**
 
 > free recv queue
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:631`
+**位置**：`kernel/linux/net/ksocket.c:814`
 
-<a id="fn-kernel-linux-net-ksocket.c-673"></a>
+<a id="fn-kernel-linux-net-ksocket.c-866"></a>
 
 ### `ksock_shutdown`
 
@@ -5883,9 +6079,9 @@ int ksock_shutdown(int si, int how)
 
 对已连接的 TCP 按 how 调用 tcp_shutdown 关闭接收或发送方向，始终返回 0。
 
-**位置**：`kernel/linux/net/ksocket.c:673`
+**位置**：`kernel/linux/net/ksocket.c:866`
 
-<a id="fn-kernel-linux-net-ksocket.c-687"></a>
+<a id="fn-kernel-linux-net-ksocket.c-888"></a>
 
 ### `ksock_setsockopt`
 
@@ -5900,15 +6096,15 @@ int ksock_setsockopt(int si, int level, int optname, const void *optval, uint32_
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 695 行（行尾）**
+**第 900 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:687`
+**位置**：`kernel/linux/net/ksocket.c:888`
 
-<a id="fn-kernel-linux-net-ksocket.c-715"></a>
+<a id="fn-kernel-linux-net-ksocket.c-927"></a>
 
 ### `ksock_getsockopt`
 
@@ -5920,9 +6116,44 @@ int ksock_getsockopt(int si, int level, int optname, void *optval, uint32_t *opt
 
 有输出缓冲时写入 last_err 的负值或 0 并把长度设为 4，返回 0。
 
-**位置**：`kernel/linux/net/ksocket.c:715`
+<details>
+<summary>函数内备注（7 条）</summary>
 
-<a id="fn-kernel-linux-net-ksocket.c-730"></a>
+**第 940 行（行尾）**
+
+> SOL_SOCKET
+
+**第 940 行（行尾）**
+
+> SO_TYPE
+
+**第 941 行**
+
+> Python ssl.py 用 getsockopt(SO_TYPE) 判断是不是流式 socket；
+> 原来这里一律返回 last_err=0，ssl 就报
+> &quot;only stream sockets are supported&quot;，pip 的 HTTPS 全挂。
+
+**第 944 行（行尾）**
+
+> SOCK_DGRAM
+
+**第 944 行（行尾）**
+
+> SOCK_STREAM
+
+**第 945 行（行尾）**
+
+> SOL_SOCKET
+
+**第 945 行（行尾）**
+
+> SO_ERROR
+
+</details>
+
+**位置**：`kernel/linux/net/ksocket.c:927`
+
+<a id="fn-kernel-linux-net-ksocket.c-962"></a>
 
 ### `ksock_getsockname`
 
@@ -5934,9 +6165,9 @@ int ksock_getsockname(int si, uint32_t *addr, uint16_t *port)
 
 取套接字后输出本地地址与端口，套接字无效返回 EBADF。
 
-**位置**：`kernel/linux/net/ksocket.c:730`
+**位置**：`kernel/linux/net/ksocket.c:962`
 
-<a id="fn-kernel-linux-net-ksocket.c-742"></a>
+<a id="fn-kernel-linux-net-ksocket.c-982"></a>
 
 ### `ksock_getpeername`
 
@@ -5948,9 +6179,9 @@ int ksock_getpeername(int si, uint32_t *addr, uint16_t *port)
 
 非已连接状态返回 ENOTCONN，否则输出对端地址与端口。
 
-**位置**：`kernel/linux/net/ksocket.c:742`
+**位置**：`kernel/linux/net/ksocket.c:982`
 
-<a id="fn-kernel-linux-net-ksocket.c-756"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1006"></a>
 
 ### `ksock_poll_readable`
 
@@ -5962,9 +6193,9 @@ bool ksock_poll_readable(int si)
 
 监听态返回 accept 队列是否有连接，否则返回是否有接收数据或已到 EOF。
 
-**位置**：`kernel/linux/net/ksocket.c:756`
+**位置**：`kernel/linux/net/ksocket.c:1006`
 
-<a id="fn-kernel-linux-net-ksocket.c-766"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1025"></a>
 
 ### `ksock_poll_writable`
 
@@ -5976,7 +6207,7 @@ bool ksock_poll_writable(int si)
 
 TCP 有控制块时返回发送缓冲是否大于 0，其他协议总是可写。
 
-**位置**：`kernel/linux/net/ksocket.c:766`
+**位置**：`kernel/linux/net/ksocket.c:1025`
 
 <a id="mod-kernel-linux-net-sock_syscall.c"></a>
 
@@ -6199,11 +6430,11 @@ void shutdown_handler(uint64_t regs[6], task_t *current)
 
 <a id="mod-kernel-linux-syscall.c"></a>
 
-## kernel/linux/syscall.c
+## kernel/linux/syscall.c — ext4 镜像 write_time 作为墙上时钟基准，见 sys_gettimeofday()。
 
-`kernel/linux/syscall.c` · 13 个函数 · 13 个有说明 · 1668 行
+`kernel/linux/syscall.c` · 15 个函数 · 14 个有说明 · 1827 行
 
-<a id="fn-kernel-linux-syscall.c-57"></a>
+<a id="fn-kernel-linux-syscall.c-61"></a>
 
 ### `test_completion_get`
 
@@ -6215,9 +6446,9 @@ static completion_t *test_completion_get(uint64_t id)
 
 id 越界时返回 NULL，否则在自旋锁保护下首次调用时初始化完成量数组，返回对应槽位指针。
 
-**位置**：`kernel/linux/syscall.c:57`
+**位置**：`kernel/linux/syscall.c:61`
 
-<a id="fn-kernel-linux-syscall.c-83"></a>
+<a id="fn-kernel-linux-syscall.c-87"></a>
 
 ### `notify_parent_wait`
 
@@ -6229,9 +6460,24 @@ static void notify_parent_wait(task_t *child)
 
 扫描任务池找匹配 wait_pid 且正在等待的父任务，清等待标志并解除阻塞；否则仅打印父任务状态日志。
 
-**位置**：`kernel/linux/syscall.c:83`
+<details>
+<summary>函数内备注（1 条）</summary>
 
-<a id="fn-kernel-linux-syscall.c-118"></a>
+**第 92 行**
+
+> Linux 语义：子进程退出时无条件给父进程投递 SIGCHLD（线程组内的
+> 线程退出除外，它们的 tgid != id 且 exit_signal 为 0）。以前这里
+> 只唤醒“正阻塞在 wait4 里”的父进程，不投递信号 —— 于是像 dropbear
+> 这种装了 SIGCHLD handler、但平时阻塞在 select 里的程序永远不会去
+> waitpid()，每来一个 TCP 连接就留一个僵尸任务槽 + 一份 fd/ksock。
+> SSH 连接十几次后 TASK_MAX / KSOCK_MAX 耗尽，新的 SSH 就再也
+> 进不去（症状是 TCP 能连上、永远等不到 banner）。
+
+</details>
+
+**位置**：`kernel/linux/syscall.c:87`
+
+<a id="fn-kernel-linux-syscall.c-126"></a>
 
 ### `task_exit_notify`
 
@@ -6242,9 +6488,9 @@ void task_exit_notify(task_t *child)
 task_exit() 的强定义：Linux wait4/zombie 的父进程唤醒。
 task.c 里有一个 weak 空实现，链接到这个强符号后由本函数接管。
 
-**位置**：`kernel/linux/syscall.c:118`
+**位置**：`kernel/linux/syscall.c:126`
 
-<a id="fn-kernel-linux-syscall.c-151"></a>
+<a id="fn-kernel-linux-syscall.c-159"></a>
 
 ### `x86_translate_syscall`
 
@@ -6260,603 +6506,628 @@ busybox-x86_64 使用 Linux x86_64 syscall 号, 而下面的 switch 分支
 的 syscall(open/stat/access/readlink 等)原地调整 regs[]。
 
 <details>
-<summary>函数内备注（144 条）</summary>
+<summary>函数内备注（146 条）</summary>
 
-**第 154 行**
+**第 162 行**
 
 > ── 基础 I/O ──
 
-**第 157 行（行尾）**
+**第 165 行（行尾）**
 
 > read
 
-**第 160 行（行尾）**
+**第 168 行（行尾）**
 
 > write
 
-**第 161 行（行尾）**
+**第 169 行（行尾）**
 
 > open(path,flags,mode) → openat(AT_FDCWD,path,flags,mode)
 
-**第 170 行（行尾）**
+**第 178 行（行尾）**
 
 > close
 
-**第 171 行（行尾）**
+**第 179 行（行尾）**
 
 > stat(path,buf) → newfstatat(AT_FDCWD,path,buf,0)
 
-**第 180 行（行尾）**
+**第 188 行（行尾）**
 
 > fstat
 
-**第 181 行（行尾）**
+**第 189 行（行尾）**
 
 > lstat(path,buf) → newfstatat(AT_FDCWD,path,buf,0)
 
-**第 190 行（行尾）**
+**第 198 行（行尾）**
 
 > poll
 
-**第 193 行（行尾）**
+**第 201 行（行尾）**
 
 > lseek
 
-**第 196 行（行尾）**
+**第 204 行（行尾）**
 
 > mmap
 
-**第 199 行（行尾）**
+**第 207 行（行尾）**
 
 > mprotect
 
-**第 202 行（行尾）**
+**第 210 行（行尾）**
 
 > munmap
 
-**第 205 行（行尾）**
+**第 213 行（行尾）**
 
 > brk
 
-**第 208 行（行尾）**
+**第 216 行（行尾）**
 
 > rt_sigaction
 
-**第 211 行（行尾）**
+**第 219 行（行尾）**
 
 > rt_sigprocmask
 
-**第 214 行（行尾）**
+**第 222 行（行尾）**
 
 > rt_sigreturn
 
-**第 217 行（行尾）**
+**第 225 行（行尾）**
 
 > ioctl
 
-**第 220 行（行尾）**
+**第 228 行（行尾）**
 
 > pread64
 
-**第 223 行（行尾）**
+**第 231 行（行尾）**
 
 > pwrite64
 
-**第 226 行（行尾）**
+**第 234 行（行尾）**
 
 > readv
 
-**第 229 行（行尾）**
+**第 237 行（行尾）**
 
 > writev
 
-**第 230 行（行尾）**
+**第 238 行（行尾）**
 
 > access(path,mode) → faccessat(AT_FDCWD,path,mode,0)
 
-**第 238 行**
+**第 246 行**
 
 > pipe(fds) → pipe2(fds, 0)。第二个寄存器是用户残留值，必须显式清零：
 > pipe2 现在会校验 flags，不清零会被当成非法 flags 返回 EINVAL。
 
-**第 245 行（行尾）**
+**第 253 行（行尾）**
 
 > select(nfds,r,w,e,timeval*)
 
-**第 248 行（行尾）**
+**第 256 行（行尾）**
 
 > sched_yield
 
-**第 251 行（行尾）**
+**第 259 行（行尾）**
 
 > msync → stub 0
 
-**第 252 行（行尾）**
+**第 260 行（行尾）**
 
 > dup(oldfd): x86_64 → 内部 dup 实现（与 aarch64/riscv 的 23 同）
 
-**第 255 行（行尾）**
+**第 263 行（行尾）**
 
 > dup2(oldfd,newfd) → dup3(oldfd,newfd,0)
 
-**第 261 行（行尾）**
+**第 269 行（行尾）**
 
 > nanosleep
 
-**第 262 行**
+**第 270 行**
 
 > getitimer(36) / setitimer(38)：x86_64 原来没有这两条翻译, 于是落到
 > default: 返回 ENOSYS —— 主 switch 里那个 case 103 桩对 x86_64 根本
 > 不可达。转到内部编号(= aarch64/riscv64 的号)去交给同一份实现。
 > alarm(37) 不映射：musl 的 alarm() 本身就是走 setitimer 实现的。
 
-**第 270 行（行尾）**
+**第 278 行（行尾）**
 
 > getitimer → 内部 __NR_getitimer
 
-**第 273 行（行尾）**
+**第 281 行（行尾）**
 
 > setitimer → 内部 __NR_setitimer
 
-**第 276 行（行尾）**
+**第 284 行（行尾）**
 
 > getpid
 
-**第 279 行（行尾）**
+**第 287 行（行尾）**
 
 > sendfile / sendfile64 (x86_64)
 
-**第 282 行（行尾）**
+**第 290 行（行尾）**
 
 > sendfile64 (x86_64 compat)
 
-**第 285 行（行尾）**
+**第 293 行（行尾）**
 
 > socket
 
-**第 288 行（行尾）**
+**第 296 行（行尾）**
 
 > connect
 
-**第 291 行（行尾）**
+**第 299 行（行尾）**
 
 > accept
 
-**第 294 行（行尾）**
+**第 302 行（行尾）**
 
 > sendto
 
-**第 297 行（行尾）**
+**第 305 行（行尾）**
 
 > recvfrom
 
-**第 300 行（行尾）**
+**第 308 行（行尾）**
 
 > sendmsg
 
-**第 303 行（行尾）**
+**第 311 行（行尾）**
 
 > recvmsg
 
-**第 306 行（行尾）**
+**第 314 行（行尾）**
 
 > shutdown
 
-**第 309 行（行尾）**
+**第 317 行（行尾）**
 
 > bind
 
-**第 312 行（行尾）**
+**第 320 行（行尾）**
 
 > listen
 
-**第 315 行（行尾）**
+**第 323 行（行尾）**
 
 > getsockname
 
-**第 318 行（行尾）**
+**第 326 行（行尾）**
 
 > getpeername
 
-**第 321 行（行尾）**
+**第 329 行（行尾）**
 
 > socketpair
 
-**第 324 行（行尾）**
+**第 332 行（行尾）**
 
 > setsockopt
 
-**第 327 行（行尾）**
+**第 335 行（行尾）**
 
 > getsockopt
 
-**第 328 行（行尾）**
+**第 336 行（行尾）**
 
 > clone: x86_64 ABI 顺序 flags,stack,ptid,ctid,tls
 > 内部 ABI 顺序 flags,stack,ptid,tls,ctid
 > 需要交换 arg3↔arg4
 
-**第 339 行（行尾）**
+**第 347 行（行尾）**
 
 > fork(): musl 直接 syscall, 不传参数 → rdi/rsi/... 是垃圾。
 > 必须显式构造 flags=SIGCHLD (17), 其余清零。
 
-**第 342 行（行尾）**
+**第 350 行（行尾）**
 
 > SIGCHLD
 
-**第 350 行（行尾）**
+**第 358 行（行尾）**
 
 > vfork(): 同理, 构造 CLONE_VM|CLONE_VFORK|SIGCHLD。
 > 但当前内核把 CLONE_VM 当线程走, 会出错。
 > 为兼容 busybox sh 的 fork+exec, 这里退化为普通 fork。
 
-**第 354 行（行尾）**
+**第 362 行（行尾）**
 
 > SIGCHLD: 走 fork 路径(拷贝地址空间)
 
-**第 364 行（行尾）**
+**第 372 行（行尾）**
 
 > execve
 
-**第 367 行（行尾）**
+**第 375 行（行尾）**
 
 > exit
 
-**第 370 行（行尾）**
+**第 378 行（行尾）**
 
 > wait4
 
-**第 373 行（行尾）**
+**第 381 行（行尾）**
 
 > kill
 
-**第 376 行（行尾）**
+**第 384 行（行尾）**
 
 > uname
 
-**第 379 行（行尾）**
+**第 387 行（行尾）**
 
 > fcntl
 
-**第 382 行（行尾）**
+**第 390 行（行尾）**
 
 > fsync
 
-**第 385 行（行尾）**
+**第 393 行（行尾）**
 
 > fdatasync
 
-**第 388 行（行尾）**
+**第 396 行（行尾）**
 
 > ftruncate
 
-**第 391 行（行尾）**
+**第 399 行（行尾）**
 
 > getcwd
 
-**第 394 行（行尾）**
+**第 402 行（行尾）**
 
 > chdir
 
-**第 395 行（行尾）**
+**第 403 行（行尾）**
 
 > rename(old,new) → renameat(AT_FDCWD,old,AT_FDCWD,new)
 
-**第 402 行（行尾）**
+**第 410 行（行尾）**
 
 > mkdir(path,mode) → mkdirat(AT_FDCWD,path,mode)
 
-**第 408 行（行尾）**
+**第 416 行（行尾）**
 
 > rmdir(path) → unlinkat(AT_FDCWD,path,AT_REMOVEDIR)
 
-**第 414 行（行尾）**
+**第 422 行（行尾）**
 
 > creat(path,mode) → openat(AT_FDCWD,path,O_CREAT|O_WRONLY|O_TRUNC,mode)
 
-**第 421 行（行尾）**
+**第 429 行（行尾）**
 
-> link(old,new) → stub 0 (not critical)
+> link(old,new) → LINUX_SYS_LINKAT(-EPERM)：我们不支持硬链接。
+> *不能返回 0**：dropbear 生成 host key 时会先写 .tmp、再
+> link() 成正式文件、最后 unlink .tmp；假的成功会让它把唯一
+> 的副本删掉（表现为 &quot;Failed reading hostkey&quot;）。返回 EPERM
+> 后 dropbear 按 EPERM 回退到直接写目标文件。
 
-**第 424 行（行尾）**
+**第 436 行（行尾）**
 
 > unlink(path) → unlinkat(AT_FDCWD,path,0)
 
-**第 432 行（行尾）**
+**第 444 行（行尾）**
 
 > chmod → stub 0
 
-**第 435 行（行尾）**
+**第 447 行（行尾）**
 
 > fchmod → stub 0
 
-**第 438 行（行尾）**
+**第 450 行（行尾）**
 
 > chown → stub 0
 
-**第 441 行（行尾）**
+**第 453 行（行尾）**
 
 > fchown → stub 0
 
-**第 442 行（行尾）**
+**第 454 行（行尾）**
 
 > readlink(path,buf,bufsiz) → readlinkat(AT_FDCWD,path,buf,bufsiz)
 
-**第 451 行（行尾）**
+**第 463 行（行尾）**
 
 > umask
 
-**第 454 行（行尾）**
+**第 466 行（行尾）**
 
 > getrlimit
 
-**第 457 行（行尾）**
+**第 469 行（行尾）**
 
 > getrusage
 
-**第 460 行（行尾）**
+**第 472 行（行尾）**
 
 > sysinfo
 
-**第 463 行（行尾）**
+**第 475 行（行尾）**
 
 > times
 
-**第 466 行（行尾）**
+**第 478 行（行尾）**
 
 > getuid
 
-**第 469 行（行尾）**
+**第 481 行（行尾）**
 
 > getgid
 
-**第 472 行（行尾）**
+**第 484 行（行尾）**
 
 > setuid
 
-**第 475 行（行尾）**
+**第 487 行（行尾）**
 
 > setgid
 
-**第 478 行（行尾）**
+**第 490 行（行尾）**
 
 > geteuid
 
-**第 481 行（行尾）**
+**第 493 行（行尾）**
 
 > getegid
 
-**第 484 行（行尾）**
+**第 496 行（行尾）**
 
 > setpgid
 
-**第 487 行（行尾）**
+**第 499 行（行尾）**
 
 > getppid
 
-**第 488 行（行尾）**
+**第 500 行（行尾）**
 
 > getpgrp() → getpgid(0)
 
-**第 494 行（行尾）**
+**第 506 行（行尾）**
 
 > setsid
 
-**第 497 行（行尾）**
+**第 509 行（行尾）**
 
 > getgroups
 
-**第 500 行（行尾）**
+**第 512 行（行尾）**
 
 > setgroups
 
-**第 501 行**
+**第 513 行**
 
 > x86_64 的 setresuid/getresuid/setresgid/getresgid = 117..120，
 > 内部用 aarch64/riscv64 的 147..150。之前没映射 →
 > musl 的 seteuid()/seteuid() 全落 ENOSYS（LTP setgroups03 在这里
 > TBROK）。
 
-**第 509 行（行尾）**
+**第 521 行（行尾）**
 
 > setresuid
 
-**第 512 行（行尾）**
+**第 524 行（行尾）**
 
 > getresuid
 
-**第 515 行（行尾）**
+**第 527 行（行尾）**
 
 > setresgid
 
-**第 518 行（行尾）**
+**第 530 行（行尾）**
 
 > getresgid
 
-**第 521 行（行尾）**
+**第 533 行（行尾）**
 
 > getpgid
 
-**第 524 行（行尾）**
+**第 536 行（行尾）**
 
 > getsid
 
-**第 527 行（行尾）**
+**第 539 行（行尾）**
 
 > personality
 
-**第 530 行（行尾）**
+**第 542 行（行尾）**
 
 > rt_sigpending
 
-**第 533 行（行尾）**
+**第 545 行（行尾）**
 
 > sigaltstack → stub 0
 
-**第 536 行（行尾）**
+**第 548 行（行尾）**
 
 > prctl
 
-**第 539 行（行尾）**
+**第 551 行（行尾）**
 
 > arch_prctl
 
-**第 542 行（行尾）**
+**第 554 行（行尾）**
 
 > setrlimit
 
-**第 545 行（行尾）**
+**第 557 行（行尾）**
 
 > getrusage(again)
 
-**第 548 行（行尾）**
+**第 560 行（行尾）**
 
 > gettid
 
-**第 549 行（行尾）**
+**第 561 行（行尾）**
 
 > x86_64 __NR_tkill；内部号 130（200 本身是 BIND，不能直落）
 
-**第 554 行（行尾）**
+**第 566 行（行尾）**
 
 > futex
 
-**第 555 行（行尾）**
+**第 567 行（行尾）**
 
 > epoll_create(size) → epoll_create1(0)
 
-**第 561 行（行尾）**
+**第 573 行（行尾）**
 
 > getdents64
 
-**第 564 行（行尾）**
+**第 576 行（行尾）**
 
 > set_tid_address
 
-**第 567 行（行尾）**
+**第 579 行（行尾）**
 
 > clock_gettime
 
-**第 570 行（行尾）**
+**第 582 行（行尾）**
 
 > exit_group
 
-**第 571 行（行尾）**
+**第 583 行（行尾）**
 
 > x86_64 __NR_getcpu → 通用号 168
 
-**第 574 行（行尾）**
+**第 586 行（行尾）**
 
 > epoll_wait(epfd,events,max,timeout) → epoll_pwait(sigmask=NULL)
 
-**第 581 行（行尾）**
+**第 593 行（行尾）**
 
 > epoll_ctl
 
-**第 584 行（行尾）**
+**第 596 行（行尾）**
 
 > tgkill
 
-**第 587 行（行尾）**
+**第 599 行（行尾）**
 
 > waitid
 
-**第 590 行（行尾）**
+**第 602 行（行尾）**
 
 > openat
 
-**第 593 行（行尾）**
+**第 605 行（行尾）**
 
 > mkdirat
 
-**第 596 行（行尾）**
+**第 608 行（行尾）**
 
 > newfstatat
 
-**第 599 行（行尾）**
+**第 611 行（行尾）**
 
 > fchownat → stub 0
 
-**第 602 行（行尾）**
+**第 614 行（行尾）**
 
 > unlinkat
 
-**第 605 行（行尾）**
+**第 617 行（行尾）**
 
 > renameat
 
-**第 608 行（行尾）**
+**第 620 行（行尾）**
 
 > readlinkat
 
-**第 611 行（行尾）**
+**第 623 行（行尾）**
 
 > fchmodat → stub 0
 
-**第 614 行（行尾）**
+**第 626 行（行尾）**
 
 > faccessat
 
-**第 617 行（行尾）**
+**第 629 行（行尾）**
 
 > pselect6
 
-**第 620 行（行尾）**
+**第 632 行（行尾）**
 
 > ppoll
 
-**第 623 行（行尾）**
+**第 635 行（行尾）**
 
 > set_robust_list
 
-**第 626 行（行尾）**
+**第 638 行（行尾）**
 
 > dup3
 
-**第 629 行（行尾）**
+**第 641 行（行尾）**
 
 > pipe2
 
-**第 632 行（行尾）**
+**第 644 行（行尾）**
 
 > accept4
 
-**第 635 行（行尾）**
+**第 647 行（行尾）**
 
 > epoll_create1
 
-**第 637 行**
+**第 649 行**
 
 > utimensat(dirfd,path,times,flags)：内部 88 是现有的 0 值桩。
 > busybox mv 的跨文件系统回退会调它；不映射会在日志里刷
 > &quot;Unknown syscall: 280&quot;。
 
-**第 644 行（行尾）**
+**第 656 行（行尾）**
 
 > epoll_pwait
 
-**第 647 行（行尾）**
+**第 658 行**
+
+> x86_64 的 execveat（aarch64/riscv64 上是 281）。
+> musl 的 fexecve() 走这里；dropbear 用它 re-exec 子进程。
+
+**第 664 行（行尾）**
 
 > prlimit64
 
-**第 650 行（行尾）**
+**第 667 行（行尾）**
 
 > getrandom
 
-**第 653 行（行尾）**
+**第 670 行（行尾）**
 
 > rseq
 
-**第 654 行**
+**第 673 行（行尾）**
+
+> reboot
+
+**第 674 行**
 
 > 其他：保持原号(会落到 default: 返回 ENOSYS)
 
 </details>
 
-**位置**：`kernel/linux/syscall.c:151`
+**位置**：`kernel/linux/syscall.c:159`
 
-<a id="fn-kernel-linux-syscall.c-665"></a>
+<a id="fn-kernel-linux-syscall.c-695"></a>
+
+### `reboot_handler`
+
+```c
+static void reboot_handler(uint64_t regs[9])
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`kernel/linux/syscall.c:695`
+
+<a id="fn-kernel-linux-syscall.c-724"></a>
 
 ### `syscall_handler`
 
@@ -6867,56 +7138,56 @@ void syscall_handler(trap_frame_t *frame)
 Main syscall dispatcher
 
 <details>
-<summary>函数内备注（73 条）</summary>
+<summary>函数内备注（77 条）</summary>
 
-**第 675 行**
+**第 734 行**
 
 > 翻译前的原始号, 只有下面那条 stub 日志要看 —— 所以声明也留在这个
 > 块里。放外面的话, 其它架构上它就是一条 -Wunused-variable。
 
-**第 679 行**
+**第 738 行**
 
 > 将 Linux x86_64 syscall 号翻译为下方 switch 使用的内部编号
 
-**第 681 行**
+**第 740 行**
 
 > 0x7FFFFFFEULL 是 stub 标记：直接返回 0
 
-**第 695 行**
+**第 754 行**
 
 > 常开记录：每条 syscall 往本 CPU 的环形缓冲写一条(入口填参数, 出口回填
 > 返回值)。不碰 UART, 不加锁 —— 崩溃是事后才知道的, &quot;补录&quot;不成立,
 > 所以这里不能做成开关。回看用 syscall_trace_dump() / /proc/syscalls。
 
-**第 709 行**
+**第 768 行**
 
 > 每次 syscall 入口 poll UART：弥补关中断期间 timer 无法触发的窗口
 
-**第 712 行**
+**第 771 行**
 
 > 开始 syscall stime 计时
 
-**第 716 行**
+**第 775 行**
 
 > Dropbear 调试：pid&gt;=7 所有 syscall 都打
 
-**第 717 行**
+**第 776 行**
 
 > if (current &amp;&amp; current-&gt;id &gt;= 7)
 
-**第 720 行**
+**第 779 行**
 
 > ── 自定义系统调用(向后兼容)──────────────────────────
 
-**第 771 行**
+**第 830 行**
 
 > ── Linux AArch64 标准系统调用 ───────────────────────────────
 
-**第 773 行**
+**第 832 行**
 
 > --- 进程管理 ---
 
-**第 795 行**
+**第 862 行**
 
 > waitid 与 wait4 的参数布局不同：
 > wait4 (pid,  status,  options, rusage)
@@ -6928,55 +7199,55 @@ Main syscall dispatcher
 > 按 waitid 语义要填 siginfo_t, 本内核未实现, 这里明确返回
 > ENOSYS。宁可&quot;未实现&quot;, 也不要崩。
 
-**第 868 行**
+**第 935 行**
 
 > --- 文件描述符 ---
 
-**第 915 行**
+**第 982 行**
 
 > mkdirat(dirfd, pathname, mode)
 
-**第 923 行**
+**第 990 行**
 
 > 用户指针先落进内核；resolve_path_at 会直接解引用
 
-**第 942 行**
+**第 1009 行**
 
 > 走 VFS 分发：/boot 下的路径属于 FAT，不能再直接调 ext4_dir_mk。
 > mode 按 umask 去掉权限位(Linux 语义)。
 
-**第 1002 行（行尾）**
+**第 1069 行（行尾）**
 
 > ION/dma-buf 等非 VFS fd：维持原来的“成功”语义
 
-**第 1020 行**
+**第 1087 行**
 
 > Linux ftruncate 的错误语义：
 > - 负长度 / 非普通文件（目录、socket、pipe...）→ EINVAL
 > - 普通文件但 fd 是 O_RDONLY → EINVAL
 > - fd 无效 → EBADF（上面已处理）
 
-**第 1039 行**
+**第 1106 行**
 
 > --- 目录操作 ---
 
-**第 1048 行**
+**第 1115 行**
 
 > --- ioctl ---
 
-**第 1063 行**
+**第 1130 行**
 
 > --- epoll ---
 
-**第 1076 行**
+**第 1143 行**
 
 > --- 信号系统(实现位于 kernel/linux/signal.c)---
 
-**第 1093 行**
+**第 1160 行**
 
 > --- 系统信息 ---
 
-**第 1095 行**
+**第 1162 行**
 
 > 先在内核里构造完整结构再一次性 copy_to_user：
 > - 坏指针返回 EFAULT（以前逐个 copy_string_to_user 并忽略返回值，
@@ -6984,97 +7255,101 @@ Main syscall dispatcher
 > - 整个结构 memset 过，字段 NUL 之后的填充字节不会被泄漏
 > （LTP uname04 专门查这个）
 
-**第 1104 行**
+**第 1171 行**
 
 > 注意：这里是**内核**结构体，不能再用 copy_string_to_user
 > （它把目标当用户指针做 user_range_ok 校验，内核栈地址会被
 > 拒绝，字段保持全 0 —— uname01 于是报 sysname 不是 Linux）。
 
-**第 1165 行**
+**第 1232 行**
 
 > getcpu(cpu*, node*, tcache) —— 用户态观测当前任务落在哪颗逻辑 CPU。
 
 > musl 的 sched_getcpu() 就是这条；也是 task 基础设施回归(多核分发,
 > 跨核唤醒)唯一不依赖内核日志的判据。node 恒 0(本内核无 NUMA)。
 
-**第 1195 行**
+**第 1260 行（行尾）**
+
+> CLOCK_REALTIME
+
+**第 1264 行**
 
 > 用户指针必须校验后再写；x86 上未映射的 raw syscall 号可能
 > 误落到这里（例如 setreuid=113），直接 ts-&gt;tv_sec 会写坏地址。
 
-**第 1236 行（行尾）**
+**第 1305 行（行尾）**
 
 > TASK_INFRA_TEST
 
-**第 1250 行**
+**第 1319 行**
 
 > RUSAGE_SELF=0 / RUSAGE_CHILDREN=-1 / RUSAGE_THREAD=1
 
-**第 1259 行**
+**第 1328 行**
 
 > 用户指针必须经 copy_to_user_bytes, 不能裸解引用
 
-**第 1260 行（行尾）**
+**第 1329 行（行尾）**
 
 > sizeof(struct rusage) == 144
 
-**第 1263 行**
+**第 1332 行**
 
 > 用与 /proc 统计一致的&quot;墙钟 - 内核时间&quot;算活着的 utime；
 > 直接读 utime_ns 只有 task_exit 才会填。
 
-**第 1385 行**
+**第 1454 行**
 
 > membarrier (283 on riscv64/aarch64, 324 on x86_64):
 > musl calls MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED at pthread_create.
 > We run on a simple uniprocessor kernel with coherent shared memory,
 > so just acknowledge without doing anything.
 
-**第 1390 行（行尾）**
+**第 1459 行（行尾）**
 
 > riscv64 / aarch64 __NR_sync
 
-**第 1391 行（行尾）**
+**第 1460 行（行尾）**
 
 > x86_64  __NR_sync
 
-**第 1392 行（行尾）**
+**第 1461 行（行尾）**
 
 > riscv64 / aarch64 __NR_membarrier
 
-**第 1393 行（行尾）**
+**第 1462 行（行尾）**
 
 > x86_64  __NR_membarrier
 
-**第 1397 行（行尾）**
+**第 1466 行（行尾）**
 
-> riscv64/aarch64 __NR_linkat
+> riscv64/aarch64 __NR_linkat == 37
 
-**第 1398 行（行尾）**
+**第 1467 行（行尾）**
 
 > x86_64 __NR_linkat
 
-**第 1402 行（行尾）**
+**第 1471 行（行尾）**
 
 > riscv64/aarch64 __NR_fchmodat
 
-**第 1403 行（行尾）**
+**第 1472 行（行尾）**
 
 > riscv64/aarch64 __NR_fchownat
 
-**第 1404 行（行尾）**
+**第 1473 行（行尾）**
 
 > riscv64/aarch64 __NR_fchown
 
-**第 1408 行（行尾）**
+**第 1477 行（行尾）**
 
 > riscv64/aarch64 __NR_setitimer
 
-**第 1409 行（行尾）**
+**第 1478 行（行尾）**
 
 > riscv64/aarch64 __NR_getitimer
 
-**第 1410 行**
+**第 1479 行**
 
 > ITIMER_REAL(alarm/setitimer)。实现见 kernel/time/itimer.c。
 
@@ -7090,119 +7365,139 @@ Main syscall dispatcher
 > [+0] it_interval.tv_sec   [+8]  it_interval.tv_usec
 > [+16] it_value.tv_sec     [+24] it_value.tv_usec
 
-**第 1434 行**
+**第 1503 行**
 
 > 只支持 ITIMER_REAL：本内核没有虚拟/统计 CPU 时间。明确报 EINVAL,
 > 不假装成功 —— 装一个永远不会响的定时器比报错更难查。
 
-**第 1437 行（行尾）**
+**第 1506 行（行尾）**
 
 > ITIMER_REAL
 
-**第 1445 行**
+**第 1514 行**
 
 > setitimer：先读用户传的新值并装载, 再回填旧值(Linux 语义：
 > old_value 拿到的正是本次替换掉的那一份)。
 
-**第 1458 行**
+**第 1527 行**
 
 > new_value == NULL：取消定时器(Linux 同样语义)
 
-**第 1470 行**
+**第 1539 行**
 
 > 用户指针一律经 copy_to_user_bytes, 禁止裸解引用(见 CLAUDE.md)
 
-**第 1481 行（行尾）**
+**第 1550 行**
 
-> riscv64/aarch64 __NR_sched_setaffinity
+> riscv64 的编号（aarch64 相同）：
+> 122 = sched_setaffinity
+> 123 = sched_getaffinity
 
-**第 1482 行（行尾）**
+> 之前这两个写反了：用户态调 setaffinity 实际走到 getaffinity，
+> 把 128 字节掩码写进 cpu_set_t 并返回 len=128；tcm-probe 里
+> 看到的 &quot;pin failed rc=128 errno=0&quot; 就是这个。这里一并修正，
+> 并让 setaffinity 真正记录目标核（调度器在任务阻塞/唤醒时按
+> cpu_affinity 入队；用户态再 sleep 一下即可完成迁移）。
 
-> riscv64/aarch64 __NR_sched_getaffinity
+**第 1561 行（行尾）**
 
-**第 1497 行（行尾）**
+> __NR_sched_setaffinity
+
+**第 1562 行（行尾）**
+
+> __NR_sched_getaffinity
+
+**第 1575 行**
+
+> 签名是 (usrc, kdst, len)：用户掩码 -&gt; 内核栈。
+
+**第 1598 行**
+
+> 执行类隔离：class 0 只能 0–7，class 1 只能 8–15
+
+**第 1648 行（行尾）**
 
 > riscv64/aarch64 __NR_utimensat
 
-**第 1498 行（行尾）**
+**第 1649 行（行尾）**
 
 > riscv64/aarch64 __NR_msync
 
-**第 1502 行（行尾）**
+**第 1653 行（行尾）**
 
 > riscv64 __NR_riscv_hwprobe: let libc fall back quietly.
 
-**第 1506 行（行尾）**
+**第 1657 行（行尾）**
 
 > riscv64 __NR_riscv_flush_icache
 
-**第 1510 行（行尾）**
+**第 1661 行（行尾）**
 
 > riscv64/aarch64 __NR_statfs
 
-**第 1511 行（行尾）**
+**第 1662 行（行尾）**
 
 > riscv64/aarch64 __NR_fstatfs
 
-**第 1512 行（行尾）**
+**第 1663 行（行尾）**
 
 > x86_64 __NR_statfs
 
-**第 1513 行（行尾）**
+**第 1664 行（行尾）**
 
 > x86_64 __NR_fstatfs
 
-**第 1520 行（行尾）**
+**第 1671 行（行尾）**
 
 > f_type = EXT4_SUPER_MAGIC
 
-**第 1521 行（行尾）**
+**第 1672 行（行尾）**
 
 > f_bsize
 
-**第 1522 行（行尾）**
+**第 1673 行（行尾）**
 
 > f_blocks (1GB)
 
-**第 1523 行（行尾）**
+**第 1674 行（行尾）**
 
 > f_bfree
 
-**第 1524 行（行尾）**
+**第 1675 行（行尾）**
 
 > f_bavail
 
-**第 1525 行（行尾）**
+**第 1676 行（行尾）**
 
 > f_files
 
-**第 1526 行（行尾）**
+**第 1677 行（行尾）**
 
 > f_ffree
 
-**第 1527 行（行尾）**
+**第 1678 行（行尾）**
 
 > f_namelen
 
-**第 1528 行（行尾）**
+**第 1679 行（行尾）**
 
 > f_frsize
 
-**第 1534 行**
+**第 1685 行**
 
 > 连分类都没有 —— 够得上 ERROR。但用户态探测(busybox 启动时会试一批
 > 调号)会让它刷屏, 所以只说一次。
 
-**第 1543 行**
+**第 1694 行**
 
 > 结束 syscall stime 计时(EXIT 类 syscall 不会到达这里)
 
-**第 1552 行**
+**第 1703 行**
 
 > 回填环形缓冲里的返回值。不返回的 syscall(execve/exit)走不到这里,
 > 那条记录会一直保持&quot;待返回&quot;哨兵 —— dump 时显示成 &quot;= ?&quot;, 本身就是信息。
 
-**第 1564 行**
+**第 1715 行**
 
 > 在返回用户态前投递 pending 信号
 > 注意：必须在 syscall_abi_set_ret 之后调用,
@@ -7210,9 +7505,9 @@ Main syscall dispatcher
 
 </details>
 
-**位置**：`kernel/linux/syscall.c:665`
+**位置**：`kernel/linux/syscall.c:724`
 
-<a id="fn-kernel-linux-syscall.c-1577"></a>
+<a id="fn-kernel-linux-syscall.c-1728"></a>
 
 ### `sys_write`
 
@@ -7227,7 +7522,7 @@ int64_t sys_write(const char *str, uint64_t len)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 1586 行**
+**第 1737 行**
 
 > 注意： str 来自 regs[], 是用户指针 —— 必须先经 copy_from_user_bytes
 > 落进内核缓冲再输出, 绝不能裸解引用(用户传个非法地址就是内核态
@@ -7239,9 +7534,9 @@ int64_t sys_write(const char *str, uint64_t len)
 
 </details>
 
-**位置**：`kernel/linux/syscall.c:1577`
+**位置**：`kernel/linux/syscall.c:1728`
 
-<a id="fn-kernel-linux-syscall.c-1603"></a>
+<a id="fn-kernel-linux-syscall.c-1754"></a>
 
 ### `sys_yield`
 
@@ -7253,9 +7548,9 @@ int64_t sys_yield(void)
 
 调用 task_yield 让出 CPU 后返回 0。
 
-**位置**：`kernel/linux/syscall.c:1603`
+**位置**：`kernel/linux/syscall.c:1754`
 
-<a id="fn-kernel-linux-syscall.c-1609"></a>
+<a id="fn-kernel-linux-syscall.c-1760"></a>
 
 ### `sys_getpid`
 
@@ -7267,9 +7562,9 @@ int64_t sys_getpid(void)
 
 取当前任务并返回其 id。
 
-**位置**：`kernel/linux/syscall.c:1609`
+**位置**：`kernel/linux/syscall.c:1760`
 
-<a id="fn-kernel-linux-syscall.c-1615"></a>
+<a id="fn-kernel-linux-syscall.c-1766"></a>
 
 ### `sys_sleep`
 
@@ -7281,9 +7576,9 @@ int64_t sys_sleep(uint64_t ms)
 
 毫秒数为 0 时立即返回，否则调用 timer_delay_ms 延时指定毫秒后返回 0。
 
-**位置**：`kernel/linux/syscall.c:1615`
+**位置**：`kernel/linux/syscall.c:1766`
 
-<a id="fn-kernel-linux-syscall.c-1624"></a>
+<a id="fn-kernel-linux-syscall.c-1775"></a>
 
 ### `sys_read`
 
@@ -7295,9 +7590,9 @@ int64_t sys_read(char *buf, uint64_t len)
 
 缓冲区为空或长度为 0 时返回 -1，否则直接返回 0，未做任何读取。
 
-**位置**：`kernel/linux/syscall.c:1624`
+**位置**：`kernel/linux/syscall.c:1775`
 
-<a id="fn-kernel-linux-syscall.c-1632"></a>
+<a id="fn-kernel-linux-syscall.c-1783"></a>
 
 ### `sys_open`
 
@@ -7312,16 +7607,16 @@ int64_t sys_open(const char *pathname, int flags, int mode)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 1636 行**
+**第 1787 行**
 
 > 返回失败是&quot;未实现&quot;的正确行为, 不是错误；但&quot;缺哪些&quot;正是 bring-up
 > 想知道的清单, 而 shell 会高频调用它 —— 所以 WARN + 只说一次。
 
 </details>
 
-**位置**：`kernel/linux/syscall.c:1632`
+**位置**：`kernel/linux/syscall.c:1783`
 
-<a id="fn-kernel-linux-syscall.c-1643"></a>
+<a id="fn-kernel-linux-syscall.c-1794"></a>
 
 ### `sys_close`
 
@@ -7333,9 +7628,23 @@ int64_t sys_close(int fd)
 
 用 WARN_ONCE 记录一次未实现告警并返回 -1。
 
-**位置**：`kernel/linux/syscall.c:1643`
+**位置**：`kernel/linux/syscall.c:1794`
 
-<a id="fn-kernel-linux-syscall.c-1649"></a>
+<a id="fn-kernel-linux-syscall.c-1803"></a>
+
+### `sys_set_wall_time_base`
+
+```c
+void sys_set_wall_time_base(uint32_t sec)
+```
+
+ext4 镜像的 superblock write_time 作为墙上时钟基准；由 fs_init() 设置。
+没有 RTC，开机时 kernel_get_ns() 从 0 开始，直接返回会让 TLS 证书
+"not yet valid"（pip/requests 的 HTTPS 全挂）。
+
+**位置**：`kernel/linux/syscall.c:1803`
+
+<a id="fn-kernel-linux-syscall.c-1808"></a>
 
 ### `sys_gettimeofday`
 
@@ -7350,7 +7659,7 @@ tv 非空时用 kernel_get_ns 换算秒与微秒填入，返回 0，否则返回
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 1653 行**
+**第 1812 行**
 
 > tv 是用户指针，必须经 copy_to_user_bytes 写回 —— 直接 tv-&gt;tv_sec
 > 会让用户传 (void *)-1 时内核态 #PF，整机挂死(见 CLAUDE.md 的用户
@@ -7358,13 +7667,13 @@ tv 非空时用 kernel_get_ns 换算秒与微秒填入，返回 0，否则返回
 
 </details>
 
-**位置**：`kernel/linux/syscall.c:1649`
+**位置**：`kernel/linux/syscall.c:1808`
 
 <a id="mod-kernel-linux-syscall_internal.h"></a>
 
 ## kernel/linux/syscall_internal.h — 内核 syscall 实现内部共享头
 
-`kernel/linux/syscall_internal.h` · 1 个函数 · 1 个有说明 · 488 行
+`kernel/linux/syscall_internal.h` · 1 个函数 · 1 个有说明 · 496 行
 
 仅供 kernel/linux 目录下的 C 文件使用。包含：
 - Linux/x86 syscall 号常量
@@ -7375,7 +7684,7 @@ tv 非空时用 kernel_get_ns 换算秒与微秒填入，返回 0，否则返回
 
 不要在驱动或用户接口中包含。
 
-<a id="fn-kernel-linux-syscall_internal.h-332"></a>
+<a id="fn-kernel-linux-syscall_internal.h-339"></a>
 
 ### `kernel_get_ns`
 
@@ -7387,7 +7696,7 @@ static inline uint64_t kernel_get_ns(void)
 
 直接返回 timer_get_ns() 的纳秒计数。
 
-**位置**：`kernel/linux/syscall_internal.h:332`
+**位置**：`kernel/linux/syscall_internal.h:339`
 
 <a id="mod-kernel-linux-syscall_trace.c"></a>
 
@@ -7605,7 +7914,7 @@ void syscall_trace_dump(uint16_t pid_filter, uint32_t max)
 
 ## kernel/main.c — Kernel main entry point
 
-`kernel/main.c` · 5 个函数 · 5 个有说明 · 346 行
+`kernel/main.c` · 5 个函数 · 5 个有说明 · 349 行
 
 Called from architecture-specific boot code
 
@@ -7674,15 +7983,16 @@ static void load_busybox(void *arg)
 
 **第 79 行**
 
-> 以 busybox 的 sh applet 进入交互 shell
+> 先执行 /etc/rcS（rootfs 里用来启动 dropbear 等后台服务），
+> 再 exec 成交互 shell。rcS 不存在时 [ -x ] 为假，直接继续。
 
-**第 83 行**
+**第 86 行**
 
 > 调用 ELF 加载器执行 /busybox。frame=NULL：这是内核线程，原地 exec
 > 成功后由 arch_enter_user() 直接进入用户态，本任务(以及它的 PID)
 > 就是 shell 本身，不再有 wrapper 残留在 ps 里。
 
-**第 96 行**
+**第 99 行**
 
 > 任务完成
 
@@ -7690,7 +8000,7 @@ static void load_busybox(void *arg)
 
 **位置**：`kernel/main.c:67`
 
-<a id="fn-kernel-main.c-101"></a>
+<a id="fn-kernel-main.c-104"></a>
 
 ### `kernel_main`
 
@@ -7705,52 +8015,52 @@ void kernel_main(void)
 <details>
 <summary>函数内备注（37 条）</summary>
 
-**第 103 行**
+**第 106 行**
 
 > 平台配置是纯数据(来自 build/&lt;platform&gt;/platform_static.c), 不碰硬件;
 > UART 驱动要用它查 MMIO 基址, 所以必须先跑。
 
-**第 109 行**
+**第 112 行**
 
 > UART 必须早于任何 KLOG —— 下面架构初始化里就有日志。此时异常向量/
 > 中断控制器可以尚未初始化, 本步只做轮询模式的串口配置。
 
-**第 116 行**
+**第 119 行**
 
 > Keep NEON enabled for AArch64 code paths that require it.
 
-**第 120 行**
+**第 123 行**
 
 > Initialize IDT and LAPIC
 
-**第 123 行**
+**第 126 行**
 
 > TSS(特权级切换用)在 cpu_init_bsp() 之后初始化：TSS.RSP0 要同步进
 > cpu_t::kernel_rsp0, 而 cpu_init_bsp() 会把 g_cpus[0] 整个 memset 掉。
 > IDT 不使用 IST(ist=0), 所以这里晚一点设置不影响异常处理。
 
-**第 130 行**
+**第 133 行**
 
 > 必须在 fs_init() 之前设置 stvec, 否则 ext4_mount 中的任何
 > CPU 异常都会落到 M-mode (OpenSBI), 导致 hart 被重置
 
-**第 137 行**
+**第 140 行**
 
 > 记录 boot 建立的内核根页表(x86_64 CR3 / RISC-V satp)。此刻仍跑在
 > 内核地址空间上；之后用户页表构造、调度切回内核任务都依赖它。
 > AArch64 的内核映射在 TTBR1, 没有这个抽象, 记录到的是 0。
 
-**第 145 行**
+**第 148 行**
 
 > mmu.S 建立的 1GiB 内核映射必须与 RV_KERNEL_MAP_LIST 完全一致；
 > 缺一条就 panic 在启动期, 而不是等 syscall 期间 Store PF。
 
-**第 151 行**
+**第 154 行**
 
 > 应用编译期模块白名单(Makefile 的 LOG_MODULES=)并打印生效配置。
 > 必须在 UART 可用之后, 任何模块日志之前。
 
-**第 157 行**
+**第 160 行**
 
 > 调用栈回溯自检：造一条已知的调用链, 验证&quot;展开 + 符号化&quot;整条路是通的。
 
@@ -7762,76 +8072,76 @@ void kernel_main(void)
 > 镜像本身完全正常, 但 panic 打出来的函数名会整体错位 —— 假的调用栈比
 > 打不出来更危险, 它会把人带到完全错误的方向。这里当场喊出来。
 
-**第 168 行**
+**第 171 行**
 
 > backtrace_selftest();
 
-**第 170 行**
+**第 173 行**
 
 > 探测/设定缓存行大小(cache API 的 range 操作用它做步长)。
 > 以前从来没人调用, 于是所有架构都吃硬编码的 64。
 
-**第 176 行**
+**第 179 行**
 
 > Print welcome message
 
-**第 177 行**
+**第 180 行**
 
 > 一条事实一行 —— 拆成三行没有多出任何信息
 
-**第 180 行**
+**第 183 行**
 
 > ── 字符串/内存函数自检(STRING_TEST=1, 跑完继续启动)────────
 
-**第 182 行（行尾）**
+**第 185 行（行尾）**
 
 > tests/unit-test/string_test.c
 
-**第 186 行**
+**第 189 行**
 
 > ── 初始化物理内存管理器 ─────────────────────────────────
 
-**第 187 行**
+**第 190 行**
 
 > 链接脚本导出的 __kernel_image_start/end 是虚拟地址：高半区代码
 > 对低物理地址的 ABS 符号做 PC 相对寻址会超出 ADRP/auipc/RIP-rel 的
 > 范围(实测 aarch64 报 R_AARCH64_ADR_PREL_PG_HI21 truncated to fit)。
 > 换算放在这里 —— boot 层知道 KERNEL_VMA, PMM 只收物理地址。
 
-**第 197 行**
+**第 200 行**
 
 > 驱动阶段（一）：中断控制器、时间基准、根块设备。
 
 > IRQ/TIME 不依赖文件系统，提前初始化；STORAGE 必须先于 fs_init()，
 > 由 ramblk/sdblk 在 probe 里注册根块设备。
 
-**第 210 行**
+**第 213 行**
 
 > 测试入口：普通启动在这里什么都不跑；只有 PMM_TEST=1 / KMEM_TEST=1
 > 等测试变体才会执行对应测试（具体内容在 tests/unit-test/unit_test.c）。
 
-**第 216 行**
+**第 219 行**
 
 > 驱动阶段（二）：DMA/ION/NPU/TPU
 
-**第 219 行**
+**第 222 行**
 
 > ── 初始化任务子系统 ─────────────────────────────────
 
-**第 221 行（行尾）**
+**第 224 行（行尾）**
 
 > 安装 BSP per-CPU 指针
 
-**第 225 行（行尾）**
+**第 228 行（行尾）**
 
 > 必须在 cpu_init_bsp() 之后(见上方说明)
 
-**第 230 行**
+**第 233 行**
 
 > 启动早期的 fs_init / ext4 装载等长临界区不污染运行时 RT 基线；
 > 此时只有 BSP、没有用户任务/tick 回调，清空统计不会和别的核竞争。
 
-**第 236 行**
+**第 239 行**
 
 > 先把 AP 拉起来, 再创建任何可能被摊核的任务。
 
@@ -7841,35 +8151,35 @@ void kernel_main(void)
 > 分时, AP bring-up 和 IPI 都会被拖死。放到任务创建之前, 任何模式
 > (直启 guest / busybox / 网络)都能按真实核数摊开。
 
-**第 248 行**
+**第 251 行**
 
 > 放在创建 net-poll / busybox 之前：这些长期就绪任务会把 idle 任务
 > 挤到队尾，测试的 boot 上下文（idle）在任务退出后不一定马上拿回 CPU。
 
-**第 257 行**
+**第 260 行**
 
 > 同样必须在创建 net-poll / busybox 之前运行：boot 上下文不是可调度
 > 的 task（idle 永不入就绪队列）。一旦 net-poll 这种&quot;永远 ready&quot;的
 > NORMAL 任务存在，boot 被 tick 抢占后就不会再被调度回来，demo 的
 > 调用点根本到不了。demo 自己临时安装 tick 回调，跑完摘掉。
 
-**第 267 行**
+**第 270 行**
 
 > 驱动阶段（三）：网卡；net_init() 需要驱动先注册 netdev。
 > guest 直启和 VMM 自测不需要网络，由测试变体的 boot 对象声明跳过。
 
-**第 279 行**
+**第 282 行**
 
 > 选择启动模式：
 > 默认 / 普通 shell      → busybox
 > GUEST_LINUX=1          → tests/unit-test/guest_test.c
 > VMM_TEST=1             → tests/unit-test/vcpu_thread_test.c
 
-**第 299 行**
+**第 302 行**
 
 > SMP 检查完成, 现在才启动 busybox 交互 shell
 
-**第 308 行**
+**第 311 行**
 
 > SMP 结果打一条 INFO。
 
@@ -7883,34 +8193,34 @@ void kernel_main(void)
 > 上线的。两者不等(PSCI CPU_ON 失败, 核被固件扣住)是最该一眼看出来的
 > 情况, 只报一个的话那种情况会伪装成一切正常。
 
-**第 323 行**
+**第 326 行**
 
 > ── 启用抢占, 进入 idle 循环(所有模式共用)─────────
 > 在所有任务创建完成后启用, 避免 tick 打断内核初始化路径。
 > 切换到 idle 专用栈(防止 boot 栈在频繁中断下溢出)。
 
-**第 332 行**
+**第 335 行**
 
 > SMP 健康检查：抢占启用后立刻验证所有核 timer 都在 tick。
 
-**第 335 行**
+**第 338 行**
 
 > SMP 线程分发自检(当前默认关闭，测试变体可手工打开)。SMP=1 时也会跑,
 > 验证 round-robin 自身不破坏单核。失败仅 KLOG_ERROR, 不 panic, 避免
 > 影响后续 busybox / vmm 测试。
 
-**第 339 行**
+**第 342 行**
 
 > extern void smp_thread_test_run(uint32_t, uint32_t, uint32_t);
 > smp_thread_test_run(4, 200, 800);
 
-**第 344 行**
+**第 347 行**
 
 > 切到 idle 栈并进入 idle 主循环(永不返回)。
 
 </details>
 
-**位置**：`kernel/main.c:101`
+**位置**：`kernel/main.c:104`
 
 <a id="mod-kernel-mm-aarch64-stage2.c"></a>
 
@@ -11286,1123 +11596,6 @@ void mm_vm_switch_user(uint64_t pgd_phys)
 
 **位置**：`kernel/mm/x86_64/vmm.c:275`
 
-<a id="mod-kernel-net-bwtest.c"></a>
-
-## kernel/net/bwtest.c — 以太网带宽测试：UDP 丢弃式接收端 + 每秒速率统计
-
-`kernel/net/bwtest.c` · 6 个函数 · 6 个有说明 · 241 行
-
-── 为什么用 UDP 而不是 TCP ──────────────────────────────────────────────
-kernel/net/lwip_port/lwipopts.h 里
-TCP_WND     = 4 * TCP_MSS = 5840 字节
-TCP_SND_BUF = 4 * TCP_MSS = 5840 字节
-收发窗口都只有 5840 字节, TCP 吞吐被"在途字节数 / RTT"卡死在几 MB/s 量级 ——
-拿 TCP 流去测, 量到的是窗口大小, 不是以太网和驱动本身的能力。
-UDP 没有窗口也没有 ACK 往返, 才能真正把线打满, 暴露 RX 环深度,
-轮询节奏, 拷贝开销这些真实瓶颈。
-
-── 为什么直接调 kprintf 而不走 KLOG_* ───────────────────────────────────
-测性能必须用 LOG=none 构建：收包热路径上的 KLOG(kernel/net/netdev.c 与
-kernel/net/lwip_port/netif_avatar.c 每 32 帧各打一条)走的是 SG2002 的
-同步串口路径 driver/uart/uart_dw.c 的 sg2002_dbg_putc(), 逐字节 busy-wait,
-每 32 帧要阻塞 ~7.6ms, 而同样 32 帧在线上只要 3.9ms —— 日志本身就是瓶颈。
-但 LOG=none 会把 KLOG_* 编译期抹成 do{}while(0), 所以本模块的统计输出
-自己调 kprintf(include/klog.h), 这样 LOG=none 构建里依然可见。
-
-── 报文格式 ────────────────────────────────────────────────────────────
-每条 UDP datagram 开头 8 字节头, 其后是任意填充(内容不解析)：
-offset 0..3: magic = 0x41564257 ("AVBW"), 小端
-offset 4..7: seq   从 0 递增的序号, 小端
-带 magic 是为了不把链路上的杂包(ARP / IPv6 / DHCP 广播)混进统计。
-
-PC 侧(PowerShell, 无需装任何软件)：
-
-$ip='192.168.7.1'; $port=1235; $n=50000; $size=1400
-$c = New-Object Net.Sockets.UdpClient
-$c.Connect($ip, $port)
-$buf = New-Object byte[] $size
-[BitConverter]::GetBytes([uint32]0x41564257).CopyTo($buf, 0)
-$sw = [Diagnostics.Stopwatch]::StartNew()
-for ($i=0; $i -lt $n; $i++) {
-[BitConverter]::GetBytes([uint32]$i).CopyTo($buf, 4)
-[void]$c.Send($buf, $size)
-}
-$sw.Stop()
-$mb = $n * $size / 1MB
-"发送 {0:N1} MB / {1:N2} s = {2:N2} MB/s ({3:N1} Mbps)" -f `
-$mb, $sw.Elapsed.TotalSeconds, ($mb/$sw.Elapsed.TotalSeconds), `
-($mb*8/$sw.Elapsed.TotalSeconds)
-$c.Close()
-
-注意：Windows 每发送一条就要做一次 sendto 系统调用, 1400 字节/包时
-100 Mbps 只需要约 9000 包/秒, PowerShell 的循环开销远够用, 不会成为瓶颈。
-
-<a id="fn-kernel-net-bwtest.c-94"></a>
-
-### `bw_rd32le`
-
-```c
-static inline uint32_t bw_rd32le(const uint8_t *p)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-按小端顺序从 4 个字节拼出 32 位整数。
-
-**位置**：`kernel/net/bwtest.c:94`
-
-<a id="fn-kernel-net-bwtest.c-99"></a>
-
-### `bw_reset_window`
-
-```c
-static void bw_reset_window(uint64_t now_ms)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-清零当前统计窗口的包数、字节数、首末序号、乱序数与起始时间。
-
-**位置**：`kernel/net/bwtest.c:99`
-
-<a id="fn-kernel-net-bwtest.c-111"></a>
-
-### `bw_report`
-
-```c
-static void bw_report(uint32_t window_ms)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-由窗口统计计算丢失数、MB/s、Mbps 与平均包长，并入累计值后打印一行报告。
-
-<details>
-<summary>函数内备注（2 条）</summary>
-
-**第 118 行**
-
-> 序号从 0 连续递增时, [first, max] 之间应有的包数减去实收即为丢失
-
-**第 129 行**
-
-> 先并入累计再打印 —— 否则同一行里窗口 lost 和累计 lost 会差一个窗口,
-> 看起来像是&quot;丢了 14242 但累计一个没丢&quot;, 很误导。
-
-</details>
-
-**位置**：`kernel/net/bwtest.c:111`
-
-<a id="fn-kernel-net-bwtest.c-144"></a>
-
-### `bwtest_poll`
-
-```c
-void bwtest_poll(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-未运行时直接返回；距上次报告满间隔则报告并重置窗口，连续空窗口达上限后停止统计。
-
-<details>
-<summary>函数内备注（2 条）</summary>
-
-**第 147 行（行尾）**
-
-> 快路径：一次 load
-
-**第 157 行**
-
-> 空窗口：发送端可能已经停了, 连着几个空窗口就收工不再刷屏
-
-</details>
-
-**位置**：`kernel/net/bwtest.c:144`
-
-<a id="fn-kernel-net-bwtest.c-171"></a>
-
-### `bw_recv`
-
-```c
-static void bw_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-校验魔数后累计包数与字节数并更新序号乱序统计，首包时开启统计，最后释放 pbuf。
-
-<details>
-<summary>函数内备注（1 条）</summary>
-
-**第 187 行**
-
-> pbuf 可能是链式的, 用 pbuf_copy_partial 取头, 不假设内存连续
-
-</details>
-
-**位置**：`kernel/net/bwtest.c:171`
-
-<a id="fn-kernel-net-bwtest.c-223"></a>
-
-### `bwtest_init`
-
-```c
-void bwtest_init(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-创建 UDP PCB、绑定带宽测试端口并注册接收回调，失败时清理并报错。
-
-**位置**：`kernel/net/bwtest.c:223`
-
-<a id="mod-kernel-net-dhcp_server.c"></a>
-
-## kernel/net/dhcp_server.c
-
-`kernel/net/dhcp_server.c` · 10 个函数 · 10 个有说明 · 235 行
-
-<a id="fn-kernel-net-dhcp_server.c-54"></a>
-
-### `put_be32`
-
-```c
-static void put_be32(uint8_t *p, uint32_t v)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-把 32 位值按大端顺序写入 4 字节缓冲。
-
-**位置**：`kernel/net/dhcp_server.c:54`
-
-<a id="fn-kernel-net-dhcp_server.c-62"></a>
-
-### `ip4_to_be32`
-
-```c
-static uint32_t ip4_to_be32(const ip4_addr_t *ip)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-把 lwIP 的 ip4 地址按 32 位大端序重新排列返回。
-
-**位置**：`kernel/net/dhcp_server.c:62`
-
-<a id="fn-kernel-net-dhcp_server.c-69"></a>
-
-### `put_ip`
-
-```c
-static void put_ip(uint8_t *p, const ip4_addr_t *ip)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-经 ip4_to_be32 把 IP 地址以大端序写入缓冲。
-
-**位置**：`kernel/net/dhcp_server.c:69`
-
-<a id="fn-kernel-net-dhcp_server.c-74"></a>
-
-### `add_opt_u8`
-
-```c
-static void add_opt_u8(uint8_t *buf, size_t *off, uint8_t opt, uint8_t val)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-在缓冲偏移处写入一个 1 字节长度的 DHCP 选项并推进偏移。
-
-**位置**：`kernel/net/dhcp_server.c:74`
-
-<a id="fn-kernel-net-dhcp_server.c-81"></a>
-
-### `add_opt_ip`
-
-```c
-static void add_opt_ip(uint8_t *buf, size_t *off, uint8_t opt, const ip4_addr_t *ip)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-写入一个长度 4 的 IP 地址 DHCP 选项并推进偏移。
-
-**位置**：`kernel/net/dhcp_server.c:81`
-
-<a id="fn-kernel-net-dhcp_server.c-89"></a>
-
-### `add_opt_u32`
-
-```c
-static void add_opt_u32(uint8_t *buf, size_t *off, uint8_t opt, uint32_t val)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-写入一个长度 4 的 32 位大端 DHCP 选项并推进偏移。
-
-**位置**：`kernel/net/dhcp_server.c:89`
-
-<a id="fn-kernel-net-dhcp_server.c-97"></a>
-
-### `dhcp_get_msg_type`
-
-```c
-static uint8_t dhcp_get_msg_type(const uint8_t *pkt, size_t len)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-从固定头之后遍历选项，返回单字节消息类型，越界、缺项或长度不符返回 0。
-
-**位置**：`kernel/net/dhcp_server.c:97`
-
-<a id="fn-kernel-net-dhcp_server.c-120"></a>
-
-### `dhcp_send_reply`
-
-```c
-static void dhcp_send_reply(const uint8_t *req, size_t req_len, uint8_t msg_type)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-构造 BOOTREPLY 回显事务号与客户端地址、填租约和选项，经 UDP 广播给客户端并打日志。
-
-<details>
-<summary>函数内备注（5 条）</summary>
-
-**第 129 行（行尾）**
-
-> xid
-
-**第 130 行（行尾）**
-
-> flags
-
-**第 131 行（行尾）**
-
-> yiaddr
-
-**第 132 行（行尾）**
-
-> siaddr
-
-**第 133 行（行尾）**
-
-> chaddr
-
-</details>
-
-**位置**：`kernel/net/dhcp_server.c:120`
-
-<a id="fn-kernel-net-dhcp_server.c-172"></a>
-
-### `dhcp_recv`
-
-```c
-static void dhcp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-拷贝并校验请求头、硬件类型与魔数，DISCOVER 回 OFFER、REQUEST 回 ACK，其余丢弃。
-
-**位置**：`kernel/net/dhcp_server.c:172`
-
-<a id="fn-kernel-net-dhcp_server.c-210"></a>
-
-### `dhcp_server_init`
-
-```c
-void dhcp_server_init(const ip4_addr_t *server_ip, const ip4_addr_t *netmask, const ip4_addr_t *lease_ip)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-已初始化则返回，否则保存服务器配置并创建绑定 DHCP 端口的 UDP PCB 注册回调。
-
-**位置**：`kernel/net/dhcp_server.c:210`
-
-<a id="mod-kernel-net-http_server.c"></a>
-
-## kernel/net/http_server.c
-
-`kernel/net/http_server.c` · 11 个函数 · 11 个有说明 · 284 行
-
-<a id="fn-kernel-net-http_server.c-19"></a>
-
-### `snfmt`
-
-```c
-static int snfmt(char *buf, int size, const char *fmt, ...)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-用 my_vsnprintf 按可变参数把格式化结果写入缓冲并返回长度。
-
-**位置**：`kernel/net/http_server.c:19`
-
-<a id="fn-kernel-net-http_server.c-98"></a>
-
-### `build_response`
-
-```c
-static void build_response(http_conn_t *c)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-以内嵌首页为响应体，生成 200 响应头与长度，并把连接状态置为发送头部。
-
-**位置**：`kernel/net/http_server.c:98`
-
-<a id="fn-kernel-net-http_server.c-116"></a>
-
-### `conn_try_send`
-
-```c
-static void conn_try_send(struct tcp_pcb *tpcb, http_conn_t *c)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-按发送缓冲分块写响应头与响应体，全部写完则关闭连接，无空间则等下次回调继续。
-
-**位置**：`kernel/net/http_server.c:116`
-
-<a id="fn-kernel-net-http_server.c-158"></a>
-
-### `conn_close`
-
-```c
-static void conn_close(struct tcp_pcb *tpcb, http_conn_t *c)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-先清空 TCP 的 arg、recv、sent、err 回调，再释放连接槽并关闭 PCB。
-
-**位置**：`kernel/net/http_server.c:158`
-
-<a id="fn-kernel-net-http_server.c-168"></a>
-
-### `http_sent`
-
-```c
-static err_t http_sent(void *arg, struct tcp_pcb *tpcb, u16_t len)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-发送缓冲出现空位时继续推进该连接的响应发送。
-
-**位置**：`kernel/net/http_server.c:168`
-
-<a id="fn-kernel-net-http_server.c-178"></a>
-
-### `http_recv`
-
-```c
-static err_t http_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-出错或空 pbuf 时关闭连接，否则确认接收、生成固定首页响应并开始发送。
-
-**位置**：`kernel/net/http_server.c:178`
-
-<a id="fn-kernel-net-http_server.c-203"></a>
-
-### `http_err`
-
-```c
-static void http_err(void *arg, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-释放出错连接对应的连接槽。
-
-**位置**：`kernel/net/http_server.c:203`
-
-<a id="fn-kernel-net-http_server.c-215"></a>
-
-### `conn_alloc`
-
-```c
-static http_conn_t *conn_alloc(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-寻找空闲连接槽，标记占用、清零并置为接收请求状态，无空闲则返回 NULL。
-
-**位置**：`kernel/net/http_server.c:215`
-
-<a id="fn-kernel-net-http_server.c-228"></a>
-
-### `conn_free`
-
-```c
-static void conn_free(http_conn_t *c)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-由连接指针计算槽位下标并清除其占用标记。
-
-**位置**：`kernel/net/http_server.c:228`
-
-<a id="fn-kernel-net-http_server.c-237"></a>
-
-### `http_accept`
-
-```c
-static err_t http_accept(void *arg, struct tcp_pcb *newpcb, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-分配连接槽并为新 PCB 注册 recv、sent、err 回调，无槽时中止连接。
-
-**位置**：`kernel/net/http_server.c:237`
-
-<a id="fn-kernel-net-http_server.c-258"></a>
-
-### `http_server_init`
-
-```c
-void http_server_init(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-清空连接表，创建并绑定 HTTP 端口的 TCP PCB，转为监听并注册 accept 回调。
-
-**位置**：`kernel/net/http_server.c:258`
-
-<a id="mod-kernel-net-lwip_port-netif_avatar.c"></a>
-
-## kernel/net/lwip_port/netif_avatar.c
-
-`kernel/net/lwip_port/netif_avatar.c` · 3 个函数 · 3 个有说明 · 115 行
-
-<a id="fn-kernel-net-lwip_port-netif_avatar.c-18"></a>
-
-### `avatar_linkoutput`
-
-```c
-static err_t avatar_linkoutput(struct netif *netif, struct pbuf *p)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-把 pbuf 链拷贝进栈上帧缓冲，超长返回 ERR_BUF，否则交 netdev_send 发送并映射错误码。
-
-**位置**：`kernel/net/lwip_port/netif_avatar.c:18`
-
-<a id="fn-kernel-net-lwip_port-netif_avatar.c-38"></a>
-
-### `avatar_netif_init`
-
-```c
-err_t avatar_netif_init(struct netif *netif)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-从默认网卡取 MAC，设置 netif 名称、ARP 输出、链路输出、硬件地址、MTU 与标志。
-
-**位置**：`kernel/net/lwip_port/netif_avatar.c:38`
-
-<a id="fn-kernel-net-lwip_port-netif_avatar.c-57"></a>
-
-### `avatar_lwip_poll_rx`
-
-```c
-void avatar_lwip_poll_rx(struct netif *netif)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-无 pending 时每 16 次兜底查一次，循环按最大帧长分配 pbuf 让驱动直收，收窄长度后交给 netif input。
-
-<details>
-<summary>函数内备注（4 条）</summary>
-
-**第 62 行**
-
-> ── 空轮询快速路径 ──────────────────────────────────────────────────
-
-> 收包中断是可靠的&quot;有新帧了&quot;信号(驱动在 ISR 里 netdev_rx_wakeup())。
-> 没有该信号时整段跳过, 连描述符都不碰 —— 描述符的 cache invalidate
-> 每次带两次 fence, 而 net-poll 空闲时每秒空转约 10 万次, 那是 ~9% 的
-> CPU, 在 CPU 份额紧张时这 9% 直接决定丢不丢包。
-
-> 每 16 次兜底真查一遍：万一中断丢了(或驱动没有中断通知机制)也不会
-> 永久停摆, 最坏是空载时多花 ~0.6% 的 CPU。
-
-**第 78 行**
-
-> 先按最大帧长分配 pbuf, 再让驱动把帧直接写进它的 payload ——
-> 这样全路径只剩一次 1400 字节的拷贝(此前是&quot;驱动→栈上 frame→pbuf&quot;
-> 两次, 实测共占每帧开销的 62%)。
-
-> 按 PBUF_POOL_BUFSIZE(1536) 分配, pool 本来就不管请求长度, 总是给
-> 一整块, 所以按最大帧长要并不会更贵。收到后 pbuf_realloc 收窄到实际
-> 长度(单缓冲 pbuf 只是改 len/tot_len, 不搬数据)。
-
-**第 90 行（行尾）**
-
-> 池满, 下一轮再试
-
-**第 102 行**
-
-> 与 netdev.c 的 rx 日志同一级别 + 同一模块位：同一个包可能被两层
-> 各记一次(recv_into 缺失时 netdev 会走自己的 recv)。
-
-</details>
-
-**位置**：`kernel/net/lwip_port/netif_avatar.c:57`
-
-<a id="mod-kernel-net-lwip_port-sys_arch.c"></a>
-
-## kernel/net/lwip_port/sys_arch.c
-
-`kernel/net/lwip_port/sys_arch.c` · 1 个函数 · 1 个有说明 · 14 行
-
-<a id="fn-kernel-net-lwip_port-sys_arch.c-11"></a>
-
-### `sys_now`
-
-```c
-u32_t sys_now(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-返回基于系统运行时间的毫秒计数，供 lwIP 使用。
-
-**位置**：`kernel/net/lwip_port/sys_arch.c:11`
-
-<a id="mod-kernel-net-net.c"></a>
-
-## kernel/net/net.c
-
-`kernel/net/net.c` · 3 个函数 · 3 个有说明 · 148 行
-
-<a id="fn-kernel-net-net.c-28"></a>
-
-### `net_init`
-
-```c
-void net_init(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-初始化 lwIP、添加并启用 av 网卡、设置静态地址，再启动 DHCP、echo、带宽测试与 HTTP 服务。
-
-<details>
-<summary>函数内备注（1 条）</summary>
-
-**第 52 行**
-
-> 收包中断不唤醒任何任务(原因见下面&quot;收包唤醒链路(暂缓)&quot;)：
-> 驱动在 ISR 里只调 netdev_rx_wakeup() 置一个&quot;有新帧&quot;的标志, net-poll
-> 用 netdev_rx_pending() 读它来挡掉空轮询。net-poll 本身走协作式让出,
-> 始终在就绪队列里, 不存在&quot;需要被唤醒&quot;这回事。
-
-> 等异常返回路径能支持&quot;任务上下文里阻塞, 由中断唤醒&quot;之后, 再在这里挂
-> 真正唤醒 net-poll 的钩子。
-
-</details>
-
-**位置**：`kernel/net/net.c:28`
-
-<a id="fn-kernel-net-net.c-73"></a>
-
-### `net_poll_once`
-
-```c
-void net_poll_once(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-网络就绪时轮询网卡收包、lwIP 超时处理与带宽统计。
-
-**位置**：`kernel/net/net.c:73`
-
-<a id="fn-kernel-net-net.c-116"></a>
-
-### `net_poll_task`
-
-```c
-void net_poll_task(void *arg)
-```
-
-目标形态是：net-poll 空闲时 task_block() 阻塞, 由收包中断唤醒。这样它在
-没有流量时不烧 CPU, 也就不会在 g++ 编译这类 CPU 饱和场景下跟别的任务抢
-时间片, 进而让 RX 环溢出丢包。
-
-这条路目前走不通, 已退回协作式让出(见 net_poll_task)。
-原因在内核的异常返回路径, 不在网络层：
-
-boot/riscv64/exception.S 在 sched_check_and_yield_from_trap() 返回后,
-仍然假定 sp 指向进入 trap 时构造的那个帧：
-
-call sched_check_and_yield_from_trap   ← 这里可能已经切换了任务
-ld   t0, 32*8(sp) / csrw sepc, t0
-ld   t0, 35*8(sp) / csrw sstatus, t0   ← 仍按旧假设从栈上读
-
-被中断抢占的任务满足这个假设(它的 sp 本就是自己 trap frame 的基址),
-所以一直没暴露。但在任务上下文里通过 task_block() 睡下的任务不满足 ——
-它的 sp 指向内核栈中间的 sched_schedule 调用帧, 那里没有 trap frame。
-被唤醒切过去时会从栈上读到垃圾并写进 sstatus, 结果中断从此不再投递。
-
-实测(SG2002, LOG=none)：改成阻塞之后, tick 回调打在 10/20/30/40ms 后
-再无输出(定时器停摆), 串口失去响应, ping 不通；而 net-poll 的循环计数
-停在它阻塞的那一刻 —— 任务被解阻塞了, 但再没被调度起来。把阻塞改回
-task_yield() 后全部恢复：收包 95 Mbps, 零丢包。
-
-要支持这个模式, 得先让异常返回路径在调度切换之后重新取得当前任务的帧指针
-(例如把 frame 指针存进 per-CPU 变量, 由调度器在切换时更新)。
-在那之前, netdev 层的 netdev_rx_wakeup()(驱动 ISR 调用)只置标志, 不唤醒
-任何任务：net-poll 靠 netdev_rx_pending() 读这个标志来省掉空轮询。
-
-<details>
-<summary>函数内备注（1 条）</summary>
-
-**第 130 行**
-
-> 回到协作式让出。
-
-> 注意： 不能改成 task_block() 阻塞 + 由中断唤醒：本内核的异常返回路径
-> (boot/riscv64/exception.S)在 sched_check_and_yield_from_trap()
-> 返回后仍然假定 sp 指向本次 trap 的帧：
-> call sched_check_and_yield_from_trap   ← 这里可能已切换任务
-> ld t0, 35*8(sp) / csrw sstatus, t0     ← 按旧假设从栈上读
-> 被抢占的任务满足这个假设(它的 sp 本就是自己的 trap frame),
-> 但在任务上下文里通过 task_block() 睡下的任务, sp 指向内核栈中间的
-> sched_schedule 调用帧 —— 被唤醒切过去时会从那里读到垃圾并写进
-> sstatus, 结果中断从此不再投递(实测：定时器几毫秒内停摆)。
-
-> 要支持&quot;中断唤醒阻塞任务&quot;, 得先让异常返回路径在切换后重新取得正确
-> 的帧指针。在那之前, net-poll 只能继续协程式让出。
-
-</details>
-
-**位置**：`kernel/net/net.c:116`
-
-<a id="mod-kernel-net-netdev.c"></a>
-
-## kernel/net/netdev.c — 收包通知状态。只在启动阶段写一次(irq_backed), 运行期读；
-
-`kernel/net/netdev.c` · 9 个函数 · 9 个有说明 · 118 行
-
-pending 由 ISR 置位, 轮询方读取并清除。
-
-<a id="fn-kernel-net-netdev.c-21"></a>
-
-### `netdev_rx_set_irq_backed`
-
-```c
-void netdev_rx_set_irq_backed(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-标记当前网卡收包有中断通知，使轮询可依赖 pending 标志跳过空转。
-
-**位置**：`kernel/net/netdev.c:21`
-
-<a id="fn-kernel-net-netdev.c-27"></a>
-
-### `netdev_rx_wakeup`
-
-```c
-void netdev_rx_wakeup(void)
-```
-
-中断上下文：只置一个标志
-
-**位置**：`kernel/net/netdev.c:27`
-
-<a id="fn-kernel-net-netdev.c-32"></a>
-
-### `netdev_rx_pending`
-
-```c
-bool netdev_rx_pending(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-无中断通知时恒返回 true；有通知时读取并清除 pending 标志后返回是否有新帧。
-
-<details>
-<summary>函数内备注（1 条）</summary>
-
-**第 34 行**
-
-> 没有中断通知机制的驱动：老实报告&quot;可能有帧&quot;, 轮询方每次都查
-
-</details>
-
-**位置**：`kernel/net/netdev.c:32`
-
-<a id="fn-kernel-net-netdev.c-45"></a>
-
-### `netdev_register`
-
-```c
-int netdev_register(netdev_t *dev)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-校验设备包含 send 与 recv 后设为默认网卡并打印名称与 MAC，非法设备返回 -1。
-
-**位置**：`kernel/net/netdev.c:45`
-
-<a id="fn-kernel-net-netdev.c-58"></a>
-
-### `netdev_default`
-
-```c
-netdev_t *netdev_default(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-返回当前注册的默认网卡指针。
-
-**位置**：`kernel/net/netdev.c:58`
-
-<a id="fn-kernel-net-netdev.c-63"></a>
-
-### `netdev_send`
-
-```c
-int netdev_send(const uint8_t *frame, size_t len)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-参数合法时把帧交给默认网卡的 send 回调发送，否则返回 -1。
-
-**位置**：`kernel/net/netdev.c:63`
-
-<a id="fn-kernel-net-netdev.c-71"></a>
-
-### `netdev_recv`
-
-```c
-int netdev_recv(uint8_t *frame, size_t maxlen)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-调用默认网卡 recv 接收一帧，成功时累计计数并采样打印帧长度与以太类型。
-
-<details>
-<summary>函数内备注（1 条）</summary>
-
-**第 81 行**
-
-> 逐包一条：只能 DEBUG + 模块位 + 采样。注意 netdev_recv_into 在驱动
-> 没有 recv_into 时会回退到这里, 而 netif_avatar 自己也会打一条 ——
-> 所以两处的级别和模块位必须一致, 否则同一个包会被两层重复输出。
-
-</details>
-
-**位置**：`kernel/net/netdev.c:71`
-
-<a id="fn-kernel-net-netdev.c-96"></a>
-
-### `netdev_recv_into`
-
-```c
-int netdev_recv_into(uint8_t *dst, size_t maxlen)
-```
-
-同 netdev_recv, 但让驱动直接写进 dst。
-驱动没有实现 recv_into 时回退到 recv(此时 driver 会经由内部缓冲再拷一次)。
-
-**位置**：`kernel/net/netdev.c:96`
-
-<a id="fn-kernel-net-netdev.c-109"></a>
-
-### `netdev_mac`
-
-```c
-void netdev_mac(uint8_t mac[6])
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-无默认网卡时把输出 MAC 清零，否则复制其 6 字节 MAC。
-
-**位置**：`kernel/net/netdev.c:109`
-
-<a id="mod-kernel-net-tcp_echo.c"></a>
-
-## kernel/net/tcp_echo.c
-
-`kernel/net/tcp_echo.c` · 4 个函数 · 4 个有说明 · 88 行
-
-<a id="fn-kernel-net-tcp_echo.c-13"></a>
-
-### `echo_recv`
-
-```c
-static err_t echo_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-对端关闭时关闭连接；否则确认接收数据并逐 pbuf 回写，最后 output 并释放。
-
-**位置**：`kernel/net/tcp_echo.c:13`
-
-<a id="fn-kernel-net-tcp_echo.c-44"></a>
-
-### `echo_err`
-
-```c
-static void echo_err(void *arg, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-打印连接被中止的警告日志。
-
-**位置**：`kernel/net/tcp_echo.c:44`
-
-<a id="fn-kernel-net-tcp_echo.c-50"></a>
-
-### `echo_accept`
-
-```c
-static err_t echo_accept(void *arg, struct tcp_pcb *newpcb, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-为新连接注册接收与错误回调并打印已接受连接的日志。
-
-**位置**：`kernel/net/tcp_echo.c:50`
-
-<a id="fn-kernel-net-tcp_echo.c-64"></a>
-
-### `tcp_echo_init`
-
-```c
-void tcp_echo_init(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-创建绑定 1234 端口的 TCP PCB，转为监听并注册 accept 回调，失败时关闭并报错。
-
-**位置**：`kernel/net/tcp_echo.c:64`
-
-<a id="mod-kernel-net-webcam_httpd.c"></a>
-
-## kernel/net/webcam_httpd.c
-
-`kernel/net/webcam_httpd.c` · 13 个函数 · 13 个有说明 · 360 行
-
-<a id="fn-kernel-net-webcam_httpd.c-22"></a>
-
-### `snfmt`
-
-```c
-static int snfmt(char *buf, int size, const char *fmt, ...)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-用 my_vsnprintf 按可变参数把格式化结果写入缓冲并返回长度。
-
-**位置**：`kernel/net/webcam_httpd.c:22`
-
-<a id="fn-kernel-net-webcam_httpd.c-38"></a>
-
-### `webcam_grab_frame`
-
-```c
-static int webcam_grab_frame(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-抓帧间隔未到或失败次数达上限时返回缓存帧长度，否则记录时间、递增失败计数并返回失败。
-
-**位置**：`kernel/net/webcam_httpd.c:38`
-
-<a id="fn-kernel-net-webcam_httpd.c-121"></a>
-
-### `match_path`
-
-```c
-static int match_path(const char *req, uint16_t len, const char *path, size_t plen)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-校验请求以 GET 空格开头且路径前缀匹配，并跟随空格、问号或回车，返回是否命中。
-
-**位置**：`kernel/net/webcam_httpd.c:121`
-
-<a id="fn-kernel-net-webcam_httpd.c-134"></a>
-
-### `build_response`
-
-```c
-static int build_response(webcam_conn_t *c, const char *req, uint16_t len)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-对 /frame.jpg 抓帧成功回 JPEG、失败回 503，其余路径回内嵌首页，均置为发送头部。
-
-**位置**：`kernel/net/webcam_httpd.c:134`
-
-<a id="fn-kernel-net-webcam_httpd.c-185"></a>
-
-### `conn_try_send`
-
-```c
-static void conn_try_send(struct tcp_pcb *tpcb, webcam_conn_t *c)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-按发送缓冲分块写响应头与响应体，写完或响应体为空时关闭连接，无空间则等待下次回调。
-
-**位置**：`kernel/net/webcam_httpd.c:185`
-
-<a id="fn-kernel-net-webcam_httpd.c-235"></a>
-
-### `conn_close`
-
-```c
-static void conn_close(struct tcp_pcb *tpcb, webcam_conn_t *c)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-先清空 TCP 的 arg、recv、sent、err 回调，再释放连接槽并关闭 PCB。
-
-**位置**：`kernel/net/webcam_httpd.c:235`
-
-<a id="fn-kernel-net-webcam_httpd.c-245"></a>
-
-### `webcam_sent`
-
-```c
-static err_t webcam_sent(void *arg, struct tcp_pcb *tpcb, u16_t len)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-发送缓冲出现空位时继续推进该连接的响应发送。
-
-**位置**：`kernel/net/webcam_httpd.c:245`
-
-<a id="fn-kernel-net-webcam_httpd.c-255"></a>
-
-### `webcam_recv`
-
-```c
-static err_t webcam_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-出错或空 pbuf 时关闭连接，否则确认接收、按请求构建响应并开始发送。
-
-**位置**：`kernel/net/webcam_httpd.c:255`
-
-<a id="fn-kernel-net-webcam_httpd.c-280"></a>
-
-### `webcam_err`
-
-```c
-static void webcam_err(void *arg, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-释放出错连接对应的连接槽。
-
-**位置**：`kernel/net/webcam_httpd.c:280`
-
-<a id="fn-kernel-net-webcam_httpd.c-291"></a>
-
-### `conn_alloc`
-
-```c
-static webcam_conn_t *conn_alloc(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-寻找空闲连接槽，标记占用、清零并置为接收请求状态，无空闲则返回 NULL。
-
-**位置**：`kernel/net/webcam_httpd.c:291`
-
-<a id="fn-kernel-net-webcam_httpd.c-304"></a>
-
-### `conn_free`
-
-```c
-static void conn_free(webcam_conn_t *c)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-由连接指针计算槽位下标并清除其占用标记。
-
-**位置**：`kernel/net/webcam_httpd.c:304`
-
-<a id="fn-kernel-net-webcam_httpd.c-313"></a>
-
-### `webcam_accept`
-
-```c
-static err_t webcam_accept(void *arg, struct tcp_pcb *newpcb, err_t err)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-分配连接槽并为新 PCB 注册 recv、sent、err 回调，无槽时中止连接。
-
-**位置**：`kernel/net/webcam_httpd.c:313`
-
-<a id="fn-kernel-net-webcam_httpd.c-334"></a>
-
-### `webcam_httpd_init`
-
-```c
-void webcam_httpd_init(void)
-```
-
-> 自动摘要（来自 `docs/api/auto_summaries.json`，不是源码中的人工注释）
-
-清空连接表，创建并绑定 webcam 端口的 TCP PCB，转为监听并注册 accept 回调。
-
-**位置**：`kernel/net/webcam_httpd.c:334`
-
 <a id="mod-kernel-rt-rt_event.c"></a>
 
 ## kernel/rt/rt_event.c — RT 事件位等待/置位
@@ -12809,29 +12002,34 @@ int rt_latency_snprintf(char *buf, size_t cap)
 
 <a id="mod-kernel-rt-rt_mutex.c"></a>
 
-## kernel/rt/rt_mutex.c — 直接优先级继承的睡眠锁
+## kernel/rt/rt_mutex.c — 带完整 PI 链的优先级继承睡眠锁
 
-`kernel/rt/rt_mutex.c` · 8 个函数 · 2 个有说明 · 222 行
+`kernel/rt/rt_mutex.c` · 10 个函数 · 4 个有说明 · 308 行
 
-等待队列按“有效 RT 优先级”降序排列（同优先级 FIFO）。等待者入队时
-把 owner 提升到不低于自己的优先级；释放时把锁交给队首（最高优先级）
-等待者，并把它的继承优先级设为剩余等待者的最高值。
+等待队列按“等待优先级”降序排列（同优先级 FIFO）。任何任务阻塞在
+rt_mutex 上时，都会沿 owner 链把提升逐级传上去：
 
-调度侧的提升由 sched_set_pi_boost() 完成：它会按需把 READY 任务在
-就绪队列里重新定位，并让被提升的任务在 tick 上按 FIFO 对待。
+H(80) 等 M2，M2 的 owner 是 M；M(50) 又阻塞在 M1 上，M1 的 owner 是 L
+=> M 被直接提升到 80
+=> L 沿链被传递提升到 80（没有链时 L 只会停在 50）
 
-锁序：rt_mutex->lock → 目标核 rq_lock（sched_set_pi_boost / task_unblock
-内部）。调度器不会反向获取 rt_mutex->lock，因此不会形成环。
+实现选择：
+- 一把全局 PI 锁（g_rtm_pi_lock）保护整张“任务-锁-等待者”图。
+链式调整要同时改多个 owner 和等待队列，逐锁获取会引入环与竞态；
+本内核的 RT 锁规模很小，全局锁换来的是可证明的简单性。
+- 每个任务记 held_rt_mutexes（当前持有的锁）和 pi_blocked_on
+（正在等的锁）；任务的提升 = 它持有的所有锁里最高等待者优先级。
+- 释放一把锁时只需重算 holder 的提升，不需要再走链（释放者一定是
+正在运行的任务，不可能同时阻塞在另一把锁上）。
 
-已知限制（V1）：
-- 只做直接继承。owner 自己阻塞在另一把 rt_mutex 上时，不会沿等待
-链继续提升（没有嵌套 PI 链）。
-- 不跟踪任务持有的全部 rt_mutex；多把锁同时有等待者时，释放其中
-一把会把继承优先级清零，可能丢失另一把锁带来的提升。
-- 不检测 A→B→A 死锁。
-需要完整 PI 链时再按 Linux rt_mutex 的 waiter/owner 链重做。
+锁序：g_rtm_pi_lock -> 目标核 rq_lock（sched_set_pi_boost / task_unblock
+内部）。调度器不会反向获取 g_rtm_pi_lock，因此不会形成环。
 
-<a id="fn-kernel-rt-rt_mutex.c-35"></a>
+已知限制：
+- 不做死锁检测（A→B→A 会真的睡死）；链深度上限 32，超限停止传播。
+- 持有者退出时不会自动释放锁（现有约束，见 RT_LOCKS.md）。
+
+<a id="fn-kernel-rt-rt_mutex.c-46"></a>
 
 ### `rtm_prio_of`
 
@@ -12844,15 +12042,15 @@ static uint8_t rtm_prio_of(const task_t *t)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 37 行**
+**第 48 行**
 
 > NORMAL 等待者不产生提升，按 0 排在队尾。
 
 </details>
 
-**位置**：`kernel/rt/rt_mutex.c:35`
+**位置**：`kernel/rt/rt_mutex.c:46`
 
-<a id="fn-kernel-rt-rt_mutex.c-42"></a>
+<a id="fn-kernel-rt-rt_mutex.c-55"></a>
 
 ### `rtm_insert_waiter`
 
@@ -12860,23 +12058,54 @@ static uint8_t rtm_prio_of(const task_t *t)
 static void rtm_insert_waiter(rt_mutex_t *m, task_t *t)
 ```
 
-持 m->lock 调用。
+按等待优先级降序插入（同级 FIFO）。
 
-**位置**：`kernel/rt/rt_mutex.c:42`
+**位置**：`kernel/rt/rt_mutex.c:55`
 
-<a id="fn-kernel-rt-rt_mutex.c-57"></a>
+<a id="fn-kernel-rt-rt_mutex.c-72"></a>
 
-### `rtm_boost_owner`
+### `rtm_task_boost`
 
 ```c
-static void rtm_boost_owner(rt_mutex_t *m, uint8_t prio)
+static uint8_t rtm_task_boost(task_t *t)
 ```
 
-持 m->lock 调用：owner 的提升只增不减，真正的恢复在 unlock。
+任务从它当前持有的所有 rt_mutex 的等待者那里应得的最高提升。
+等待队列已按优先级降序，所以每把锁只看队首。
 
-**位置**：`kernel/rt/rt_mutex.c:57`
+**位置**：`kernel/rt/rt_mutex.c:72`
 
-<a id="fn-kernel-rt-rt_mutex.c-67"></a>
+<a id="fn-kernel-rt-rt_mutex.c-91"></a>
+
+### `rtm_refresh_boost`
+
+```c
+static bool rtm_refresh_boost(task_t *t)
+```
+
+重算 t 的继承优先级；返回是否发生变化。
+
+**位置**：`kernel/rt/rt_mutex.c:91`
+
+<a id="fn-kernel-rt-rt_mutex.c-110"></a>
+
+### `rtm_propagate`
+
+```c
+static void rtm_propagate(task_t *owner)
+```
+
+从 owner 开始沿“谁在等谁的锁”向上传递提升。
+
+每一层：
+1. 重算 owner 的 pi_priority（可能被它的等待者抬高）；
+2. 若没变化，链的其余部分也不会变，直接停；
+3. 若 owner 自己正阻塞在另一把锁上，把它在该锁等待队列里的
+等待优先级更新为新值、重新排序，再继续处理那把锁的 owner。
+
+**位置**：`kernel/rt/rt_mutex.c:110`
+
+<a id="fn-kernel-rt-rt_mutex.c-137"></a>
 
 ### `rt_mutex_init`
 
@@ -12886,9 +12115,9 @@ void rt_mutex_init(rt_mutex_t *m)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/rt/rt_mutex.c:67`
+**位置**：`kernel/rt/rt_mutex.c:137`
 
-<a id="fn-kernel-rt-rt_mutex.c-74"></a>
+<a id="fn-kernel-rt-rt_mutex.c-144"></a>
 
 ### `rt_mutex_lock`
 
@@ -12899,31 +12128,36 @@ int rt_mutex_lock(rt_mutex_t *m)
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（4 条）</summary>
+<summary>函数内备注（5 条）</summary>
 
-**第 85 行**
+**第 155 行**
 
 > 非递归：入口处自己已经持有就报错，不能走进等待队列等自己释放。
 
-**第 93 行**
+**第 163 行**
 
 > 可能被唤醒后抢到（上一个 holder 已释放，但没把锁交给我们）。
 
-**第 101 行**
+**第 176 行**
 
-> 走到这里是阻塞等待后的返回：unlock 会把 owner 直接交给我们。
+> 走到这里是阻塞等待后的返回：unlock 会把 owner 直接交给我们，
+> 并把锁挂进 held 链、算好剩余等待者带来的提升。
 
-**第 113 行**
+**第 194 行**
 
-> 入队与 BLOCKED 都在 m-&gt;lock 下发布；解锁方不会漏掉这次唤醒。
+> 新等待者可能把整条 owner 链一路抬高。
+
+**第 197 行**
+
+> 入队与 BLOCKED 都在 PI 锁下发布；解锁方不会漏掉这次唤醒。
 > 若在切出前被唤醒，sched_unblock 只置 wake_pending，由
 > sched_schedule() 补入队列。
 
 </details>
 
-**位置**：`kernel/rt/rt_mutex.c:74`
+**位置**：`kernel/rt/rt_mutex.c:144`
 
-<a id="fn-kernel-rt-rt_mutex.c-128"></a>
+<a id="fn-kernel-rt-rt_mutex.c-211"></a>
 
 ### `rt_mutex_trylock`
 
@@ -12933,9 +12167,9 @@ bool rt_mutex_trylock(rt_mutex_t *m)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/rt/rt_mutex.c:128`
+**位置**：`kernel/rt/rt_mutex.c:211`
 
-<a id="fn-kernel-rt-rt_mutex.c-146"></a>
+<a id="fn-kernel-rt-rt_mutex.c-234"></a>
 
 ### `rt_mutex_unlock`
 
@@ -12946,36 +12180,38 @@ bool rt_mutex_unlock(rt_mutex_t *m)
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（4 条）</summary>
+<summary>函数内备注（5 条）</summary>
 
-**第 157 行**
+**第 245 行**
 
 > 非 owner 解锁是 API 误用，但返回值 false 已经是契约的一部分；
 > 不要用 KLOG_ERROR —— RT_TEST 的负向用例会故意走这条路径，
 > 用户态误用也会把启动日志刷成“内核出错了”。DEBUG 留作诊断。
 
-**第 175 行**
+**第 260 行**
 
-> 新 owner 还要接住剩余等待者的提升；它自己已有的继承优先级
-> （来自它持有的另一把 rt_mutex）只增不减。
+> 先把锁从当前 holder 的 held 链摘掉，再重算它的提升。
 
-**第 191 行**
+**第 274 行**
 
 > 先撤销本任务的继承，再唤醒新 owner：sched_kick_after_enqueue 需要
 > 用 cur 已恢复后的优先级做比较，否则“80 的等待者 &lt;= 80 的旧 owner”
 > 会漏掉这次立即抢占。
-> 多锁场景的已知限制见文件头。
 
-**第 199 行**
+**第 282 行**
 
-> 锁序：rt_mutex-&gt;lock → rq_lock。task_unblock 只在目标核上入队/
+> 新 owner 接住这把锁剩余等待者的提升，再入队才用得上。
+
+**第 285 行**
+
+> 锁序：g_rtm_pi_lock → rq_lock。task_unblock 只在目标核上入队/
 > 置 wake_pending，不会睡眠。
 
 </details>
 
-**位置**：`kernel/rt/rt_mutex.c:146`
+**位置**：`kernel/rt/rt_mutex.c:234`
 
-<a id="fn-kernel-rt-rt_mutex.c-210"></a>
+<a id="fn-kernel-rt-rt_mutex.c-296"></a>
 
 ### `rt_mutex_owner`
 
@@ -12985,7 +12221,7 @@ task_t *rt_mutex_owner(rt_mutex_t *m)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/rt/rt_mutex.c:210`
+**位置**：`kernel/rt/rt_mutex.c:296`
 
 <a id="mod-kernel-rt-rt_worker.c"></a>
 
@@ -14235,13 +13471,13 @@ int completion_reset(completion_t *c)
 
 ## kernel/task/cpu.c — Per-CPU 控制块 + 通用 CPU 管理
 
-`kernel/task/cpu.c` · 8 个函数 · 8 个有说明 · 243 行
+`kernel/task/cpu.c` · 8 个函数 · 7 个有说明 · 269 行
 
 跨架构共用部分：
 - g_cpus / g_num_cpus
 - 跨核 resched IPI(注册、发送)
 - BSP 初始化
-- 次级核 idle 任务的构造
+- 每核 idle 任务的构造(BSP 与次级核共用 cpu_idle_task_init)
 - SMP timer 健康自检的通用流程
 
 架构差异已经收敛到：
@@ -14346,7 +13582,7 @@ cpu_bump_local_ticks - timer ISR 每次调用, 让本核累计 tick 计数器 +1
 
 **位置**：`kernel/task/cpu.c:96`
 
-<a id="fn-kernel-task-cpu.c-102"></a>
+<a id="fn-kernel-task-cpu.c-104"></a>
 
 ### `cpu_init_bsp`
 
@@ -14359,69 +13595,75 @@ void cpu_init_bsp(void)
 初始化 BSP 控制块与运行队列、安装 per-CPU 寄存器，把在线核数置一并注册 IPI。
 
 <details>
-<summary>函数内备注（3 条）</summary>
+<summary>函数内备注（5 条）</summary>
 
-**第 108 行**
+**第 109 行**
+
+> 默认所有 hart 都有 H；K3 在 bring-up 时把 A100（8–15）改成 0
+
+**第 113 行**
 
 > 硬件 ID 的读法按架构不同：aarch64=MPIDR, riscv=boot hartid,
 > x86=LAPIC ID。差异收在 arch_cpu_bsp_hw_id()。
 
-**第 119 行**
+**第 120 行**
+
+> 运行时探测 V：有 V 的核（K3 的 X100/A100、带 v=true 的 QEMU）打开
+> sstatus.VS 并记录 vlenb；没有 V 的核（SG2002/C906）返回 0，
+> 后续向量上下文代码全部跳过。
+
+**第 133 行**
 
 > 安装 per-CPU 寄存器(TPIDR_EL1 / tp / GS_BASE)
 
-**第 124 行**
+**第 138 行**
 
 > 本核的 resched IPI 就绪；必须在 online 置位(任何人都可能开始 kick)之前完成。
 
 </details>
 
-**位置**：`kernel/task/cpu.c:102`
+**位置**：`kernel/task/cpu.c:104`
 
-<a id="fn-kernel-task-cpu.c-148"></a>
+<a id="fn-kernel-task-cpu.c-164"></a>
 
-### `cpu_setup_secondary_idle_task`
+### `cpu_idle_task_init`
 
 ```c
-void cpu_setup_secondary_idle_task(cpu_t *c)
+void cpu_idle_task_init(cpu_t *c)
 ```
 
-cpu_setup_secondary_idle_task - 初始化次级核 idle 任务控制块
-
-复用 secondary_boot_stacks[cpu_id] 作为 idle 的内核栈(次级核此刻
-的 SP 就指向那块 SECONDARY_STACK_SIZE 大小(16KB)的栈；切换到自己时
-只是恢复同一区域)。
-
-必须在第一次允许中断 / 第一次调用 sched_schedule 之前完成,
-否则 sched_check_and_yield 会读到 NULL current_task 而崩溃。
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（4 条）</summary>
+<summary>函数内备注（5 条）</summary>
 
-**第 154 行（行尾）**
+**第 173 行（行尾）**
 
-> 次级核此刻就在 idle 上执行
+> 本核此刻就在 idle(boot)上下文上执行
 
-**第 155 行（行尾）**
+**第 175 行（行尾）**
 
-> 用高位段避免与 g_task_id_cnt 冲突
+> idle 自成线程组，不挂到 tgid 0 上
 
-**第 162 行**
+**第 176 行（行尾）**
+
+> 最低优先级
+
+**第 189 行**
 
 > idle 只需要一份 mm 占位。files/fs 属于 Linux 用户进程，由
 > task_user_objects_alloc() 在 process_create/clone/exec 时按需分配；
 > RT/vCPU/idle 不再为 fd 表和 cwd 付代价。
-> CPU0 的 idle 走 task.c 的 g_idle_task，同样在 task_init() 里分配。
 
-**第 172 行**
+**第 198 行**
 
 > 名字：&quot;idle/N&quot;
 
 </details>
 
-**位置**：`kernel/task/cpu.c:148`
+**位置**：`kernel/task/cpu.c:164`
 
-<a id="fn-kernel-task-cpu.c-200"></a>
+<a id="fn-kernel-task-cpu.c-226"></a>
 
 ### `cpu_smp_timer_test`
 
@@ -14436,13 +13678,13 @@ void cpu_smp_timer_test(uint32_t rounds, uint32_t ms_per_round)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 202 行**
+**第 228 行**
 
 > 即使单核也跑诊断：先确认 BSP 自己的 timer 是否在 tick。
 
 </details>
 
-**位置**：`kernel/task/cpu.c:200`
+**位置**：`kernel/task/cpu.c:226`
 
 <a id="mod-kernel-task-mutex.c"></a>
 
@@ -14679,13 +13921,50 @@ bool in_irq_context(void)
 
 ## kernel/task/riscv64/cpu_startup.c — RISC-V BSP / 次级核启动
 
-`kernel/task/riscv64/cpu_startup.c` · 6 个函数 · 0 个有说明 · 143 行
+`kernel/task/riscv64/cpu_startup.c` · 7 个函数 · 1 个有说明 · 225 行
 
 通用 CPU 管理留在 kernel/task/cpu.c；这里只放架构相关部分：
 SBI HSM hart_start(不支持时回退到 release 表 + IPI)、hartid 推导，
 以及 SMP 自检的 RISC-V 部分。
 
-<a id="fn-kernel-task-riscv64-cpu_startup.c-37"></a>
+<a id="fn-kernel-task-riscv64-cpu_startup.c-50"></a>
+
+### `riscv_detect_bsp_hart`
+
+```c
+static uint64_t riscv_detect_bsp_hart(uint64_t a0_hint)
+```
+
+反查真正的 BSP hart。
+
+为什么不能直接用 riscv64_boot_hartid：这个值来自 boot.S 保存的 a0，
+而 U-Boot 的 `go` 走的是 RISC-V C ABI —— entry(argc, argv)，a0 是
+argc（`go 0x...` 时为 1），不是 hartid。只有 `booti` 那条路才按 Linux
+启动协议传 hartid。
+拿错的后果：cpu_bring_up_all() 会去 hart_start 正在跑 BSP 的那颗核，
+第一次就失败，然后退化到 IPI，剩下的核一颗也起不来。
+
+SBI HSM 的 hart_get_status 能区分：当前 hart = STARTED，其余被
+OpenSBI 停在 STOPPED。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 64 行**
+
+> 只有一颗 STARTED：这是 U-Boot `go` 的路径（其余 hart 被 OpenSBI
+> 停在 STOPPED），a0 是 argc 不能信，返回查到的那颗。
+
+> 多颗 STARTED：OpenSBI/QEMU 把**所有** hart 都放进 _start，输掉
+> claim 的核在 secondary_park 里 poll release 表 —— 从 HSM 角度看
+> 它们也是 STARTED。这种启动方式下 a0 就是 hartid，信 a0。
+> （QEMU 的 SMP 回归依赖这一条。）
+
+</details>
+
+**位置**：`kernel/task/riscv64/cpu_startup.c:50`
+
+<a id="fn-kernel-task-riscv64-cpu_startup.c-76"></a>
 
 ### `arch_cpu_bsp_hw_id`
 
@@ -14695,9 +13974,9 @@ uint64_t arch_cpu_bsp_hw_id(void)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/task/riscv64/cpu_startup.c:37`
+**位置**：`kernel/task/riscv64/cpu_startup.c:76`
 
-<a id="fn-kernel-task-riscv64-cpu_startup.c-42"></a>
+<a id="fn-kernel-task-riscv64-cpu_startup.c-91"></a>
 
 ### `cpu_secondary_bootstrap`
 
@@ -14708,21 +13987,37 @@ void cpu_secondary_bootstrap(uint32_t cpu_id)
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（2 条）</summary>
+<summary>函数内备注（5 条）</summary>
 
-**第 47 行（行尾）**
+**第 98 行**
+
+> 汇编里的 hstatus 保护读这个数组
+
+**第 101 行**
+
+> 陷阱向量必须在 V 探测**之前**装好：没有 V 的核上 riscv_vec_probe()
+> 会故意触发一次非法指令（由 exception.c 的探测恢复接住，见
+> kernel/task/riscv64/vec_regs.S）。stvec 还是 OpenSBI/0 的时候触发，
+> 会直接跑飞。
+
+**第 110 行**
+
+> 运行时探测 V（K3 有；带 v=true 的 QEMU 有；SG2002/C906 没有）。
+> probe 会先把 sstatus.VS 置 Initial，用户态向量指令才不会非法。
+
+**第 119 行（行尾）**
 
 > SUM
 
-**第 53 行**
+**第 124 行**
 
 > resched IPI：必须在 online 之前装好, 否则 BSP 发来的 kick 会丢。
 
 </details>
 
-**位置**：`kernel/task/riscv64/cpu_startup.c:42`
+**位置**：`kernel/task/riscv64/cpu_startup.c:91`
 
-<a id="fn-kernel-task-riscv64-cpu_startup.c-66"></a>
+<a id="fn-kernel-task-riscv64-cpu_startup.c-137"></a>
 
 ### `cpu_bring_up_all`
 
@@ -14732,9 +14027,22 @@ void cpu_bring_up_all(void)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/task/riscv64/cpu_startup.c:66`
+<details>
+<summary>函数内备注（2 条）</summary>
 
-<a id="fn-kernel-task-riscv64-cpu_startup.c-131"></a>
+**第 157 行**
+
+> K3：cpu_id 与 hartid 恒等（0–7 = X100，8–15 = A100）
+
+**第 169 行（行尾）**
+
+> A100 没有 H 扩展
+
+</details>
+
+**位置**：`kernel/task/riscv64/cpu_startup.c:137`
+
+<a id="fn-kernel-task-riscv64-cpu_startup.c-213"></a>
 
 ### `arch_cpu_smp_test_begin`
 
@@ -14747,15 +14055,15 @@ void arch_cpu_smp_test_begin(void)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 133 行**
+**第 215 行**
 
 > 与 AArch64 同理：调用点还在关中断的 boot 上下文里。
 
 </details>
 
-**位置**：`kernel/task/riscv64/cpu_startup.c:131`
+**位置**：`kernel/task/riscv64/cpu_startup.c:213`
 
-<a id="fn-kernel-task-riscv64-cpu_startup.c-137"></a>
+<a id="fn-kernel-task-riscv64-cpu_startup.c-219"></a>
 
 ### `arch_cpu_smp_test_diag_begin`
 
@@ -14765,9 +14073,9 @@ void arch_cpu_smp_test_diag_begin(void)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/task/riscv64/cpu_startup.c:137`
+**位置**：`kernel/task/riscv64/cpu_startup.c:219`
 
-<a id="fn-kernel-task-riscv64-cpu_startup.c-140"></a>
+<a id="fn-kernel-task-riscv64-cpu_startup.c-222"></a>
 
 ### `arch_cpu_smp_test_diag_round`
 
@@ -14777,7 +14085,7 @@ void arch_cpu_smp_test_diag_round(uint32_t round)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/task/riscv64/cpu_startup.c:140`
+**位置**：`kernel/task/riscv64/cpu_startup.c:222`
 
 <a id="mod-kernel-task-riscv64-sched.c"></a>
 
@@ -14860,11 +14168,182 @@ void arch_user_entry_debug(uint64_t user_entry, uint64_t user_sp, uint64_t kerne
 
 **位置**：`kernel/task/riscv64/user_entry.c:17`
 
+<a id="mod-kernel-task-riscv64-vec.c"></a>
+
+## kernel/task/riscv64/vec.c — RISC-V 向量（RVV）用户态上下文
+
+`kernel/task/riscv64/vec.c` · 6 个函数 · 3 个有说明 · 210 行
+
+背景：
+K3 的 X100(0–7) 与 A100(8–15) 都有 V 扩展（VLEN 256 / 1024）。
+ncnn 之类的运行时会开多个 worker，线程数常常 > 核数，同一颗核上
+会发生两次用户态向量计算之间的任务切换；内核如果不保存 v0–v31，
+两个线程的向量寄存器会互相踩。trap_frame 只保存 f0–f31，没有向量。
+
+设计：
+- 只在任务切换点（sched_schedule → arch_task_switch 之前）保存/恢复，
+不在每个 trap 上做（4 KiB/trap 太贵，且内核自己不碰向量）。
+- sstatus.VS 由 boot/初始化置成 Initial；用户第一次执行向量指令后
+硬件置 Dirty。切出时只有 Dirty 才需要落盘。
+- 新任务第一次被调度时把向量寄存器清零，避免读到上一个任务的残留。
+- 不支持跨 VLEN 迁移：保存时的 vlenb 与当前核不一致就丢弃状态并清零
+（执行类模型本来就不允许 X100/A100 之间迁移）。
+- 信号处理帧里没有向量状态（已知限制，见 docs/hetero/K3_EXEC_CLASS.md）。
+
+缓冲区由 task.c 的静态池按 TCB 槽位分配，见 task_t.vec_state。
+
+<a id="fn-kernel-task-riscv64-vec.c-56"></a>
+
+### `rv_rd_sstatus`
+
+```c
+static inline uint64_t rv_rd_sstatus(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`kernel/task/riscv64/vec.c:56`
+
+<a id="fn-kernel-task-riscv64-vec.c-64"></a>
+
+### `rv_wr_sstatus`
+
+```c
+static inline void rv_wr_sstatus(uint64_t v)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`kernel/task/riscv64/vec.c:64`
+
+<a id="fn-kernel-task-riscv64-vec.c-81"></a>
+
+### `riscv_vec_probe`
+
+```c
+uint64_t riscv_vec_probe(void)
+```
+
+riscv_vec_probe - 探测 V 扩展并打开用户向量状态
+返回 vlenb（字节）；0 = 本核没有 V（例如 SG2002 的 C906）。
+
+不能无条件读 0xc22：没有 V 的核上它是非法指令。
+
+先用 sstatus.VS 做快速判断：规范规定 V 未实现时 VS 是只读 0，
+SG2002/C906 这类真硬件走这条分支就够了。但**不能只靠它** ——
+QEMU 的 rv64imafdch（有 H、无 V）模型上 VS 可写、读回非 0，会误判。
+所以最终结论由 riscv_vec_vlenb_probe() 决定：它在 vec_regs.S 里，
+读 vlenb 的那条 csrr 被异常处理特殊放行，无 V 时返回 0。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 96 行**
+
+> 没有 V：把误写进去的 VS 清回 Off（真硬件上 VS 本来就读作 0，
+> 这一步是无害的 no-op）。否则 QEMU 这个模型上会留下一个假的
+> &quot;Initial&quot; 状态，虽然不影响功能，但没有意义。
+
+</details>
+
+**位置**：`kernel/task/riscv64/vec.c:81`
+
+<a id="fn-kernel-task-riscv64-vec.c-106"></a>
+
+### `vec_copy_meta`
+
+```c
+static void vec_copy_meta(uint64_t *dst, uint64_t vlenb)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（6 条）</summary>
+
+**第 108 行**
+
+> 布局与 vec.S 一致：寄存器区之后依次是 vlenb/vtype/vl/vstart/vcsr
+
+**第 109 行（行尾）**
+
+> 4096
+
+**第 110 行（行尾）**
+
+> 4104: vtype = e8,m1
+
+**第 111 行（行尾）**
+
+> 4112: vl = VLMAX(e8,m1)
+
+**第 112 行（行尾）**
+
+> 4120: vstart
+
+**第 113 行（行尾）**
+
+> 4128: vcsr
+
+</details>
+
+**位置**：`kernel/task/riscv64/vec.c:106`
+
+<a id="fn-kernel-task-riscv64-vec.c-122"></a>
+
+### `riscv_vec_switch`
+
+```c
+void riscv_vec_switch(task_t *prev, task_t *next)
+```
+
+riscv_vec_switch - 任务切换时保存 prev、恢复 next 的向量状态
+
+调用点：sched_schedule() 在 arch_task_switch() 之前、本核关中断。
+只处理 TASK_DOMAIN_USER；内核线程/idle 不碰向量。
+
+<details>
+<summary>函数内备注（3 条）</summary>
+
+**第 137 行**
+
+> 理论上 boot 已经置 Initial；这里兜底，避免向量指令非法
+
+**第 147 行**
+
+> 保存完把本核标成 clean，下一个任务从 Initial 开始
+
+**第 160 行**
+
+> 没有可恢复状态（新任务 / exec 后 / 跨 VLEN）：清零。
+> 不做“留着上一次的寄存器”这种 lazy 优化 —— 那会把上一个任务的
+> 向量数据泄漏给新任务。
+
+</details>
+
+**位置**：`kernel/task/riscv64/vec.c:122`
+
+<a id="fn-kernel-task-riscv64-vec.c-181"></a>
+
+### `riscv_vec_reset`
+
+```c
+void riscv_vec_reset(void)
+```
+
+riscv_vec_reset - execve 成功后丢掉旧程序的向量状态
+
+与切换点不同，exec 是在同一个任务上原地替换映像，不会经过
+sched_schedule()，所以必须显式清一次；否则新程序可能读到旧程序的
+v0–v31。失败路径不调用。
+
+**位置**：`kernel/task/riscv64/vec.c:181`
+
 <a id="mod-kernel-task-sched.c"></a>
 
 ## kernel/task/sched.c — 内核调度器(per-CPU 轮转 + RT 优先级类)
 
-`kernel/task/sched.c` · 26 个函数 · 26 个有说明 · 914 行
+`kernel/task/sched.c` · 31 个函数 · 28 个有说明 · 1070 行
 
 设计：
 - 每核一个就绪队列(cpu_t::run_queue / rt_queue)，FIFO 顺序
@@ -14916,7 +14395,58 @@ static inline void x86_write_fs_base(uint64_t fs_base)
 
 **位置**：`kernel/task/sched.c:61`
 
-<a id="fn-kernel-task-sched.c-80"></a>
+<a id="fn-kernel-task-sched.c-88"></a>
+
+### `rt_throttle_enabled`
+
+```c
+static inline bool rt_throttle_enabled(const cpu_t *c)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`kernel/task/sched.c:88`
+
+<a id="fn-kernel-task-sched.c-101"></a>
+
+### `rt_throttle_account`
+
+```c
+static void rt_throttle_account(cpu_t *c)
+```
+
+rt_throttle_account - 把“当前任务自上次记账以来消耗的 CPU 时间”
+记到本核的 RT 预算里（只统计 RT 类，含 PI 提升），并检查周期边界。
+
+在 sched_schedule() 入口（切换前）和 sched_tick() 里调用：
+- sched_schedule() 入口保证切走前把这段 RT 时间结清；
+- sched_tick() 保证长时间不切换的 RT 忙循环也能被及时压住。
+
+<details>
+<summary>函数内备注（4 条）</summary>
+
+**第 111 行**
+
+> 第一次记账（或配置刚重置）：从当前时刻起算。
+
+**第 118 行**
+
+> 周期滚动：不补跑多个周期，直接从现在重新开始；
+> 记账时间也跳到 now，避免把上个周期的欠账算进新周期。
+
+**第 125 行（行尾）**
+
+> 让被压住的 RT 重新参与调度
+
+**第 135 行（行尾）**
+
+> tick 之后立刻让出
+
+</details>
+
+**位置**：`kernel/task/sched.c:101`
+
+<a id="fn-kernel-task-sched.c-141"></a>
 
 ### `sched_rq_init`
 
@@ -14924,19 +14454,38 @@ static inline void x86_write_fs_base(uint64_t fs_base)
 void sched_rq_init(cpu_t *c)
 ```
 
-── Scheduler state ─────────────────────────────────────── *
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-调度状态全部在 cpu_t 里, 本文件不持有全局队列：
-- run_queue / idle_task / need_resched 都从 cpu_current() 读取
-- current_task 是 per-CPU 状态, 不再维护全局镜像
+**位置**：`kernel/task/sched.c:141`
 
-单核(g_num_cpus == 1)时关中断即可互斥本核 ISR；多核场景每个 CPU
-独立持有自己的就绪队列，跨核入队/唤醒必须持目标核的 rq_lock
-(见 sched_enqueue / sched_unblock)。
+<a id="fn-kernel-task-sched.c-164"></a>
 
-**位置**：`kernel/task/sched.c:80`
+### `sched_rt_throttle_set`
 
-<a id="fn-kernel-task-sched.c-90"></a>
+```c
+void sched_rt_throttle_set(uint64_t period_ns, uint64_t runtime_ns)
+```
+
+sched_rt_throttle_set - 配置每核 RT 带宽限制（测试/调试入口）
+
+调用者应在 RT 负载起来之前、任务上下文调用；这里直接重置所有核的
+记账。period == 0 / runtime == 0 / runtime >= period 表示关闭。
+
+**位置**：`kernel/task/sched.c:164`
+
+<a id="fn-kernel-task-sched.c-181"></a>
+
+### `sched_rt_throttled`
+
+```c
+bool sched_rt_throttled(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`kernel/task/sched.c:181`
+
+<a id="fn-kernel-task-sched.c-187"></a>
 
 ### `rt_prio_of`
 
@@ -14946,9 +14495,9 @@ static inline uint32_t rt_prio_of(const task_t *t)
 
 有效 RT 优先级 = max(基础 RT 优先级, rt_mutex 继承优先级)。
 
-**位置**：`kernel/task/sched.c:90`
+**位置**：`kernel/task/sched.c:187`
 
-<a id="fn-kernel-task-sched.c-95"></a>
+<a id="fn-kernel-task-sched.c-192"></a>
 
 ### `rt_bitmap_set`
 
@@ -14960,9 +14509,9 @@ static inline void rt_bitmap_set(cpu_t *c, uint32_t p)
 
 把优先级 p 对应的位在 RT 优先级位图中置一。
 
-**位置**：`kernel/task/sched.c:95`
+**位置**：`kernel/task/sched.c:192`
 
-<a id="fn-kernel-task-sched.c-100"></a>
+<a id="fn-kernel-task-sched.c-197"></a>
 
 ### `rt_bitmap_clear`
 
@@ -14974,9 +14523,9 @@ static inline void rt_bitmap_clear(cpu_t *c, uint32_t p)
 
 把优先级 p 对应的位在 RT 优先级位图中清掉。
 
-**位置**：`kernel/task/sched.c:100`
+**位置**：`kernel/task/sched.c:197`
 
-<a id="fn-kernel-task-sched.c-106"></a>
+<a id="fn-kernel-task-sched.c-203"></a>
 
 ### `rt_highest_prio`
 
@@ -14986,9 +14535,9 @@ static int rt_highest_prio(cpu_t *c)
 
 最高非空 RT 优先级；没有返回 -1。RISC-V 上不用 __builtin_clzll（libgcc）。
 
-**位置**：`kernel/task/sched.c:106`
+**位置**：`kernel/task/sched.c:203`
 
-<a id="fn-kernel-task-sched.c-141"></a>
+<a id="fn-kernel-task-sched.c-238"></a>
 
 ### `rq_enqueue_locked`
 
@@ -15001,16 +14550,16 @@ static void rq_enqueue_locked(cpu_t *c, task_t *t)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 145 行**
+**第 242 行**
 
 > 注意：不要把有效优先级写回 rt_priority —— 那是基础优先级，
 > PI 提升期间写回会把临时值变成永久值。
 
 </details>
 
-**位置**：`kernel/task/sched.c:141`
+**位置**：`kernel/task/sched.c:238`
 
-<a id="fn-kernel-task-sched.c-157"></a>
+<a id="fn-kernel-task-sched.c-254"></a>
 
 ### `rq_remove_locked`
 
@@ -15023,15 +14572,15 @@ static bool rq_remove_locked(cpu_t *c, task_t *t)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 171 行**
+**第 268 行**
 
 > policy 在排队期间被改过的兜底（当前不开放运行时改策略）。
 
 </details>
 
-**位置**：`kernel/task/sched.c:157`
+**位置**：`kernel/task/sched.c:254`
 
-<a id="fn-kernel-task-sched.c-184"></a>
+<a id="fn-kernel-task-sched.c-281"></a>
 
 ### `rq_node_to_task`
 
@@ -15043,9 +14592,9 @@ static task_t *rq_node_to_task(cpu_t *c, list_node_t *node)
 
 由运行队列节点反推任务指针，越出任务池范围则打印错误并返回 NULL。
 
-**位置**：`kernel/task/sched.c:184`
+**位置**：`kernel/task/sched.c:281`
 
-<a id="fn-kernel-task-sched.c-217"></a>
+<a id="fn-kernel-task-sched.c-314"></a>
 
 ### `sched_kick_after_enqueue`
 
@@ -15076,15 +14625,15 @@ syscall 内核侧，trap_preempt_kernel_side() 会拒绝在这里切换，
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 230 行（行尾）**
+**第 327 行（行尾）**
 
 > NORMAL 任务不打断 NORMAL/RT；等 tick 或返回边界
 
 </details>
 
-**位置**：`kernel/task/sched.c:217`
+**位置**：`kernel/task/sched.c:314`
 
-<a id="fn-kernel-task-sched.c-250"></a>
+<a id="fn-kernel-task-sched.c-347"></a>
 
 ### `sched_set_pi_boost`
 
@@ -15101,9 +14650,9 @@ prio == 0 表示清除继承。调用者不得持有 rq_lock。
 RUNNING / BLOCKED 的任务不需要搬队列：后者下次 sched_unblock 时会按
 新优先级入队。
 
-**位置**：`kernel/task/sched.c:250`
+**位置**：`kernel/task/sched.c:347`
 
-<a id="fn-kernel-task-sched.c-282"></a>
+<a id="fn-kernel-task-sched.c-379"></a>
 
 ### `sched_init`
 
@@ -15118,15 +14667,15 @@ void sched_init(task_t *idle_task)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 284 行**
+**第 381 行**
 
 > run_queue 已由 cpu_init_bsp() 初始化为空链表, 这里只装 idle。
 
 </details>
 
-**位置**：`kernel/task/sched.c:282`
+**位置**：`kernel/task/sched.c:379`
 
-<a id="fn-kernel-task-sched.c-304"></a>
+<a id="fn-kernel-task-sched.c-401"></a>
 
 ### `sched_resched_cpu`
 
@@ -15147,15 +14696,15 @@ sched_check_and_yield()。
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 316 行（行尾）**
+**第 413 行（行尾）**
 
 > 标志必须先于 IPI 对目标核可见
 
 </details>
 
-**位置**：`kernel/task/sched.c:304`
+**位置**：`kernel/task/sched.c:401`
 
-<a id="fn-kernel-task-sched.c-322"></a>
+<a id="fn-kernel-task-sched.c-419"></a>
 
 ### `task_kick`
 
@@ -15167,9 +14716,31 @@ void task_kick(task_t *task)
 
 仅对运行态且亲和核合法的任务，向其所绑定的 CPU 请求重调度。
 
-**位置**：`kernel/task/sched.c:322`
+**位置**：`kernel/task/sched.c:419`
 
-<a id="fn-kernel-task-sched.c-336"></a>
+<a id="fn-kernel-task-sched.c-437"></a>
+
+### `sched_pick_class_cpu`
+
+```c
+uint32_t sched_pick_class_cpu(uint32_t exec_class)
+```
+
+按执行类选初始 CPU：只用于 fork/clone 创建时给子任务定亲和性，
+不参与运行中任务的迁移。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 447 行**
+
+> 默认类固定落 X100：A100 只留给 AI 类任务
+
+</details>
+
+**位置**：`kernel/task/sched.c:437`
+
+<a id="fn-kernel-task-sched.c-464"></a>
 
 ### `sched_enqueue`
 
@@ -15184,14 +14755,14 @@ void sched_enqueue(task_t *task)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 338 行**
+**第 466 行**
 
 > 防御：正在运行的任务不在任何队列里, 把它再挂进队列会让它被两个核
 > 同时执行(任务栈/状态互相踩)。合法的调用者只会入队 READY 任务
 > —— 走到这里说明有人破坏了「谁在哪」的不变量, 宁可漏入队
 > (任务下次被唤醒时还会再试)也不要写坏运行队列。
 
-**第 369 行**
+**第 497 行**
 
 > 中断上下文里绝不要调 arch_irq_save()/arch_irq_restore()。
 > 那一对是用「整字写回 sstatus」实现关/开中断的；在 ISR 里写回
@@ -15201,7 +14772,7 @@ void sched_enqueue(task_t *task)
 > 设备 ISR 里唤醒任务是常规操作(收包中断叫醒 net-poll 就是),
 > 而中断本来就是关的, 直接插队列即可, 不需要再动 sstatus。
 
-**第 391 行**
+**第 519 行**
 
 > 跨核入队：持目标核 rq_lock。
 
@@ -15209,7 +14780,7 @@ void sched_enqueue(task_t *task)
 > restore 是整字写 sstatus, 在 ISR 里写回会破坏中断状态(见本函数
 > 单核分支的注释)。中断本来就已经关了, 用裸 spin_lock 即可。
 
-**第 410 行**
+**第 538 行**
 
 > 远端入队后立刻 kick；本核只在更高优先级 RT 任务入队时置
 > need_resched。没有这一步, 任务要等目标核下一次 timer tick
@@ -15217,9 +14788,9 @@ void sched_enqueue(task_t *task)
 
 </details>
 
-**位置**：`kernel/task/sched.c:336`
+**位置**：`kernel/task/sched.c:464`
 
-<a id="fn-kernel-task-sched.c-436"></a>
+<a id="fn-kernel-task-sched.c-564"></a>
 
 ### `sched_unblock`
 
@@ -15245,23 +14816,23 @@ state 检查会让这次唤醒变成 no-op。
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 453 行**
+**第 581 行**
 
 > 中断上下文：本核 IRQ 已关, 不能动 sstatus
 
-**第 471 行（行尾）**
+**第 599 行（行尾）**
 
 > 记录 wake→run 的起点
 
-**第 474 行**
+**第 602 行**
 
 > 还在目标核上：切出时由 sched_schedule() 补入队列
 
 </details>
 
-**位置**：`kernel/task/sched.c:436`
+**位置**：`kernel/task/sched.c:564`
 
-<a id="fn-kernel-task-sched.c-494"></a>
+<a id="fn-kernel-task-sched.c-622"></a>
 
 ### `sched_dequeue`
 
@@ -15276,16 +14847,16 @@ void sched_dequeue(task_t *task)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 496 行**
+**第 624 行**
 
 > 任务以其 cpu_affinity 为准处于某核 rq。先查 affinity 对应核,
 > 找不到再退一步遍历所有核(防 affinity 字段与实际不一致)。
 
 </details>
 
-**位置**：`kernel/task/sched.c:494`
+**位置**：`kernel/task/sched.c:622`
 
-<a id="fn-kernel-task-sched.c-535"></a>
+<a id="fn-kernel-task-sched.c-663"></a>
 
 ### `kill_task_on_cpu`
 
@@ -15297,9 +14868,9 @@ kill_task_on_cpu - 在指定核的 rq_lock 下发现并终结 task
 
 返回 true 表示找到了它的调度上下文（正在该核运行，或在该核就绪队列里）。
 
-**位置**：`kernel/task/sched.c:535`
+**位置**：`kernel/task/sched.c:663`
 
-<a id="fn-kernel-task-sched.c-569"></a>
+<a id="fn-kernel-task-sched.c-697"></a>
 
 ### `sched_kill_task`
 
@@ -15324,15 +14895,15 @@ switch_done 路径（见 docs/bugfix/SMP_TASK_EXIT_STACK_REUSE.md）。
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 577 行**
+**第 705 行**
 
 > 先按 affinity 找。入队时 CPU_AFFINITY_ANY 已经被固定成实际 CPU。
 
-**第 581 行**
+**第 709 行**
 
 > 兜底：affinity 可能刚被 task_set_cpu_affinity 改过，扫一遍所有核。
 
-**第 589 行**
+**第 717 行**
 
 > 不在 current_task、也不在任何就绪队列上：多半是 BLOCKED。用和
 > sched_unblock() 相同的锁（目标核 rq_lock）写 DEAD，防止并发唤醒把
@@ -15340,9 +14911,9 @@ switch_done 路径（见 docs/bugfix/SMP_TASK_EXIT_STACK_REUSE.md）。
 
 </details>
 
-**位置**：`kernel/task/sched.c:569`
+**位置**：`kernel/task/sched.c:697`
 
-<a id="fn-kernel-task-sched.c-603"></a>
+<a id="fn-kernel-task-sched.c-731"></a>
 
 ### `pick_next`
 
@@ -15357,23 +14928,24 @@ static task_t *pick_next(cpu_t *c)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 605 行**
+**第 733 行**
 
-> 1. 最高优先级的 RT 队列
+> 1. 最高优先级的 RT 队列（本周期 RT 预算已用完时整类跳过，
+> 让 NORMAL / idle 拿到 CPU；任务仍留在队列里，下个周期再跑）。
 
-**第 615 行**
+**第 746 行**
 
 > 2. NORMAL 轮转队列
 
-**第 621 行（行尾）**
+**第 752 行（行尾）**
 
 > 队列为空, 回退到本核 idle
 
 </details>
 
-**位置**：`kernel/task/sched.c:603`
+**位置**：`kernel/task/sched.c:731`
 
-<a id="fn-kernel-task-sched.c-626"></a>
+<a id="fn-kernel-task-sched.c-757"></a>
 
 ### `sched_schedule`
 
@@ -15386,21 +14958,25 @@ void sched_schedule(void)
 关中断后重新入队当前任务并选出下一个，处理唤醒窗口后切换页表与上下文，最后恢复中断。
 
 <details>
-<summary>函数内备注（27 条）</summary>
+<summary>函数内备注（29 条）</summary>
 
-**第 630 行**
+**第 761 行**
 
 > 关中断, 保存当前中断标志
 
-**第 633 行**
+**第 764 行**
 
 > 缓存本核指针：irq_save 之后 cpu 不会变, 避免重复读 per-CPU 寄存器。
 
-**第 636 行**
+**第 767 行**
+
+> 先把当前任务这段 RT 时间结账，throttle 状态决定这一轮能否选 RT。
+
+**第 770 行**
 
 > prev 一律从 per-CPU 的 c-&gt;current_task 取。
 
-**第 639 行**
+**第 773 行**
 
 > 持本核 rq_lock 期间操作 run_queue。外层已 arch_irq_save 关本核 IRQ,
 > 这里用不带 irqsave 的 spin_lock —— 中断状态由外层管理, 不能用
@@ -15409,18 +14985,18 @@ void sched_schedule(void)
 > (以前这里要把 spinlock_noirq_t* 强转成 spinlock_t* 才能用 raw 变体；
 > 锁类型收敛后不需要了。)
 
-**第 650 行**
+**第 784 行**
 
 > 若当前任务仍在运行且不是 idle, 则按调度类重新入队
 
-**第 659 行**
+**第 793 行**
 
 > 防御 exit_group：sched_kill_task() 会在目标核 rq_lock 下把 state
 > 置成 DEAD。如果被标 DEAD 的任务恰好又被 pick_next 选回来，绝不能
 > 走下面的&quot;无需切换&quot;分支把它写回 RUNNING —— 那会让兄弟线程继续跑，
 > 正是 LTP exit_group01 的偶发失败。强制切到 idle。
 
-**第 668 行**
+**第 802 行**
 
 > 切出 prev 之前收口「on_cpu 期间被唤醒」的窗口。
 
@@ -15429,12 +15005,12 @@ void sched_schedule(void)
 > 之后 waker 再看到的就是 on_cpu=false, 会直接入队 —— 两边持同一把
 > 锁, 不存在「清了 on_cpu 但没人入队」的缝隙。
 
-**第 680 行**
+**第 814 行**
 
 > DEAD 任务不能被这次&quot;补入队&quot;复活：waker 可能在 exit_group
 > 标 DEAD 之前就看到了 on_cpu=true 并留下 wake_pending。
 
-**第 687 行**
+**第 821 行**
 
 > 这次唤醒是在 prev 还 on_cpu 时发生的, waker 没有发 IPI
 > (`sched_unblock` 的 enqueued=false 分支)。现在 prev 已经
@@ -15442,70 +15018,70 @@ void sched_schedule(void)
 > idle 会直接 wfi/hlt, 任务要等下一次 tick 才被看到；tick 若
 > 异常就是永久睡死。本核自己入队, 不需要 IPI。
 
-**第 698 行**
+**第 832 行**
 
 > state/on_cpu 也在同一把锁下发布, 避免 waker 看到中间态
 
-**第 701 行**
+**第 835 行**
 
 > 迁移判定：任务上次在另一颗 CPU 上运行。首次运行不算迁移；
 > 任务在 enqueue 后由 task_set_cpu_affinity 改核时，这里会记一次。
 
-**第 707 行**
+**第 841 行**
 
 > 任务每次被切入时清掉上一次切出的完成标记。退出路径的
 > switch_done 只在任务真正下 CPU 后由 arch_task_switch 置 1，
 > 所以不能残留上一轮的 1。
 
-**第 714 行**
+**第 848 行**
 
 > 无需切换时也要在 rq_lock 内恢复 RUNNING：sched_kill_task() 用
 > 同一把锁串行化 state 写入；放到锁外会留下「锁内判完、锁外写回
 > RUNNING」的窗口，把刚标 DEAD 的任务复活。
 
-**第 728 行**
+**第 862 行**
 
 > 无需切换(唯一任务或队空只有 idle)
 
-**第 734 行（行尾）**
+**第 868 行（行尾）**
 
 > 确保 state 在 current_task 之前完成
 
-**第 735 行（行尾）**
+**第 869 行（行尾）**
 
 > per-CPU 主存储
 
-**第 737 行（行尾）**
+**第 871 行（行尾）**
 
 > 确保 current_task 在 arch_task_switch 之前完成
 
-**第 740 行**
+**第 874 行**
 
 > x86_64：通过 CR3 切换页表
 > - 用户任务：切换到用户页表(已包含内核高半区映射)
 > - 内核任务：切换回内核页表
 
-**第 745 行**
+**第 879 行**
 
 > 切换到用户页表
 
-**第 748 行**
+**第 882 行**
 
 > 更新 TSS.RSP0 为当前任务的内核栈顶
 
-**第 752 行**
+**第 886 行**
 
 > 恢复该用户任务的 TLS 基址(fs:offset)
 
-**第 756 行**
+**第 890 行**
 
 > 从用户任务切换到内核任务：恢复内核页表
 
-**第 759 行**
+**第 893 行**
 
 > 用户→用户切换, 已在上面处理；内核→内核切换, 页表不变
 
-**第 762 行**
+**第 896 行**
 
 > 切换上下文。
 > 对 prev：保存被调用者寄存器 + SP 到 prev-&gt;sp, 然后跳走。
@@ -15514,25 +15090,31 @@ void sched_schedule(void)
 
 > 同时切换页表(如果任务有独立页表)。
 
-**第 772 行**
+**第 906 行**
 
 > 注意：之前 AArch64 使用 sp=-1 标记切换到 idle, 但这导致
 > .Lswitch_to_idle 没有设置栈指针, 造成潜在的栈溢出问题。
 > 现在所有架构统一：idle 有专用栈, 正常返回即可。
 
-**第 777 行**
+**第 911 行**
 
 > 页表参数由架构决定(RISC-V 的首次用户进入/内核任务特例在 arch 实现里)
 
-**第 782 行**
+**第 915 行**
+
+> 向量上下文必须在切栈之前处理：save 读的是当前硬件里的 v0–v31，
+> load 之后到 arch_task_switch 之间内核不执行任何向量指令。
+> 本核此时已关中断，不会被嵌套切换打断。
+
+**第 924 行**
 
 > prev 被恢复后恢复其中断状态
 
 </details>
 
-**位置**：`kernel/task/sched.c:626`
+**位置**：`kernel/task/sched.c:757`
 
-<a id="fn-kernel-task-sched.c-788"></a>
+<a id="fn-kernel-task-sched.c-930"></a>
 
 ### `sched_tick`
 
@@ -15545,9 +15127,9 @@ void sched_tick(void)
 按调度策略决定是否置重调度标志（idle 与普通置位、RR 扣时间片、FIFO 与提升者不抢占），并做 idle 记账与 itimer 检查。
 
 <details>
-<summary>函数内备注（4 条）</summary>
+<summary>函数内备注（5 条）</summary>
 
-**第 790 行**
+**第 932 行**
 
 > 由 timer ISR 调用。
 > 只设置需要重调度的标志, 实际切换在异常返回前进行。
@@ -15558,18 +15140,23 @@ void sched_tick(void)
 > - FIFO：tick 不抢占（只有更高优先级 RT 入队/阻塞事件才切）；
 > - RR：时间片用完才置 need_resched。
 
-**第 808 行**
+**第 947 行**
+
+> RT 带宽记账：RT 忙循环不会主动让出，必须靠 tick 在预算耗尽时
+> 置 need_resched，trap 返回路径才会把它换下去。
+
+**第 958 行**
 
 > 被 PI 提升的持有者按 FIFO 对待：tick 不能让中等优先级任务
 > 抢走它，否则优先级继承白做了。
 
-**第 819 行**
+**第 969 行**
 
 > idle 记账。挂在 tick 上而不是各个 idle 循环里：g_tick_cb 每个核都会调,
 > 一处就覆盖了 task_idle_loop 和三个架构各自的次级核 idle 循环。
 > /proc/uptime 的第二列靠它, 否则永远是 0(top/vmstat 会当成&quot;从不空闲&quot;)。
 
-**第 827 行**
+**第 977 行**
 
 > 每任务的 ITIMER_REAL 到期检查也挂在这个 tick 上(周期由 timer.tick_ms
 > 配置, 默认 10ms)。放在这里而不是另开一个回调：g_tick_cb 只有一个,
@@ -15578,9 +15165,9 @@ void sched_tick(void)
 
 </details>
 
-**位置**：`kernel/task/sched.c:788`
+**位置**：`kernel/task/sched.c:930`
 
-<a id="fn-kernel-task-sched.c-843"></a>
+<a id="fn-kernel-task-sched.c-993"></a>
 
 ### `sched_check_and_yield`
 
@@ -15595,7 +15182,7 @@ bool sched_check_and_yield(void)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 849 行**
+**第 999 行**
 
 > 注意：不再限制仅用户进程可被抢占。idle 任务(is_user_process=false)
 > 也需要被 timer 抢占, 以便在就绪队列中出现任务时立即切换。
@@ -15603,9 +15190,9 @@ bool sched_check_and_yield(void)
 
 </details>
 
-**位置**：`kernel/task/sched.c:843`
+**位置**：`kernel/task/sched.c:993`
 
-<a id="fn-kernel-task-sched.c-875"></a>
+<a id="fn-kernel-task-sched.c-1025"></a>
 
 ### `trap_preempt_kernel_side`
 
@@ -15622,9 +15209,20 @@ trap_preempt_kernel_side - 从【内核态】陷入时的抢占判断
 
 preemptible() 内含 irq_depth == 0 判断, 嵌套中断里不会误切。
 
-**位置**：`kernel/task/sched.c:875`
+<details>
+<summary>函数内备注（1 条）</summary>
 
-<a id="fn-kernel-task-sched.c-907"></a>
+**第 1036 行**
+
+> 重入深度记在任务上：sched_schedule() 可能把本任务切走，这个 -- 要等
+> 它再次被调度回来才执行。放 cpu_t 里会被&quot;走了就再也不回来&quot;的任务
+> (典型是已置 DEAD 的退出任务)永久占住，整颗核从此拒绝 trap 抢占。
+
+</details>
+
+**位置**：`kernel/task/sched.c:1025`
+
+<a id="fn-kernel-task-sched.c-1063"></a>
 
 ### `sched_check_and_yield_from_trap`
 
@@ -15650,19 +15248,19 @@ sched_schedule() 开头的 assert_always(!in_irq_context()) 不会触发。
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 912 行**
+**第 1068 行**
 
 > 来自用户态：异常现场完整保存在 trap frame 里, 直接调度即可
 
 </details>
 
-**位置**：`kernel/task/sched.c:907`
+**位置**：`kernel/task/sched.c:1063`
 
 <a id="mod-kernel-task-task.c"></a>
 
 ## kernel/task/task.c — 内核任务生命周期管理
 
-`kernel/task/task.c` · 29 个函数 · 26 个有说明 · 858 行
+`kernel/task/task.c` · 29 个函数 · 26 个有说明 · 861 行
 
 提供：
 task_init()    — 初始化任务子系统(boot 上下文 → idle 任务)
@@ -15672,7 +15270,7 @@ task_exit()    — 终止当前任务
 task_current() — 返回当前运行任务
 task_trampoline() — 新任务的启动入口(汇编通过 ret 跳转到此)
 
-<a id="fn-kernel-task-task.c-68"></a>
+<a id="fn-kernel-task-task.c-74"></a>
 
 ### `task_alloc_id`
 
@@ -15682,9 +15280,9 @@ uint32_t task_alloc_id(void)
 
 任务 id 分配。原来是无保护的 `g_task_id_cnt++`, 两核同时 fork 会撞 id。
 
-**位置**：`kernel/task/task.c:68`
+**位置**：`kernel/task/task.c:74`
 
-<a id="fn-kernel-task-task.c-86"></a>
+<a id="fn-kernel-task-task.c-92"></a>
 
 ### `slot_is_reapable_orphan_locked`
 
@@ -15707,25 +15305,25 @@ ECHILD, SMP=1 下都有 8%)。只有"没人会再来 wait 它"的才收：
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 91 行**
+**第 97 行**
 
 > DEAD 只代表“不在调度队列里”，不代表已经离开自己的内核栈/页表/TCB。
 > 等 arch_task_switch 把 switch_done 置 1 之后才能收。没置位时先跳过，
 > 以后某次 task_alloc_slot() 再看 —— 不能在这里等，调用方持有池锁。
 
-**第 104 行**
+**第 110 行**
 
 > 找到父进程：它只要还活着(非 DEAD), 就轮不到我们收
 
-**第 107 行（行尾）**
+**第 113 行（行尾）**
 
 > 父进程的槽已经没了
 
 </details>
 
-**位置**：`kernel/task/task.c:86`
+**位置**：`kernel/task/task.c:92`
 
-<a id="fn-kernel-task-task.c-116"></a>
+<a id="fn-kernel-task-task.c-122"></a>
 
 ### `slot_take_and_free`
 
@@ -15741,16 +15339,16 @@ slot_take_and_free - 收掉一个已经被占住的槽(state == TASK_ALLOCATING)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 124 行**
+**第 130 行**
 
 > 锁外释放进程级对象：signal_struct 可能被线程组共享；mm 的最后一个
 > 引用会销毁用户页表（几百页，不能占着全池的锁）。
 
 </details>
 
-**位置**：`kernel/task/task.c:116`
+**位置**：`kernel/task/task.c:122`
 
-<a id="fn-kernel-task-task.c-146"></a>
+<a id="fn-kernel-task-task.c-152"></a>
 
 ### `task_alloc_slot`
 
@@ -15768,27 +15366,27 @@ cpu_affinity / preempt_count 的初始化 —— 那两个字段是复用的 TCB
 <details>
 <summary>函数内备注（8 条）</summary>
 
-**第 148 行**
+**第 154 行**
 
 > 先试着回收&quot;没人会来 wait&quot;的僵尸槽
 
-**第 156 行（行尾）**
+**第 162 行（行尾）**
 
 > 占住
 
-**第 177 行**
+**第 183 行**
 
 > 槽已归本调用者, 锁外清零
 
-**第 181 行**
+**第 190 行**
 
 > 0 是合法 CPU；用哨兵区分“从未运行过”，避免首次运行被算成迁移。
 
-**第 184 行**
+**第 193 行**
 
 > Linux 进程属性默认值由 syscall 层填入（clone/exec 会覆盖）。
 
-**第 186 行**
+**第 195 行**
 
 > 把整块栈刷成已知图案：配合 task_stack_used() 量&quot;这个任务实际用掉
 > 多少栈&quot;。arch_init_task_stack() 稍后会在栈顶写好初始帧, 其余部分
@@ -15799,22 +15397,22 @@ cpu_affinity / preempt_count 的初始化 —— 那两个字段是复用的 TCB
 > 而不是栈溢出的任务自己崩 —— 实测宿主 busybox 就是这么被写坏的
 > (见 vcpu_task_fn 里那段说明)。有数字才能定 size, 不然只能靠翻倍赌。
 
-**第 197 行**
+**第 206 行**
 
 > 每个任务至少需要一份 mm（内核线程/vCPU/idle 只是占位 pgd）。
 > files/fs 属于 Linux 用户进程，由 task_user_objects_alloc() 按需分配，
 > 不再让 RT/vCPU 任务为 fd 表和 cwd 付代价。
 
-**第 210 行**
+**第 219 行**
 
 > 默认 affinity = ANY：让 sched_enqueue round-robin 分发到所有核。
 > 调用方(如 vcpu_task_create)可在 enqueue 前覆盖。
 
 </details>
 
-**位置**：`kernel/task/task.c:146`
+**位置**：`kernel/task/task.c:152`
 
-<a id="fn-kernel-task-task.c-227"></a>
+<a id="fn-kernel-task-task.c-237"></a>
 
 ### `task_reap_dead`
 
@@ -15831,11 +15429,11 @@ ALLOCATING 占住, 并发的第二个调用者就进不来了。
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 241 行（行尾）**
+**第 251 行（行尾）**
 
 > 别人已经收过了
 
-**第 243 行**
+**第 253 行**
 
 > DEAD 之后、arch_task_switch 完成之前，本任务还可能在使用
 > 自己的 pgd / 内核栈 / TCB。必须等 switch_done（release store）
@@ -15844,19 +15442,19 @@ ALLOCATING 占住, 并发的第二个调用者就进不来了。
 > 调用者是 wait4 / exec 包装进程，不在 IRQ 上下文，可以 yield。
 > 等待期间任务 id 若变了说明槽已经被别人回收并复用（ABA），直接退出。
 
-**第 260 行（行尾）**
+**第 270 行（行尾）**
 
 > 占住, 防双重释放
 
-**第 264 行（行尾）**
+**第 274 行（行尾）**
 
 > 等的时候被别人收掉/复用了
 
 </details>
 
-**位置**：`kernel/task/task.c:227`
+**位置**：`kernel/task/task.c:237`
 
-<a id="fn-kernel-task-task.c-275"></a>
+<a id="fn-kernel-task-task.c-285"></a>
 
 ### `task_stack_used`
 
@@ -15869,9 +15467,9 @@ task_stack_used — 该任务栈的高水位(字节, 含初始帧)
 从栈底往上找第一处非 TASK_STACK_MAGIC 的字节, 它到栈顶的距离就是峰值用量。
 任务还没跑过时返回 0。只用于诊断, 不要在热路径里调(O(栈大小))。
 
-**位置**：`kernel/task/task.c:275`
+**位置**：`kernel/task/task.c:285`
 
-<a id="fn-kernel-task-task.c-290"></a>
+<a id="fn-kernel-task-task.c-300"></a>
 
 ### `free_task_slot`
 
@@ -15885,15 +15483,15 @@ static void free_task_slot(task_t *task)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 292 行**
+**第 302 行**
 
 > 先把 files/fs/mm/signal 引用还掉；mm 销毁页表必须在池锁外。
 
 </details>
 
-**位置**：`kernel/task/task.c:290`
+**位置**：`kernel/task/task.c:300`
 
-<a id="fn-kernel-task-task.c-310"></a>
+<a id="fn-kernel-task-task.c-320"></a>
 
 ### `task_basic_objects_alloc`
 
@@ -15903,9 +15501,9 @@ bool task_basic_objects_alloc(task_t *t)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/task/task.c:310`
+**位置**：`kernel/task/task.c:320`
 
-<a id="fn-kernel-task-task.c-318"></a>
+<a id="fn-kernel-task-task.c-328"></a>
 
 ### `task_user_objects_alloc`
 
@@ -15915,9 +15513,9 @@ bool task_user_objects_alloc(task_t *t)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/task/task.c:318`
+**位置**：`kernel/task/task.c:328`
 
-<a id="fn-kernel-task-task.c-329"></a>
+<a id="fn-kernel-task-task.c-339"></a>
 
 ### `task_release_objects`
 
@@ -15932,15 +15530,15 @@ void task_release_objects(task_t *t)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 334 行**
+**第 344 行**
 
 > signal_struct 可能被线程组共享，只有最后一个引用归还池槽位。
 
 </details>
 
-**位置**：`kernel/task/task.c:329`
+**位置**：`kernel/task/task.c:339`
 
-<a id="fn-kernel-task-task.c-371"></a>
+<a id="fn-kernel-task-task.c-381"></a>
 
 ### `task_trampoline`
 
@@ -15969,15 +15567,15 @@ sched_schedule() 末尾的 arch_irq_restore()——前驱在 arch_irq_save()
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 380 行**
+**第 390 行**
 
 > entry 函数返回时自动退出
 
 </details>
 
-**位置**：`kernel/task/task.c:371`
+**位置**：`kernel/task/task.c:381`
 
-<a id="fn-kernel-task-task.c-397"></a>
+<a id="fn-kernel-task-task.c-407"></a>
 
 ### `task_init`
 
@@ -15990,46 +15588,36 @@ void task_init(void)
 重置任务池并初始化 idle 任务、保存内核页表基址后启动调度，同时启用可睡眠 fs 锁与异步日志。
 
 <details>
-<summary>函数内备注（8 条）</summary>
+<summary>函数内备注（5 条）</summary>
 
-**第 399 行**
+**第 409 行**
 
 > 清空静态池
 
-**第 405 行**
+**第 415 行**
 
-> 初始化 idle 任务(boot 上下文, 使用 idle 专栈)
+> idle 是 per-CPU 的：TCB 和栈都由 cpu.c 按 cpu_id 管(见
+> cpu_idle_task_init 的注释)。BSP 的 idle 在这里建立，次级核在各自的
+> cpu_secondary_bootstrap 里建立，两边走同一个函数。
 
-**第 409 行（行尾）**
+**第 423 行**
 
-> 最低优先级
-
-**第 414 行**
-
-> idle 只需要 mm 占位；files/fs 属于 Linux 用户进程。
-
-**第 419 行**
-
-> 手动 strcpy(避免依赖外部库)
+> 初始化调度器, 传入本核 idle 任务
 
 **第 426 行**
-
-> 初始化调度器, 传入 idle 任务
-
-**第 429 行**
 
 > fs_init 阶段已经过去；之后 ext4/FatFs 调用可以睡眠等待全局锁，
 > 不再整段关本核 IRQ。
 
-**第 435 行**
+**第 432 行**
 
 > 启动异步日志线程；此后 klog_write 不再整段持 IRQ-off 写 UART。
 
 </details>
 
-**位置**：`kernel/task/task.c:397`
+**位置**：`kernel/task/task.c:407`
 
-<a id="fn-kernel-task-task.c-451"></a>
+<a id="fn-kernel-task-task.c-448"></a>
 
 ### `task_switch_to_idle_stack`
 
@@ -16048,7 +15636,7 @@ x86_64 特殊处理：需要保存返回地址和帧指针, 然后在新栈上�
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 456 行**
+**第 454 行**
 
 > 切到 idle 栈后永不返回：架构实现直接在 inline asm 里跳到 idle
 > 主循环, 跳过编译器生成的 epilogue(否则会从未初始化的新栈读
@@ -16056,9 +15644,9 @@ x86_64 特殊处理：需要保存返回地址和帧指针, 然后在新栈上�
 
 </details>
 
-**位置**：`kernel/task/task.c:451`
+**位置**：`kernel/task/task.c:448`
 
-<a id="fn-kernel-task-task.c-471"></a>
+<a id="fn-kernel-task-task.c-469"></a>
 
 ### `task_idle_loop`
 
@@ -16074,7 +15662,7 @@ task_idle_loop - idle 主循环
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 473 行**
+**第 471 行**
 
 > idle 是内核线程, 全程在 EL1, 开中断(既为可被抢占, 也因 wfi
 > 需中断唤醒)。同 task_trampoline：首次进入不经过 arch_irq_restore,
@@ -16082,9 +15670,9 @@ task_idle_loop - idle 主循环
 
 </details>
 
-**位置**：`kernel/task/task.c:471`
+**位置**：`kernel/task/task.c:469`
 
-<a id="fn-kernel-task-task.c-491"></a>
+<a id="fn-kernel-task-task.c-489"></a>
 
 ### `task_set_cpu_affinity`
 
@@ -16099,9 +15687,9 @@ void task_set_cpu_affinity(task_t *task, uint32_t cpu_id)
 假设：task 当前已经被 sched_enqueue 过(在某个核的 rq 中)。
 若尚未入队(READY 之前), 可直接设置 cpu_affinity 字段后再 enqueue。
 
-**位置**：`kernel/task/task.c:491`
+**位置**：`kernel/task/task.c:489`
 
-<a id="fn-kernel-task-task.c-512"></a>
+<a id="fn-kernel-task-task.c-510"></a>
 
 ### `process_create`
 
@@ -16118,37 +15706,41 @@ process_create - 创建用户进程
 创建独立地址空间的用户进程。
 
 <details>
-<summary>函数内备注（6 条）</summary>
+<summary>函数内备注（7 条）</summary>
 
-**第 534 行**
+**第 532 行**
 
 > 标记为用户进程
 
-**第 545 行**
+**第 543 行**
 
 > 创建独立的用户页表；内核映射注入在 vm_create_user_process 内部完成
 
-**第 560 行**
+**第 558 行**
 
 > 复制任务名称
 
-**第 568 行**
+**第 566 行**
 
 > 使用用户进程专用的栈初始化函数(注意：使用调整后的虚拟地址)
 
-**第 572 行**
+**第 570 行**
 
 > 初始化完成后才发布为 READY, 避免查找/信号路径看到半初始化 TCB。
 
-**第 575 行**
+**第 573 行**
+
+> 默认类（X100）在创建时定核；AI 类任务由 fork/clone 继承后落 A100
+
+**第 576 行**
 
 > 加入就绪队列
 
 </details>
 
-**位置**：`kernel/task/task.c:512`
+**位置**：`kernel/task/task.c:510`
 
-<a id="fn-kernel-task-task.c-587"></a>
+<a id="fn-kernel-task-task.c-588"></a>
 
 ### `task_create`
 
@@ -16160,9 +15752,9 @@ task_t *task_create(const char *name, void (*entry)(void *), void *arg, uint8_t 
 
 以 CPU_AFFINITY_ANY 为亲和性转调 task_create_affinity。
 
-**位置**：`kernel/task/task.c:587`
+**位置**：`kernel/task/task.c:588`
 
-<a id="fn-kernel-task-task.c-610"></a>
+<a id="fn-kernel-task-task.c-611"></a>
 
 ### `task_rt_prio_clamp`
 
@@ -16187,9 +15779,9 @@ task_create_internal - 所有内核域任务创建的公共实现
 CPU exception #14 at RIP=sched_schedule+0xf2  (next->state = TASK_RUNNING)
 CR2 = 0xffffffffffffffc8                      ← pick_next() 拿到野指针
 
-**位置**：`kernel/task/task.c:610`
+**位置**：`kernel/task/task.c:611`
 
-<a id="fn-kernel-task-task.c-619"></a>
+<a id="fn-kernel-task-task.c-620"></a>
 
 ### `task_create_internal`
 
@@ -16202,37 +15794,41 @@ static task_t *task_create_internal(const char *name, void (*entry)(void *), voi
 申请任务槽并初始化 TCB、文件表与工作目录，构建初始栈帧后置 READY 并入队调度。
 
 <details>
-<summary>函数内备注（6 条）</summary>
+<summary>函数内备注（7 条）</summary>
 
-**第 644 行**
+**第 645 行**
 
 > 内核线程没有 Linux 用户进程的 fd 表/cwd（files/fs 为 NULL）。
 
-**第 657 行**
+**第 658 行**
 
 > 复制任务名称(最多 TASK_NAME_LEN-1 字节)
 
-**第 665 行**
+**第 666 行**
 
 > 在任务栈上构造初始切换帧, 使首次调度跳到 task_trampoline
 
-**第 668 行**
+**第 669 行**
 
 > 初始化完成后才发布为 READY, 避免查找路径看到半初始化 TCB。
 
-**第 671 行**
+**第 672 行**
 
 > 入队之前定好核(见本函数上方注释：入队后再改有窗口)
 
-**第 674 行**
+**第 674 行（行尾）**
+
+> K3: 默认落 X100；其它平台保持 ANY
+
+**第 677 行**
 
 > 加入就绪队列, 等待调度
 
 </details>
 
-**位置**：`kernel/task/task.c:619`
+**位置**：`kernel/task/task.c:620`
 
-<a id="fn-kernel-task-task.c-682"></a>
+<a id="fn-kernel-task-task.c-685"></a>
 
 ### `task_create_affinity`
 
@@ -16244,9 +15840,9 @@ task_t *task_create_affinity(const char *name, void (*entry)(void *), void *arg,
 
 以内核域与 NORMAL 策略转调内部创建函数，并传入指定亲和 CPU。
 
-**位置**：`kernel/task/task.c:682`
+**位置**：`kernel/task/task.c:685`
 
-<a id="fn-kernel-task-task.c-688"></a>
+<a id="fn-kernel-task-task.c-691"></a>
 
 ### `task_create_kernel_rt`
 
@@ -16258,9 +15854,9 @@ task_t *task_create_kernel_rt(const char *name, void (*entry)(void *), void *arg
 
 创建内核域 FIFO 实时任务，把 rt_priority 作为实时优先级传入内部创建函数。
 
-**位置**：`kernel/task/task.c:688`
+**位置**：`kernel/task/task.c:691`
 
-<a id="fn-kernel-task-task.c-694"></a>
+<a id="fn-kernel-task-task.c-697"></a>
 
 ### `task_create_vcpu`
 
@@ -16272,9 +15868,9 @@ task_t *task_create_vcpu(const char *name, void (*entry)(void *), void *arg, uin
 
 以 VCPU 域与 NORMAL 策略创建任务，优先级由参数给出。
 
-**位置**：`kernel/task/task.c:694`
+**位置**：`kernel/task/task.c:697`
 
-<a id="fn-kernel-task-task.c-701"></a>
+<a id="fn-kernel-task-task.c-704"></a>
 
 ### `task_yield`
 
@@ -16289,7 +15885,7 @@ void task_yield(void)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 705 行**
+**第 708 行**
 
 > 主动 yield 的这段时间不算 syscall 内核执行时长（与 task_block 一致）。
 > 否则 tty 输入这类“syscall 里循环 task_yield 等待数据”会把等待时间
@@ -16297,9 +15893,9 @@ void task_yield(void)
 
 </details>
 
-**位置**：`kernel/task/task.c:701`
+**位置**：`kernel/task/task.c:704`
 
-<a id="fn-kernel-task-task.c-746"></a>
+<a id="fn-kernel-task-task.c-749"></a>
 
 ### `task_exit_notify`
 
@@ -16310,9 +15906,9 @@ __attribute__((weak)) void task_exit_notify(task_t *task)
 task_exit_notify - 通用退出通知（weak）
 默认空实现；kernel/linux/syscall.c 提供强定义，处理 Linux wait4 唤醒。
 
-**位置**：`kernel/task/task.c:746`
+**位置**：`kernel/task/task.c:749`
 
-<a id="fn-kernel-task-task.c-751"></a>
+<a id="fn-kernel-task-task.c-754"></a>
 
 ### `task_exit`
 
@@ -16325,36 +15921,36 @@ void task_exit(void)
 <details>
 <summary>函数内备注（5 条）</summary>
 
-**第 756 行**
+**第 759 行**
 
 > 置 DEAD 要在槽表的锁里做：否则会有一个窗口 —— 别的核正好在
 > task_alloc_slot 的孤儿回收扫描里读这个槽, 看到&quot;父进程还活着&quot;,
 > 于是不收；而本任务马上就要变成 DEAD 的父进程。反过来也一样。
 > 拿锁之后, &quot;谁是死是活&quot;和&quot;能不能收&quot;就是同一个瞬间的判定了。
 
-**第 769 行**
+**第 772 行**
 
 > 通用退出钩子；Linux personality 提供强定义处理 wait4/zombie。
 
-**第 772 行**
+**第 775 行**
 
 > 从就绪队列移除(理论上已不在队列, 因为 RUNNING 时会重入队,
 > 但 sched_dequeue 做了安全检查)。
 
-**第 778 行**
+**第 781 行**
 
 > 切换出去。sched_schedule 在 arch_task_switch 里把 switch_done 置 1
 > 之后，本任务不会再被调度，父进程才可以安全回收。
 
-**第 784 行**
+**第 787 行**
 
 > 不应到达这里
 
 </details>
 
-**位置**：`kernel/task/task.c:751`
+**位置**：`kernel/task/task.c:754`
 
-<a id="fn-kernel-task-task.c-791"></a>
+<a id="fn-kernel-task-task.c-794"></a>
 
 ### `task_current`
 
@@ -16369,7 +15965,7 @@ task_t *task_current(void)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 793 行**
+**第 796 行**
 
 > 从 per-CPU 控制块读取, AP 上才能拿到正确的任务。
 > cpu_current() 内部已有 NULL 回退到 g_cpus[0], 因此在 cpu_init_bsp
@@ -16377,9 +15973,9 @@ task_t *task_current(void)
 
 </details>
 
-**位置**：`kernel/task/task.c:791`
+**位置**：`kernel/task/task.c:794`
 
-<a id="fn-kernel-task-task.c-803"></a>
+<a id="fn-kernel-task-task.c-806"></a>
 
 ### `task_block`
 
@@ -16394,35 +15990,35 @@ void task_block(list_t *wait_queue)
 <details>
 <summary>函数内备注（6 条）</summary>
 
-**第 808 行**
+**第 811 行**
 
 > 参数验证：wait_queue 必须是内核地址或 NULL
 
-**第 815 行**
+**第 818 行**
 
 > 暂停 syscall stime 计时(阻塞期间不计入 stime)
 
-**第 821 行**
+**第 824 行**
 
 > 设置阻塞状态
 
-**第 824 行**
+**第 827 行**
 
 > 如果提供了等待队列, 将任务加入
 
-**第 829 行**
+**第 832 行**
 
 > 触发调度, 切换到其他任务
 
-**第 832 行**
+**第 835 行**
 
 > 恢复 stime 计时(从被唤醒时刻起重新开始)
 
 </details>
 
-**位置**：`kernel/task/task.c:803`
+**位置**：`kernel/task/task.c:806`
 
-<a id="fn-kernel-task-task.c-839"></a>
+<a id="fn-kernel-task-task.c-842"></a>
 
 ### `task_unblock`
 
@@ -16437,7 +16033,7 @@ void task_unblock(task_t *task)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 841 行**
+**第 844 行**
 
 > 真正的唤醒逻辑在 sched_unblock()：它要在目标核 rq_lock 下判断
 > on_cpu, 避免把「还在这颗核上跑, 只是已经置了 BLOCKED」的任务
@@ -16445,9 +16041,9 @@ void task_unblock(task_t *task)
 
 </details>
 
-**位置**：`kernel/task/task.c:839`
+**位置**：`kernel/task/task.c:842`
 
-<a id="fn-kernel-task-task.c-850"></a>
+<a id="fn-kernel-task-task.c-853"></a>
 
 ### `task_find_by_id`
 
@@ -16459,7 +16055,7 @@ task_t *task_find_by_id(uint32_t id)
 
 遍历任务池，返回 id 匹配且已使用、非死亡或分配中状态的任务。
 
-**位置**：`kernel/task/task.c:850`
+**位置**：`kernel/task/task.c:853`
 
 <a id="mod-kernel-task-x86_64-cpu_startup.c"></a>
 
@@ -16941,7 +16537,7 @@ void itimer_tick(void)
 
 ## kernel/vmm/aarch64/el2_run.c — VMM 主循环与 VM exit 分发
 
-`kernel/vmm/aarch64/el2_run.c` · 21 个函数 · 21 个有说明 · 980 行
+`kernel/vmm/aarch64/el2_run.c` · 21 个函数 · 21 个有说明 · 984 行
 
 对标 ref/bare-vm/arch/aarch64/el2_run.c, 适配 Avatar OS。
 
@@ -17692,7 +17288,7 @@ FIFO 里剩余的字节会因此再也没人来取。所以放在每次入口处
 
 **位置**：`kernel/vmm/aarch64/el2_run.c:867`
 
-<a id="fn-kernel-vmm-aarch64-el2_run.c-903"></a>
+<a id="fn-kernel-vmm-aarch64-el2_run.c-904"></a>
 
 ### `aarch64_check_vnpu`
 
@@ -17724,7 +17320,7 @@ pending 是边沿做法, guest 应答时 vGIC 会把 pending 清掉, 剩下的
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 908 行**
+**第 909 行**
 
 > 只在上升沿记一次, 这样这个计数就是&quot;注入了几次中断&quot;,
 > 而不是&quot;重拉了几次&quot;(后者是入口次数, 没有意义)。
@@ -17732,9 +17328,9 @@ pending 是边沿做法, guest 应答时 vGIC 会把 pending 清掉, 剩下的
 
 </details>
 
-**位置**：`kernel/vmm/aarch64/el2_run.c:903`
+**位置**：`kernel/vmm/aarch64/el2_run.c:904`
 
-<a id="fn-kernel-vmm-aarch64-el2_run.c-926"></a>
+<a id="fn-kernel-vmm-aarch64-el2_run.c-928"></a>
 
 ### `vmm_arch_restore_guest_ctx`
 
@@ -17749,32 +17345,32 @@ void vmm_arch_restore_guest_ctx(vcpu_t *vcpu)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 933 行**
+**第 935 行**
 
 > 每次入口按设备/定时器状态重拉虚拟中断, 再同步进 vGIC。
 
-**第 938 行**
+**第 942 行**
 
 > vIRQ：把可投递中断排入 LR, 让 GIC 向 guest 产生虚拟 IRQ。
 > GICv2 走 GICH_LR(MMIO), GICv3 走 ICH_LR&lt;n&gt;_EL2(系统寄存器)。
 
-**第 942 行**
+**第 946 行**
 
 > 每 CPU 的 ICH_HCR_EL2.En 必须在这里开, 不能只在 vm_create() 里开一次：
 > vm_create 跑在调用者的核上, 而 vCPU 任务是钉在 CPU0 的, SMP&gt;1 时两者可能
 > 不是同一个核 —— 那会让 guest 一个虚拟中断都收不到(详见
 > vmm_vgic3_hw_init 的注释)。同一个核重复写是幂等的。
 
-**第 949 行**
+**第 953 行**
 
 > 注意： 用 switch_in 而不是直接 sync_entry：LR 是 per-pCPU 硬件, 本核
 > 可能刚跑过别的 VM 的 vCPU 任务, 直接 sync 会串味(见其注释)。
 
 </details>
 
-**位置**：`kernel/vmm/aarch64/el2_run.c:926`
+**位置**：`kernel/vmm/aarch64/el2_run.c:928`
 
-<a id="fn-kernel-vmm-aarch64-el2_run.c-958"></a>
+<a id="fn-kernel-vmm-aarch64-el2_run.c-962"></a>
 
 ### `vmm_arch_enter_guest`
 
@@ -17789,15 +17385,15 @@ int vmm_arch_enter_guest(vcpu_t *vcpu)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 961 行（行尾）**
+**第 965 行（行尾）**
 
 > el2_enter_guest 总是成功返回(否则直接崩溃)
 
 </details>
 
-**位置**：`kernel/vmm/aarch64/el2_run.c:958`
+**位置**：`kernel/vmm/aarch64/el2_run.c:962`
 
-<a id="fn-kernel-vmm-aarch64-el2_run.c-964"></a>
+<a id="fn-kernel-vmm-aarch64-el2_run.c-968"></a>
 
 ### `vmm_arch_exit_handler`
 
@@ -17809,9 +17405,9 @@ int vmm_arch_exit_handler(vcpu_t *vcpu)
 
 直接转调 vmm_exit_handler 处理 EL2 退出。
 
-**位置**：`kernel/vmm/aarch64/el2_run.c:964`
+**位置**：`kernel/vmm/aarch64/el2_run.c:968`
 
-<a id="fn-kernel-vmm-aarch64-el2_run.c-969"></a>
+<a id="fn-kernel-vmm-aarch64-el2_run.c-973"></a>
 
 ### `vmm_arch_save_guest_ctx`
 
@@ -17826,14 +17422,14 @@ void vmm_arch_save_guest_ctx(vcpu_t *vcpu)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 973 行**
+**第 977 行**
 
 > GICv3：guest 的 ack/EOI 由硬件直接服务, 只能在这里回读 LR 状态,
 > 把 guest 已经 EOI 掉的中断从软件 active 记帐里摘掉。
 
 </details>
 
-**位置**：`kernel/vmm/aarch64/el2_run.c:969`
+**位置**：`kernel/vmm/aarch64/el2_run.c:973`
 
 <a id="mod-kernel-vmm-aarch64-virq.c"></a>
 
@@ -17877,7 +17473,7 @@ void vmm_arch_irq_raise(vcpu_t *vcpu, virq_t irq)
 
 ## kernel/vmm/aarch64/vm_init.c — AArch64 的 VM 初始化
 
-`kernel/vmm/aarch64/vm_init.c` · 2 个函数 · 2 个有说明 · 177 行
+`kernel/vmm/aarch64/vm_init.c` · 2 个函数 · 2 个有说明 · 187 行
 
 从 vmm.c 搬过来的：那是「架构无关」的文件, 却装着本架构 124 行的完整初始化
 (stage-2, MMIO 总线, vGIC, vPL011, vCPU 数组), 而它的两个对等物
@@ -17900,7 +17496,7 @@ int vmm_arch_vm_init(vm_t *vm)
 校验 vCPU 数，初始化空 stage-2 与 NPU 窗口，注册 vNPU、vPL011 与 vGIC 设备，逐 vCPU 清零并初始化锁和 completion。
 
 <details>
-<summary>函数内备注（12 条）</summary>
+<summary>函数内备注（13 条）</summary>
 
 **第 47 行**
 
@@ -17920,11 +17516,15 @@ int vmm_arch_vm_init(vm_t *vm)
 > (stage2_set_npu_dma_window 用 size==0 表示&quot;没有&quot;)。
 > 为什么必须恒等, 以及三处地址为什么要一致, 见 include/vmm/guest_loader.h。
 
-**第 69 行**
+> VNPU=0 时不开：这段恒等映射存在的唯一理由是让透传给 guest 的 NPU
+> 能按物理地址 DMA(它不是 IOMMU 后面的设备)。没有透传还留着它, 只是把
+> guest RAM 顶端那一段钉死成宿主的物理页, 白占内存。
+
+**第 75 行**
 
 > 建立 MMIO 总线并注册虚拟设备(虚拟 PL011 控制台)
 
-**第 78 行**
+**第 85 行**
 
 > NPU 寄存器透传(0xFDAB0000..0xFDAE0000)。
 
@@ -17932,14 +17532,18 @@ int vmm_arch_vm_init(vm_t *vm)
 > 有 NPU 但注册失败要让建 VM 失败, 理由同下面 vpl011 那段注释：
 > 静默死设备的症状是 guest 里驱动读到全 0, 日志上看不出异常。
 
-**第 91 行**
+**第 96 行（行尾）**
+
+> CONFIG_VMM_VNPU
+
+**第 99 行**
 
 > 注册失败的后果是静默死设备：该 GPA 在 stage-2 里没有映射 →
 > guest 访问时陷入 → MMIO 总线未命中 → 读 0/写丢弃。guest 侧的
 > PL011 会「初始化成功但永远收不到中断」, 日志上看不出任何异常。
 > 所以这里必须让建 VM 失败, 而不是打个警告继续。
 
-**第 101 行**
+**第 109 行**
 
 > vGIC layering:
 > - vgic/vgic3 : VM-level virtual interrupt lifecycle state
@@ -17947,12 +17551,12 @@ int vmm_arch_vm_init(vm_t *vm)
 > - vgicc      : (GICv2) per-vCPU GICC MMIO + GICH LR cache
 > - vgic3r     : (GICv3) per-vCPU redistributor(SGI/PPI 的 GICR)
 
-**第 109 行**
+**第 117 行**
 
 > GICv3：GICD 只管 SPI, SGI/PPI 在 GICR；CPU interface 是系统寄存器,
 > VMM 靠 ICH_LR&lt;n&gt;_EL2 注入 —— 没有 GICC MMIO 设备。
 
-**第 118 行**
+**第 126 行**
 
 > 注意：不在这里开 ICH_HCR_EL2.En。
 > 那是每 CPU 的系统寄存器, 必须设在真正跑 vCPU 的核上, 而本函数跑在
@@ -17960,19 +17564,19 @@ int vmm_arch_vm_init(vm_t *vm)
 > 见 vmm_vgic3_hw_init() 的注释 —— SMP&gt;1 时在这里设会直接让 guest 收不到
 > 虚拟中断。真正的设置点在 vmm_arch_restore_guest_ctx(), 每次进 guest 前。
 
-**第 126 行**
+**第 134 行**
 
 > 虚拟 CPU 接口：GICC MMIO + per-vCPU GICH LR 缓存。
 
-**第 130 行**
+**第 138 行**
 
 > 虚拟 GICv2：GICD/GICC 由 MMIO 模拟, vgic core 维护软件中断状态。
 
-**第 145 行**
+**第 153 行**
 
 > 初始化每个 vCPU 的状态
 
-**第 152 行（行尾）**
+**第 160 行（行尾）**
 
 > 还没跑过：0 是合法 CPU, 不能拿 0 当&quot;未运行&quot;
 
@@ -17980,7 +17584,7 @@ int vmm_arch_vm_init(vm_t *vm)
 
 **位置**：`kernel/vmm/aarch64/vm_init.c:37`
 
-<a id="fn-kernel-vmm-aarch64-vm_init.c-170"></a>
+<a id="fn-kernel-vmm-aarch64-vm_init.c-178"></a>
 
 ### `vmm_arch_vm_destroy`
 
@@ -17996,14 +17600,14 @@ vmm_arch_vm_destroy — 与 vmm_arch_vm_init 严格逆序
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 173 行**
+**第 182 行**
 
 > 把 NPU 还给宿主驱动 —— 不做的话停掉 VM 之后宿主 NPU 就永久废了,
 > 而且再起一个 VM 会撞上 vnpu 的占用守卫。见 vmm_vnpu.h。
 
 </details>
 
-**位置**：`kernel/vmm/aarch64/vm_init.c:170`
+**位置**：`kernel/vmm/aarch64/vm_init.c:178`
 
 <a id="mod-kernel-vmm-loader-fdt.c"></a>
 

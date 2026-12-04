@@ -1,6 +1,6 @@
 # driver — C API
 
-[← 返回总览](index.md) · 486 个函数 · 说明覆盖率 94.2%
+[← 返回总览](index.md) · 498 个函数 · 说明覆盖率 93.0%
 
 <a id="mod-driver-blk-block.c"></a>
 
@@ -1925,7 +1925,7 @@ level-high 的中断只要不 ack, PLIC 就会一直重触发, 那是比丢包�
 **第 681 行**
 
 > 通知网络层有新帧。目前 netdev 层没有任何注册者, 所以这是一个空转发 ——
-> 因为&quot;中断唤醒阻塞的 net-poll 任务&quot;这条路走不通(原因见 kernel/net/net.c
+> 因为&quot;中断唤醒阻塞的 net-poll 任务&quot;这条路走不通(原因见 net/net.c
 > 的&quot;收包唤醒链路(暂缓)&quot;), net-poll 回到了协作式轮询, 不需要被唤醒。
 > 保留这个调用是为了给将来留一个明确的接入点：修好异常返回路径之后,
 > 在 netdev 层注册唤醒函数即可, 驱动这边不用再动。
@@ -2759,6 +2759,190 @@ void ion_bind(const ion_ops_t *ops)
 保存传入的 ion 操作表指针供核心层调用。
 
 **位置**：`driver/ion/ion_core.c:18`
+
+<a id="mod-driver-irq-aia.c"></a>
+
+## driver/irq/aia.c — RISC-V AIA（APLIC + IMSIC）中断控制器后端
+
+`driver/irq/aia.c` · 11 个函数 · 5 个有说明 · 164 行
+
+为什么需要它：SpacemiT K3（RVA23 / Smaia+Ssaia）**没有 PLIC**，外部中断
+走 APLIC → IMSIC 的 MSI 通路，S 模式本地中断文件通过 siselect/sireg 访问。
+现有 plic.c 在这块板子上一条寄存器都写不进去（0x0c000000 处没有设备）。
+
+当前阶段（first bring-up）只做两件事，够内核跑起来、能调度：
+1. S 模式 timer（scause=5）—— 挂 handler，`timer_arch_enable()` 自己写
+sie.STIE；timer 本身走 SBI TIME 扩展，与中断控制器无关。
+2. S 模式 IPI（scause=1）—— 通过 SBI IPI 扩展发送，SMP bring-up 用。
+
+*外部中断（scause=9 / SEIP）还没有实现**：APLIC 需要按 MSI 模式编程
+（domaincfg / sourcecfg / target），并把 MSI 地址指向本 hart 的 IMSIC
+中断文件（0xE0400000 + hart 索引 * 4KiB 组内偏移）。在它接上之前：
+- platform.conf 里 uart.irq_mode=false（控制台轮询）
+- block=ramblk（rootfs 用 U-Boot 预加载，不碰 SD/UFS 中断）
+这条通路接上之后 UART RX、SD、USB 才能用中断。
+
+注意：RISC-V 的 trap 入口是按 scause 直接分发的（boot/riscv64/exception.c
+的 interrupt_handlers[]），所以这里的 .dispatch 只在 aarch64/x86_64 语义下
+有意义；riscv 上真正的挂点是 irq_install(cause, fn)。
+
+<a id="fn-driver-irq-aia.c-47"></a>
+
+### `aia_timer_entry`
+
+```c
+static void aia_timer_entry(void *frame)
+```
+
+scause=5 的钩子：转给 timer 驱动注册的 handler
+
+**位置**：`driver/irq/aia.c:47`
+
+<a id="fn-driver-irq-aia.c-54"></a>
+
+### `aia_ipi_entry`
+
+```c
+static void aia_ipi_entry(void *frame)
+```
+
+scause=1 的钩子：转给 IPI handler，并清 SSIP（电平型 pending 位）
+
+**位置**：`driver/irq/aia.c:54`
+
+<a id="fn-driver-irq-aia.c-62"></a>
+
+### `aia_register_timer`
+
+```c
+static int aia_register_timer(irq_handler_fn fn, void *ctx)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`driver/irq/aia.c:62`
+
+<a id="fn-driver-irq-aia.c-70"></a>
+
+### `aia_register_ipi`
+
+```c
+static int aia_register_ipi(irq_handler_fn fn, void *ctx)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`driver/irq/aia.c:70`
+
+<a id="fn-driver-irq-aia.c-79"></a>
+
+### `aia_send_ipi`
+
+```c
+static int aia_send_ipi(uint32_t hw_id)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（2 条）</summary>
+
+**第 84 行（行尾）**
+
+> hart mask
+
+**第 85 行（行尾）**
+
+> mask base
+
+</details>
+
+**位置**：`driver/irq/aia.c:79`
+
+<a id="fn-driver-irq-aia.c-96"></a>
+
+### `aia_timer_enable`
+
+```c
+static int aia_timer_enable(void)
+```
+
+timer 的使能在 timer_arch_enable() 里直接写 sie.STIE，这里不需要再做。
+保留成 0 返回值，让 IRQ 核心认为「该后端支持 timer」。
+
+**位置**：`driver/irq/aia.c:96`
+
+<a id="fn-driver-irq-aia.c-106"></a>
+
+### `aia_enable`
+
+```c
+static int aia_enable(unsigned irq, bool on)
+```
+
+TODO(AIA): 下面三个接口要等 APLIC + IMSIC 接上后才有意义。
+现在显式返回 -1，而不是假装成功 —— 设备驱动 probe 时会立刻发现
+「这块板子的外部中断还不能用」，不会带着半初始化状态继续。
+
+**位置**：`driver/irq/aia.c:106`
+
+<a id="fn-driver-irq-aia.c-113"></a>
+
+### `aia_set_priority`
+
+```c
+static int aia_set_priority(unsigned irq, unsigned prio)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`driver/irq/aia.c:113`
+
+<a id="fn-driver-irq-aia.c-121"></a>
+
+### `aia_dispatch`
+
+```c
+static void aia_dispatch(void *frame)
+```
+
+RISC-V 上不会被调用（trap 入口按 cause 直接分发），留给公共接口的契约
+
+**位置**：`driver/irq/aia.c:121`
+
+<a id="fn-driver-irq-aia.c-126"></a>
+
+### `aia_debug_dump`
+
+```c
+static void aia_debug_dump(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`driver/irq/aia.c:126`
+
+<a id="fn-driver-irq-aia.c-145"></a>
+
+### `aia_probe`
+
+```c
+static int aia_probe(const device_t *dev)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 150 行**
+
+> 一行说明「当前只用了一半」。K3 bring-up 阶段这条信息值得占用一行:
+> 否则以后看到 UART 收不到中断, 会先去查 UART 驱动。
+
+</details>
+
+**位置**：`driver/irq/aia.c:145`
 
 <a id="mod-driver-irq-gicv2.c"></a>
 
@@ -8917,7 +9101,7 @@ void tpu_bind(const tpu_ops_t *ops)
 
 ## driver/uart/uart_dw.c
 
-`driver/uart/uart_dw.c` · 31 个函数 · 31 个有说明 · 545 行
+`driver/uart/uart_dw.c` · 32 个函数 · 31 个有说明 · 568 行
 
 <a id="fn-driver-uart-uart_dw.c-31"></a>
 
@@ -9200,13 +9384,20 @@ void dw_uart_early_init(void)
 等 UART 空闲后关闭所有中断，并使能 FIFO 且清空收发缓冲，不改动波特率。
 
 <details>
-<summary>函数内备注（5 条）</summary>
+<summary>函数内备注（7 条）</summary>
 
-**第 222 行**
+**第 223 行**
+
+> K3：完全不碰 UART。U-Boot 已经把它配成 115200 并在用它；这里写
+> FCR(CLEAR_XMIT) 会把 U-Boot 还没发完的 &quot;## Starting application...&quot;
+> 连同早期打点一起从 FIFO 清掉，现象是串口正好断在半行上。
+> （实测 K3 的 FIFO/中断状态由 U-Boot 配好即可轮询收发，不需要重配。）
+
+**第 231 行**
 
 > 基址/reg_shift 由 probe 从设备表设置（或 vm_early 的早期覆盖）
 
-**第 224 行**
+**第 233 行**
 
 > OpenSBI (或 QEMU) 已经完成波特率和帧格式的配置,
 > 这里只需：
@@ -9214,23 +9405,27 @@ void dw_uart_early_init(void)
 > 2. 使能 FIFO 并清空收发缓冲
 > 不要碰 DLAB/DLL/DLM, 否则会改变波特率导致乱码。
 
-**第 232 行**
+**第 241 行**
 
 > 等待 UART 空闲后再配置, 避免丢失正在发送的数据
 
-**第 235 行**
+**第 244 行**
 
 > 关闭所有中断
 
-**第 238 行**
+**第 247 行**
 
 > 使能 FIFO 并清空收发缓冲
+
+**第 249 行（行尾）**
+
+> !PLATFORM_K3
 
 </details>
 
 **位置**：`driver/uart/uart_dw.c:220`
 
-<a id="fn-driver-uart-uart_dw.c-242"></a>
+<a id="fn-driver-uart-uart_dw.c-252"></a>
 
 ### `dw_uart_init`
 
@@ -9245,32 +9440,32 @@ void dw_uart_init(void)
 <details>
 <summary>函数内备注（8 条）</summary>
 
-**第 253 行**
+**第 263 行**
 
 > 等待 UART 空闲后再配置, 避免丢失正在发送的数据
 
-**第 256 行**
+**第 266 行**
 
 > 关闭所有中断
 
-**第 259 行**
+**第 269 行**
 
 > 使能 FIFO 并清空收发队列(不改波特率, OpenSBI 已配好)
 
-**第 262 行**
+**第 272 行**
 
 > TODO: 安装中断处理
 > irq_install(DW_UART_IRQ, dw_uart_interrupt_handler);
 
-**第 267 行**
+**第 277 行**
 
 > 使能 RX 中断
 
-**第 270 行**
+**第 280 行**
 
 > dw_uart_enable_tx_interrupt();
 
-**第 272 行**
+**第 282 行**
 
 > TODO: 配置 GICv3 中断触发模式和目标 CPU
 > gicv3_set_int_trigger(DW_UART_IRQ, 0);  // 设置为电平触发
@@ -9279,15 +9474,15 @@ void dw_uart_init(void)
 > if (gicv3_is_int_enabled(DW_UART_IRQ)) {
 > }
 
-**第 281 行**
+**第 291 行**
 
 > dw_uart_initialized = true;
 
 </details>
 
-**位置**：`driver/uart/uart_dw.c:242`
+**位置**：`driver/uart/uart_dw.c:252`
 
-<a id="fn-driver-uart-uart_dw.c-294"></a>
+<a id="fn-driver-uart-uart_dw.c-304"></a>
 
 ### `dw_uart_probe`
 
@@ -9299,9 +9494,9 @@ static int dw_uart_probe(const device_t *dev)
 
 从设备配置取 MMIO 基址与寄存器移位，绑定串口操作集并做早期初始化。
 
-**位置**：`driver/uart/uart_dw.c:294`
+**位置**：`driver/uart/uart_dw.c:304`
 
-<a id="fn-driver-uart-uart_dw.c-305"></a>
+<a id="fn-driver-uart-uart_dw.c-315"></a>
 
 ### `dw_uart_start`
 
@@ -9313,9 +9508,9 @@ static int dw_uart_start(const device_t *dev)
 
 仅当配置为中断模式时调用 dw_uart_init() 启动中断驱动，并返回 0。
 
-**位置**：`driver/uart/uart_dw.c:305`
+**位置**：`driver/uart/uart_dw.c:315`
 
-<a id="fn-driver-uart-uart_dw.c-324"></a>
+<a id="fn-driver-uart-uart_dw.c-334"></a>
 
 ### `dw_uart_putchar_nb`
 
@@ -9330,27 +9525,27 @@ bool dw_uart_putchar_nb(char c)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 334 行**
+**第 344 行**
 
 > 处理换行：如果是 &#x27;\n&#x27;, 先尝试发送 &#x27;\r&#x27;
 
-**第 337 行**
+**第 347 行**
 
 > 缓冲区满, 连 &#x27;\r&#x27; 都放不下
 
-**第 344 行**
+**第 354 行**
 
 > 尝试放入字符到缓冲区
 
-**第 350 行**
+**第 360 行**
 
 > 如果有数据入队, 启用 TX 中断
 
 </details>
 
-**位置**：`driver/uart/uart_dw.c:324`
+**位置**：`driver/uart/uart_dw.c:334`
 
-<a id="fn-driver-uart-uart_dw.c-359"></a>
+<a id="fn-driver-uart-uart_dw.c-369"></a>
 
 ### `dw_uart_getchar_nb`
 
@@ -9362,9 +9557,23 @@ bool dw_uart_getchar_nb(char *c)
 
 未初始化返回 false，否则加锁从接收缓冲取出一个字符并返回是否成功。
 
-**位置**：`driver/uart/uart_dw.c:359`
+**位置**：`driver/uart/uart_dw.c:369`
 
-<a id="fn-driver-uart-uart_dw.c-374"></a>
+<a id="fn-driver-uart-uart_dw.c-389"></a>
+
+### `dw_uart_wait_thre`
+
+```c
+static bool dw_uart_wait_thre(void)
+```
+
+等 THRE，但**有上限**：LSR 读不到（UART 型号/访问宽度不对）时不能让
+整个内核在第一行日志上自旋死。超时就直接写，115200 下 klog 的输出
+速率远低于 FIFO 排空速率。
+
+**位置**：`driver/uart/uart_dw.c:389`
+
+<a id="fn-driver-uart-uart_dw.c-399"></a>
 
 ### `dw_uart_putchar`
 
@@ -9372,45 +9581,44 @@ bool dw_uart_getchar_nb(char *c)
 void dw_uart_putchar(char c)
 ```
 
-early init 的时候会阻塞到发送完成 (等待时间未知)
-int init 后会使用缓冲区和中断, 一次失败仍会多次尝试 (可以设置重试次数)
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
 <summary>函数内备注（7 条）</summary>
 
-**第 383 行**
+**第 408 行**
 
 > 如果 UART 尚未初始化, 直接写寄存器(阻塞模式)
 
-**第 385 行**
+**第 410 行**
 
 > 如果是 &#x27;\n&#x27;, 先发送 &#x27;\r&#x27;
 
-**第 392 行**
+**第 416 行**
 
-> 等待并发送字符
+> 等待并发送字符（超时也继续）
 
-**第 399 行**
+**第 422 行**
 
 > 已初始化：先尝试非阻塞发送
 
-**第 403 行**
+**第 426 行**
 
 > 缓冲区满, 重试若干次
 
-**第 407 行**
+**第 430 行**
 
 > 短暂延迟, 让中断有机会发送数据
 
-**第 411 行**
+**第 434 行**
 
 > 超时仍然失败, 丢弃字符
 
 </details>
 
-**位置**：`driver/uart/uart_dw.c:374`
+**位置**：`driver/uart/uart_dw.c:399`
 
-<a id="fn-driver-uart-uart_dw.c-419"></a>
+<a id="fn-driver-uart-uart_dw.c-442"></a>
 
 ### `dw_uart_getchar`
 
@@ -9424,24 +9632,24 @@ int init 后会使用缓冲区和中断, 如果无数据则睡眠 WFI
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 423 行**
+**第 446 行**
 
 > 如果已经完整初始化(中断模式), 使用缓冲区
 
-**第 426 行**
+**第 449 行**
 
 > 等待数据到来
 
-**第 432 行**
+**第 455 行**
 
 > 否则直接轮询硬件(early init 模式或未初始化)
 > 等待数据可用
 
 </details>
 
-**位置**：`driver/uart/uart_dw.c:419`
+**位置**：`driver/uart/uart_dw.c:442`
 
-<a id="fn-driver-uart-uart_dw.c-443"></a>
+<a id="fn-driver-uart-uart_dw.c-466"></a>
 
 ### `dw_uart_putstr`
 
@@ -9453,9 +9661,9 @@ void dw_uart_putstr(const char *str)
 
 逐字符调用 dw_uart_putchar 输出整个字符串。
 
-**位置**：`driver/uart/uart_dw.c:443`
+**位置**：`driver/uart/uart_dw.c:466`
 
-<a id="fn-driver-uart-uart_dw.c-456"></a>
+<a id="fn-driver-uart-uart_dw.c-479"></a>
 
 ### `dw_uart_flush`
 
@@ -9470,20 +9678,20 @@ void dw_uart_flush(void)
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 461 行**
+**第 484 行**
 
 > 第一阶段：等待软件缓冲区为空
 
-**第 474 行**
+**第 497 行**
 
 > 第二阶段：等待硬件发送完成(THR 和 TSR 都为空)
 > TEMT (Transmitter Empty) 位表示发送器完全空闲
 
 </details>
 
-**位置**：`driver/uart/uart_dw.c:456`
+**位置**：`driver/uart/uart_dw.c:479`
 
-<a id="fn-driver-uart-uart_dw.c-487"></a>
+<a id="fn-driver-uart-uart_dw.c-510"></a>
 
 ### `dw_uart_rx_available`
 
@@ -9498,15 +9706,15 @@ bool dw_uart_rx_available(void)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 490 行**
+**第 513 行**
 
 > early 模式：直接查 LSR 硬件寄存器(中断未启用, 数据不经缓冲区)
 
 </details>
 
-**位置**：`driver/uart/uart_dw.c:487`
+**位置**：`driver/uart/uart_dw.c:510`
 
-<a id="fn-driver-uart-uart_dw.c-501"></a>
+<a id="fn-driver-uart-uart_dw.c-524"></a>
 
 ### `dw_uart_tx_buffer_usage`
 
@@ -9518,9 +9726,9 @@ uint32_t dw_uart_tx_buffer_usage(void)
 
 未初始化返回 0，否则加锁读取发送缓冲中的待发字节数。
 
-**位置**：`driver/uart/uart_dw.c:501`
+**位置**：`driver/uart/uart_dw.c:524`
 
-<a id="fn-driver-uart-uart_dw.c-512"></a>
+<a id="fn-driver-uart-uart_dw.c-535"></a>
 
 ### `dw_uart_get_stats`
 
@@ -9532,9 +9740,9 @@ void dw_uart_get_stats(uint32_t *tx_irqs, uint32_t *rx_irqs, uint32_t *tx_usage,
 
 按非空指针输出收发中断计数，并分别加锁读取发送与接收缓冲的占用数量。
 
-**位置**：`driver/uart/uart_dw.c:512`
+**位置**：`driver/uart/uart_dw.c:535`
 
-<a id="fn-driver-uart-uart_dw.c-529"></a>
+<a id="fn-driver-uart-uart_dw.c-552"></a>
 
 ### `dw_uart_is_tx_interrupt_enabled`
 
@@ -9544,9 +9752,9 @@ bool dw_uart_is_tx_interrupt_enabled(void)
 
 调试函数：检查TX中断是否启用
 
-**位置**：`driver/uart/uart_dw.c:529`
+**位置**：`driver/uart/uart_dw.c:552`
 
-<a id="fn-driver-uart-uart_dw.c-536"></a>
+<a id="fn-driver-uart-uart_dw.c-559"></a>
 
 ### `dw_uart_get_last_iir`
 
@@ -9556,9 +9764,9 @@ uint32_t dw_uart_get_last_iir(void)
 
 调试函数：获取最后一次IIR值
 
-**位置**：`driver/uart/uart_dw.c:536`
+**位置**：`driver/uart/uart_dw.c:559`
 
-<a id="fn-driver-uart-uart_dw.c-542"></a>
+<a id="fn-driver-uart-uart_dw.c-565"></a>
 
 ### `dw_uart_get_tx_sent_total`
 
@@ -9568,19 +9776,19 @@ uint32_t dw_uart_get_tx_sent_total(void)
 
 调试函数：获取总共发送的字节数
 
-**位置**：`driver/uart/uart_dw.c:542`
+**位置**：`driver/uart/uart_dw.c:565`
 
 <a id="mod-driver-uart-uart_dw.h"></a>
 
 ## driver/uart/uart_dw.h — DesignWare UART 基地址(由驱动 probe 从设备表设置)
 
-`driver/uart/uart_dw.h` · 2 个函数 · 2 个有说明 · 120 行
+`driver/uart/uart_dw.h` · 2 个函数 · 2 个有说明 · 123 行
 
 QEMU virt 机器的 ns16550 UART 使用字节寻址(reg-shift=0),
 寄存器偏移与标准 16550 PIO 布局相同：0,1,2,3,4,5,6,7。
 必须使用 read8/write8(8-bit 访问), 32-bit 访问会访问到错误寄存器。
 
-<a id="fn-driver-uart-uart_dw.h-54"></a>
+<a id="fn-driver-uart-uart_dw.h-57"></a>
 
 ### `dw_reg_r8`
 
@@ -9592,9 +9800,9 @@ static inline uint8_t dw_reg_r8(uintptr_t abs_addr)
 
 按平台与寄存器移位选择以 8 位或 32 位读方式访问 UART 寄存器。
 
-**位置**：`driver/uart/uart_dw.h:54`
+**位置**：`driver/uart/uart_dw.h:57`
 
-<a id="fn-driver-uart-uart_dw.h-64"></a>
+<a id="fn-driver-uart-uart_dw.h-67"></a>
 
 ### `dw_reg_w8`
 
@@ -9606,7 +9814,7 @@ static inline void dw_reg_w8(uint8_t val, uintptr_t abs_addr)
 
 按平台与寄存器移位选择以 8 位或 32 位写方式访问 UART 寄存器。
 
-**位置**：`driver/uart/uart_dw.h:64`
+**位置**：`driver/uart/uart_dw.h:67`
 
 <a id="mod-driver-uart-uart_pl011.c"></a>
 

@@ -1,6 +1,6 @@
 # include — C API
 
-[← 返回总览](index.md) · 375 个函数 · 说明覆盖率 90.4%
+[← 返回总览](index.md) · 379 个函数 · 说明覆盖率 89.7%
 
 <a id="mod-include-arch-aarch64-barrier_impl.h"></a>
 
@@ -2287,7 +2287,7 @@ mmu.S 的启动映射也用同一份列表, 避免两边漂移。
 
 ## include/arch/riscv64/sbi.h — SBI(Supervisor Binary Interface)常量 + 主机侧调用封装
 
-`include/arch/riscv64/sbi.h` · 2 个函数 · 2 个有说明 · 130 行
+`include/arch/riscv64/sbi.h` · 3 个函数 · 3 个有说明 · 153 行
 
 常量同时服务两类使用者:
 - 宿主 bring-up(kernel/task/cpu.c)：HSM/IPI 扩展走这里的内联封装;
@@ -2317,7 +2317,26 @@ sbi_hart_start - HSM 扩展: 启动指定 hart
 
 **位置**：`include/arch/riscv64/sbi.h:95`
 
-<a id="fn-include-arch-riscv64-sbi.h-116"></a>
+<a id="fn-include-arch-riscv64-sbi.h-117"></a>
+
+### `sbi_hart_get_status`
+
+```c
+static inline long sbi_hart_get_status(uint64_t hartid, uint64_t *state)
+```
+
+sbi_hart_get_status - HSM 扩展: 查询某个 hart 的状态
+@hartid: 目标 hart
+@state:  输出, SBI_HSM_STATE_STARTED / STOPPED / ...
+返回: SBI 返回码, 0 = 成功
+
+用途: U-Boot 的 `go` 按 RISC-V C ABI 调 entry(argc, argv)，a0 是 argc
+而不是 hartid（只有 booti 才传 hartid）。用它反查真正的 BSP ——
+当前 hart 是 STARTED，其余被 OpenSBI 停在 STOPPED。
+
+**位置**：`include/arch/riscv64/sbi.h:117`
+
+<a id="fn-include-arch-riscv64-sbi.h-139"></a>
 
 ### `sbi_send_ipi`
 
@@ -2333,7 +2352,7 @@ XLEN 位)。超过 64 个 hart 的平台需要改用 hart_mask_base + 稀疏掩�
 
 返回: SBI 返回码, 0 = 成功, -1 = hartid 超出本封装范围
 
-**位置**：`include/arch/riscv64/sbi.h:116`
+**位置**：`include/arch/riscv64/sbi.h:139`
 
 <a id="mod-include-arch-riscv64-spin_lock_impl.h"></a>
 
@@ -6241,7 +6260,7 @@ static inline void spinlock_irq_init(spinlock_noirq_t *lock)
 
 ## include/task/cpu.h — Per-CPU 控制块(SMP 抽象层)
 
-`include/task/cpu.h` · 2 个函数 · 0 个有说明 · 231 行
+`include/task/cpu.h` · 2 个函数 · 0 个有说明 · 277 行
 
 每个在线 CPU 一个 cpu_t，per-CPU 寄存器(TPIDR_EL1 / tp / GS_BASE)指向
 本核实例。调度状态(run_queue / current_task / idle_task / need_resched)
@@ -6253,7 +6272,7 @@ static inline void spinlock_irq_init(spinlock_noirq_t *lock)
 - x86_64 : INIT-SIPI + AP trampoline
 跨核唤醒走 resched IPI(CPU_RESCHED_IPI* / irq_send_ipi)。
 
-<a id="fn-include-task-cpu.h-175"></a>
+<a id="fn-include-task-cpu.h-221"></a>
 
 ### `cpu_current`
 
@@ -6266,15 +6285,15 @@ static inline cpu_t *cpu_current(void)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 178 行**
+**第 224 行**
 
 > 若 per-CPU 寄存器尚未安装(早期 boot 或测试代码), 回退 CPU0。
 
 </details>
 
-**位置**：`include/task/cpu.h:175`
+**位置**：`include/task/cpu.h:221`
 
-<a id="fn-include-task-cpu.h-182"></a>
+<a id="fn-include-task-cpu.h-228"></a>
 
 ### `get_current_cpu_id`
 
@@ -6284,7 +6303,7 @@ static inline uint32_t get_current_cpu_id(void)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`include/task/cpu.h:182`
+**位置**：`include/task/cpu.h:228`
 
 <a id="mod-include-task-switch.h"></a>
 
@@ -6661,7 +6680,7 @@ fork：child_stack=0, tls=0
 
 ## include/task/task.h — 内核任务控制块与公共 API
 
-`include/task/task.h` · 5 个函数 · 4 个有说明 · 511 行
+`include/task/task.h` · 5 个函数 · 4 个有说明 · 580 行
 
 设计：
 - 内核任务 + 用户进程共用 TCB；用户进程的地址空间/文件/信号见各字段注释
@@ -6671,7 +6690,7 @@ fork：child_stack=0, tls=0
 - 字段按“切换/调度热区 → 用户状态 → 冷数据/大数组”排列，
 并由文件末尾的 _Static_assert 锁住布局（见 docs/task_t_refactor.md）
 
-<a id="fn-include-task-task.h-219"></a>
+<a id="fn-include-task-task.h-275"></a>
 
 ### `task_is_thread`
 
@@ -6681,9 +6700,9 @@ static inline bool task_is_thread(const task_t *t)
 
 CLONE_THREAD 创建的任务：tgid 指向线程组首线程；exec 后 tgid 恢复为自身 id。
 
-**位置**：`include/task/task.h:219`
+**位置**：`include/task/task.h:275`
 
-<a id="fn-include-task-task.h-236"></a>
+<a id="fn-include-task-task.h-292"></a>
 
 ### `task_is_live_user`
 
@@ -6702,9 +6721,9 @@ task_release_objects() 把 mm 置 NULL，而 g_slot_occupied[] 要到更后面
 
 mm 非空是最后一道保险：任何扫描都别假设 is_user_process 为真就一定有 mm。
 
-**位置**：`include/task/task.h:236`
+**位置**：`include/task/task.h:292`
 
-<a id="fn-include-task-task.h-242"></a>
+<a id="fn-include-task-task.h-298"></a>
 
 ### `task_is_rt`
 
@@ -6714,9 +6733,9 @@ static inline bool task_is_rt(const task_t *t)
 
 是否 RT 调度类（FIFO/RR）。
 
-**位置**：`include/task/task.h:242`
+**位置**：`include/task/task.h:298`
 
-<a id="fn-include-task-task.h-251"></a>
+<a id="fn-include-task-task.h-307"></a>
 
 ### `task_sched_is_rt`
 
@@ -6727,9 +6746,9 @@ static inline bool task_sched_is_rt(const task_t *t)
 调度器用的“有效 RT 属性”：基础 RT 调度类，或被 rt_mutex 临时提升的
 NORMAL 任务。pi_priority 只由 sched_set_pi_boost() 写。
 
-**位置**：`include/task/task.h:251`
+**位置**：`include/task/task.h:307`
 
-<a id="fn-include-task-task.h-256"></a>
+<a id="fn-include-task-task.h-312"></a>
 
 ### `task_effective_rt_prio`
 
@@ -6739,13 +6758,13 @@ static inline uint8_t task_effective_rt_prio(const task_t *t)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`include/task/task.h:256`
+**位置**：`include/task/task.h:312`
 
 <a id="mod-include-vmm-vmm.h"></a>
 
 ## include/vmm/vmm.h — VMM 类型和公共 API
 
-`include/vmm/vmm.h` · 8 个函数 · 8 个有说明 · 1023 行
+`include/vmm/vmm.h` · 8 个函数 · 8 个有说明 · 1032 行
 
 架构模型：vCPU = task, VM = process(虚拟进程)
 当前实现仅支持 AArch64 + VHE(Virtualization Host Extensions)。
@@ -6765,7 +6784,7 @@ Offset 576 : fpsimd[66]    = 528 B             guest q0-q31 + FPCR/FPSR
 
 以上偏移由下方 VCPU_* 宏固化, 请勿在 C 侧调整字段顺序。
 
-<a id="fn-include-vmm-vmm.h-763"></a>
+<a id="fn-include-vmm-vmm.h-772"></a>
 
 ### `vmm_vcpu_vm`
 
@@ -6788,9 +6807,9 @@ host_cpu 由 vmm_run_vcpu() 在每次进 guest 前用 get_current_cpu_id()
 刷新。调度器不做运行期迁移(任务入队即粘核, 见 vcpu_task_create 的说明),
 所以它同时也是「这颗 vCPU 当前被钉在哪颗核」。
 
-**位置**：`include/vmm/vmm.h:763`
+**位置**：`include/vmm/vmm.h:772`
 
-<a id="fn-include-vmm-vmm.h-768"></a>
+<a id="fn-include-vmm-vmm.h-777"></a>
 
 ### `vmm_vcpu_id`
 
@@ -6802,9 +6821,9 @@ static inline int vmm_vcpu_id(const vcpu_t *vcpu)
 
 返回 vcpu 的 vcpu_id，vcpu 为空时返回 -1。
 
-**位置**：`include/vmm/vmm.h:768`
+**位置**：`include/vmm/vmm.h:777`
 
-<a id="fn-include-vmm-vmm.h-773"></a>
+<a id="fn-include-vmm-vmm.h-782"></a>
 
 ### `vmm_vcpu_is_bsp`
 
@@ -6816,9 +6835,9 @@ static inline bool vmm_vcpu_is_bsp(const vcpu_t *vcpu)
 
 判断 vcpu 非空且 vcpu_id 为 0，即是否为引导处理器。
 
-**位置**：`include/vmm/vmm.h:773`
+**位置**：`include/vmm/vmm.h:782`
 
-<a id="fn-include-vmm-vmm.h-779"></a>
+<a id="fn-include-vmm-vmm.h-788"></a>
 
 ### `vmm_vcpu_host_cpu`
 
@@ -6828,9 +6847,9 @@ static inline int vmm_vcpu_host_cpu(const vcpu_t *vcpu)
 
 最近一次进/出 guest 的宿主 CPU；-1 = 还没跑过(或已退出)
 
-**位置**：`include/vmm/vmm.h:779`
+**位置**：`include/vmm/vmm.h:788`
 
-<a id="fn-include-vmm-vmm.h-784"></a>
+<a id="fn-include-vmm-vmm.h-793"></a>
 
 ### `vmm_vcpu_task`
 
@@ -6842,9 +6861,9 @@ static inline struct task *vmm_vcpu_task(const vcpu_t *vcpu)
 
 返回 vcpu 关联的 task 指针，vcpu 为空时返回 NULL。
 
-**位置**：`include/vmm/vmm.h:784`
+**位置**：`include/vmm/vmm.h:793`
 
-<a id="fn-include-vmm-vmm.h-790"></a>
+<a id="fn-include-vmm-vmm.h-799"></a>
 
 ### `vmm_vm_vcpu`
 
@@ -6854,9 +6873,9 @@ static inline vcpu_t *vmm_vm_vcpu(vm_t *vm, int vcpu_id)
 
 按 VM 内部编号取 vCPU(越界返回 NULL)
 
-**位置**：`include/vmm/vmm.h:790`
+**位置**：`include/vmm/vmm.h:799`
 
-<a id="fn-include-vmm-vmm.h-798"></a>
+<a id="fn-include-vmm-vmm.h-807"></a>
 
 ### `vmm_vcpu_sibling`
 
@@ -6866,9 +6885,9 @@ static inline vcpu_t *vmm_vcpu_sibling(const vcpu_t *vcpu, int vcpu_id)
 
 取「同一个 VM 里的另一颗 vCPU」—— 跨 VM 返回 NULL
 
-**位置**：`include/vmm/vmm.h:798`
+**位置**：`include/vmm/vmm.h:807`
 
-<a id="fn-include-vmm-vmm.h-969"></a>
+<a id="fn-include-vmm-vmm.h-978"></a>
 
 ### `vmm_vcpu_is_online`
 
@@ -6878,7 +6897,7 @@ static inline int vmm_vcpu_is_online(const vcpu_t *vcpu)
 
 AP 是否已经启动过(PSCI AFFINITY_INFO / 诊断用)
 
-**位置**：`include/vmm/vmm.h:969`
+**位置**：`include/vmm/vmm.h:978`
 
 <a id="mod-include-vmm-vmm_console.h"></a>
 
@@ -7098,3 +7117,59 @@ static inline virq_t virq_line(uint32_t line)
 </details>
 
 **位置**：`include/vmm/vmm_virq.h:70`
+
+<a id="mod-include-vmm-vmm_vnpu.h"></a>
+
+## include/vmm/vmm_vnpu.h — RK3588 NPU 寄存器透传给 guest
+
+`include/vmm/vmm_vnpu.h` · 3 个函数 · 0 个有说明 · 111 行
+
+guest 访问 0xFDAB0000..0xFDAE0000 时, VMM 把这些访问原样转发到真实的
+NPU 寄存器上 —— 不模拟, 不拦截, 不解释。guest 里的 rknpu 驱动看到的就是
+真硬件。
+
+为什么是"转发"而不是"映射进 stage-2 直通"：
+两条路都能让 guest 摸到寄存器(见 stage2_map_device_region), 但走 MMIO
+总线有个直通没有的好处 —— 可观测。NPU 出问题时能在 VMM 侧看到
+guest 到底读写过哪些寄存器；直通的话 host 侧一个观测点都没有。
+代价是每次访问一次 EL2 往返, 而 rknpu 跑一个作业只写十来个寄存器
+(regcmd 是 DMA 走内存的, 不经过 MMIO), 这点开销可以忽略。
+
+注意： 设备窗口在 stage-2 里必须保持无映射, 否则访问不会陷入 EL2,
+也就走不到这里。见 include/vmm/vmm_mmio.h 顶部的说明。
+
+<a id="fn-include-vmm-vmm_vnpu.h-89"></a>
+
+### `vnpu_init`
+
+```c
+static inline int vnpu_init(vm_t *vm, mmio_bus_t *bus, uintptr_t host_base)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`include/vmm/vmm_vnpu.h:89`
+
+<a id="fn-include-vmm-vmm_vnpu.h-97"></a>
+
+### `vnpu_destroy`
+
+```c
+static inline void vnpu_destroy(vm_t *vm)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`include/vmm/vmm_vnpu.h:97`
+
+<a id="fn-include-vmm-vmm_vnpu.h-102"></a>
+
+### `vnpu_irq_asserted`
+
+```c
+static inline bool vnpu_irq_asserted(vm_t *vm, uint32_t core)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`include/vmm/vmm_vnpu.h:102`

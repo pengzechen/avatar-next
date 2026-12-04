@@ -1,6 +1,87 @@
 # apps — C API
 
-[← 返回总览](index.md) · 149 个函数 · 说明覆盖率 99.3%
+[← 返回总览](index.md) · 243 个函数 · 说明覆盖率 63.0%
+
+<a id="mod-apps-c-ai_test.c"></a>
+
+## apps/c/ai_test.c — ai-test — 执行类（/proc/set_ai_thread）验证。
+
+`apps/c/ai_test.c` · 5 个函数 · 0 个有说明 · 127 行
+
+模型：主线程写 /proc/set_ai_thread 标记为 A100；之后 fork 出来的
+worker 在创建时按 class 落到 A100（8–15），运行中的任务不迁移。
+worker 只继承，不需要自己再标记。
+
+用法：ai-test [ncpu] [stress]
+
+<a id="fn-apps-c-ai_test.c-22"></a>
+
+### `cur_cpu`
+
+```c
+static int cur_cpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ai_test.c:22`
+
+<a id="fn-apps-c-ai_test.c-30"></a>
+
+### `mark_ai`
+
+```c
+static int mark_ai(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ai_test.c:30`
+
+<a id="fn-apps-c-ai_test.c-42"></a>
+
+### `in_range`
+
+```c
+static int in_range(int c, int lo, int hi)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ai_test.c:42`
+
+<a id="fn-apps-c-ai_test.c-47"></a>
+
+### `worker`
+
+```c
+static int worker(const char *name, int ncpu, int iters)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ai_test.c:47`
+
+<a id="fn-apps-c-ai_test.c-73"></a>
+
+### `main`
+
+```c
+int main(int argc, char **argv)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 123 行**
+
+> 父进程不应被迁移：标记后它仍在原来的类（X100）上
+
+</details>
+
+**位置**：`apps/c/ai_test.c:73`
 
 <a id="mod-apps-c-dmatest.c"></a>
 
@@ -355,6 +436,1173 @@ int main(int argc, char **argv)
 从命令行取迭代数与批大小（缺省 10000 与 1），转调 run_pipe_bench 并返回其结果。
 
 **位置**：`apps/c/epoll_perf.c:107`
+
+<a id="mod-apps-c-ime_bench.c"></a>
+
+## apps/c/ime_bench.c — IME tile loop 吞吐基准
+
+`apps/c/ime_bench.c` · 6 个函数 · 0 个有说明 · 257 行
+
+每个 tile：
+X100: 4x8x4, 128 MAC, A/B 32B, C 64B
+A100: 8x16x8, 1024 MAC, A/B 128B, C 256B
+
+测的是“预打包好的 tile 连续处理”的 kernel 吞吐（含 load/store），
+不包含 packing。先看单核/8 核 GOPS，再决定是否加 TCM staging。
+
+跑法：
+ime-bench x100 1
+ime-bench x100 8
+ime-bench a100 1
+ime-bench a100 8
+
+<a id="fn-apps-c-ime_bench.c-44"></a>
+
+### `mark_ai`
+
+```c
+static int mark_ai(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_bench.c:44`
+
+<a id="fn-apps-c-ime_bench.c-56"></a>
+
+### `pin_cpu`
+
+```c
+static int pin_cpu(int cpu)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_bench.c:56`
+
+<a id="fn-apps-c-ime_bench.c-69"></a>
+
+### `getcpu`
+
+```c
+static int getcpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_bench.c:69`
+
+<a id="fn-apps-c-ime_bench.c-78"></a>
+
+### `now_sec`
+
+```c
+static double now_sec(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_bench.c:78`
+
+<a id="fn-apps-c-ime_bench.c-102"></a>
+
+### `bench_worker`
+
+```c
+static void *bench_worker(void *p)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_bench.c:102`
+
+<a id="fn-apps-c-ime_bench.c-153"></a>
+
+### `main`
+
+```c
+int main(int argc, char **argv)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_bench.c:153`
+
+<a id="mod-apps-c-ime_conv1x1.c"></a>
+
+## apps/c/ime_conv1x1.c — IME 1x1 卷积原型（X100，4x8x4）
+
+`apps/c/ime_conv1x1.c` · 15 个函数 · 1 个有说明 · 414 行
+
+Y[M][N] = W[M][K] * X[K][N]
+M=outch, K=inch, N=H*W
+
+A tile = W[4][8]（行主序）
+B tile = X^T[4 空间][8 通道]（B^T 的几何布局）
+C tile = 4x4 int32
+
+两个优化：
+1. pack B 按 16 个空间 tile（64 个空间点）一块处理，让每个通道的
+cache line 被多个 tile 复用；
+2. 8 个 X100 worker 按输出通道 tile 切分，pack 只做一次。
+
+跑法：/bin/ime-conv1x1 [threads]
+
+<a id="fn-apps-c-ime_conv1x1.c-43"></a>
+
+### `pin_cpu`
+
+```c
+static int pin_cpu(int cpu)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:43`
+
+<a id="fn-apps-c-ime_conv1x1.c-56"></a>
+
+### `getcpu`
+
+```c
+static int getcpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:56`
+
+<a id="fn-apps-c-ime_conv1x1.c-65"></a>
+
+### `now_sec`
+
+```c
+static double now_sec(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:65`
+
+<a id="fn-apps-c-ime_conv1x1.c-82"></a>
+
+### `conv_alloc`
+
+```c
+static int conv_alloc(struct conv1x1 *g, size_t M, size_t N, size_t K)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:82`
+
+<a id="fn-apps-c-ime_conv1x1.c-104"></a>
+
+### `conv_free`
+
+```c
+static void conv_free(struct conv1x1 *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:104`
+
+<a id="fn-apps-c-ime_conv1x1.c-114"></a>
+
+### `fill_data`
+
+```c
+static void fill_data(struct conv1x1 *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:114`
+
+<a id="fn-apps-c-ime_conv1x1.c-123"></a>
+
+### `pack_a`
+
+```c
+static void pack_a(struct conv1x1 *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:123`
+
+<a id="fn-apps-c-ime_conv1x1.c-140"></a>
+
+### `pack_b_range`
+
+```c
+static void pack_b_range(struct conv1x1 *g, size_t jt0, size_t jt1)
+```
+
+按 16 个空间 tile 一块处理：
+对每个 kt（8 个输入通道）和 jt block（64 个空间点），
+每个通道读 64 个连续字节（1 条 cache line），
+再散到 16 个 B tile。
+
+**位置**：`apps/c/ime_conv1x1.c:140`
+
+<a id="fn-apps-c-ime_conv1x1.c-170"></a>
+
+### `pack_b`
+
+```c
+static void pack_b(struct conv1x1 *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:170`
+
+<a id="fn-apps-c-ime_conv1x1.c-175"></a>
+
+### `run_ime_jt_range`
+
+```c
+static void run_ime_jt_range(struct conv1x1 *g, size_t jt0, size_t jt1)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:175`
+
+<a id="fn-apps-c-ime_conv1x1.c-188"></a>
+
+### `scatter`
+
+```c
+static void scatter(struct conv1x1 *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:188`
+
+<a id="fn-apps-c-ime_conv1x1.c-199"></a>
+
+### `correct_test`
+
+```c
+static int correct_test(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:199`
+
+<a id="fn-apps-c-ime_conv1x1.c-241"></a>
+
+### `worker`
+
+```c
+static void *worker(void *p)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:241`
+
+<a id="fn-apps-c-ime_conv1x1.c-271"></a>
+
+### `bench`
+
+```c
+static void bench(int threads)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 391 行**
+
+> 不返回 libc/pthread 清理：当前内核的线程退出栈复用路径在
+> 多次 8 线程 join 后会 pc=0 SIGSEGV，这里直接 exit_group。
+> 这是临时规避，内核 pthread 退出路径另修。
+
+</details>
+
+**位置**：`apps/c/ime_conv1x1.c:271`
+
+<a id="fn-apps-c-ime_conv1x1.c-397"></a>
+
+### `main`
+
+```c
+int main(int argc, char **argv)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv1x1.c:397`
+
+<a id="mod-apps-c-ime_conv3x3.c"></a>
+
+## apps/c/ime_conv3x3.c — 通用 3x3 int8 卷积算子（X100 IME 4x8x4）
+
+`apps/c/ime_conv3x3.c` · 18 个函数 · 3 个有说明 · 550 行
+
+Y[O][OH][OW] = sum_{ky,kx,C} W[O][C][ky][kx] * X[C][ih][iw]
+
+做法：每个输出空间 block（4 个输出列）把 9 个 tap 的 A tile
+全部拼进一个 K=9*inch 的 GEMM，再用标准 vmadot 一次累加。
+- A 只在该 block 内存在，不生成整层 im2col；
+- B 权重按 [outch block][tap][channel group] 预打包；
+- 支持 stride 1/2、pad 0/1，尾部输出列自动补零。
+
+这是“算子”，不是 YOLO 专用层；后续可加 bias/activation/量化参数。
+
+<a id="fn-apps-c-ime_conv3x3.c-49"></a>
+
+### `pin_cpu`
+
+```c
+static int pin_cpu(int cpu)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:49`
+
+<a id="fn-apps-c-ime_conv3x3.c-61"></a>
+
+### `now_sec`
+
+```c
+static double now_sec(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:61`
+
+<a id="fn-apps-c-ime_conv3x3.c-69"></a>
+
+### `conv_alloc`
+
+```c
+static int conv_alloc(struct conv3x3 *g, int inch, int outch, int in_h, int in_w, int stride, int pad)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:69`
+
+<a id="fn-apps-c-ime_conv3x3.c-100"></a>
+
+### `conv_free`
+
+```c
+static void conv_free(struct conv3x3 *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:100`
+
+<a id="fn-apps-c-ime_conv3x3.c-110"></a>
+
+### `pack_weight`
+
+```c
+static void pack_weight(struct conv3x3 *g, const int8_t *w)
+```
+
+W[outch][inch][3][3] -> [mtiles][tap][kt][4][8]
+
+**位置**：`apps/c/ime_conv3x3.c:110`
+
+<a id="fn-apps-c-ime_conv3x3.c-134"></a>
+
+### `ld64`
+
+```c
+static inline uint64_t ld64(const int8_t *p)
+```
+
+输入先转成带 pad 的 NHWC：xpad[ph][pw][kpad]。
+之后每个 tap/kt 的 A tile 只是 4 次 8 字节拷贝，不再逐字节 gather。
+
+**位置**：`apps/c/ime_conv3x3.c:134`
+
+<a id="fn-apps-c-ime_conv3x3.c-141"></a>
+
+### `st64`
+
+```c
+static inline void st64(int8_t *p, uint64_t v)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:141`
+
+<a id="fn-apps-c-ime_conv3x3.c-150"></a>
+
+### `prepack_rows`
+
+```c
+static void prepack_rows(const struct conv3x3 *g, const int8_t *x, int8_t *xp, int ih0, int ih1)
+```
+
+NCHW -> padded NHWC，按 8 个通道 x 8 个空间点做 8x8 字节转置。
+这是 transpose，不是逐通道 gather；输入每通道读 8 字节连续。
+
+**位置**：`apps/c/ime_conv3x3.c:150`
+
+<a id="fn-apps-c-ime_conv3x3.c-191"></a>
+
+### `prepack_alloc`
+
+```c
+static int8_t *prepack_alloc(const struct conv3x3 *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:191`
+
+<a id="fn-apps-c-ime_conv3x3.c-202"></a>
+
+### `prepack_input`
+
+```c
+static int8_t *prepack_input(const struct conv3x3 *g, const int8_t *x)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:202`
+
+<a id="fn-apps-c-ime_conv3x3.c-211"></a>
+
+### `pack_a`
+
+```c
+static void pack_a(struct conv3x3 *g, const int8_t *xpad, int oh, int ow0, int tid)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:211`
+
+<a id="fn-apps-c-ime_conv3x3.c-245"></a>
+
+### `conv3x3_run`
+
+```c
+static void conv3x3_run(struct conv3x3 *g, const int8_t *xpad, int32_t *y, int tid, int oh0, int oh1)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:245`
+
+<a id="fn-apps-c-ime_conv3x3.c-269"></a>
+
+### `conv_ref`
+
+```c
+static int conv_ref(const struct conv3x3 *g, const int8_t *x, const int8_t *w, int32_t *y)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:269`
+
+<a id="fn-apps-c-ime_conv3x3.c-292"></a>
+
+### `correct_test`
+
+```c
+static int correct_test(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:292`
+
+<a id="fn-apps-c-ime_conv3x3.c-346"></a>
+
+### `getcpu`
+
+```c
+static int getcpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:346`
+
+<a id="fn-apps-c-ime_conv3x3.c-365"></a>
+
+### `worker`
+
+```c
+static void *worker(void *p)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:365`
+
+<a id="fn-apps-c-ime_conv3x3.c-393"></a>
+
+### `bench`
+
+```c
+static void bench(int threads)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:393`
+
+<a id="fn-apps-c-ime_conv3x3.c-538"></a>
+
+### `main`
+
+```c
+int main(int argc, char **argv)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3.c:538`
+
+<a id="mod-apps-c-ime_conv3x3_a100.c"></a>
+
+## apps/c/ime_conv3x3_a100.c — A100 IME2 8x16x8 的 3x3 int8 卷积
+
+`apps/c/ime_conv3x3_a100.c` · 15 个函数 · 0 个有说明 · 354 行
+
+与 X100 版同形状对拍：A100 每次处理 8 个输出列 x 8 个输出通道，
+K=16，9 个 tap 仍用普通 vmadot 累加。不依赖 slide。
+
+跑法：/bin/ime-conv3x3-a100
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-41"></a>
+
+### `mark_ai`
+
+```c
+static int mark_ai(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:41`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-51"></a>
+
+### `pin8`
+
+```c
+static int pin8(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:51`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-62"></a>
+
+### `getcpu`
+
+```c
+static int getcpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:62`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-70"></a>
+
+### `now_sec`
+
+```c
+static double now_sec(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:70`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-77"></a>
+
+### `conv_alloc`
+
+```c
+static int conv_alloc(struct conv3x3 *g, int inch, int outch, int in_h, int in_w, int stride, int pad)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:77`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-104"></a>
+
+### `conv_free`
+
+```c
+static void conv_free(struct conv3x3 *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:104`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-111"></a>
+
+### `pack_weight`
+
+```c
+static void pack_weight(struct conv3x3 *g, const int8_t *w)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:111`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-128"></a>
+
+### `ld64`
+
+```c
+static inline uint64_t ld64(const int8_t *p)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:128`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-135"></a>
+
+### `prepack_input`
+
+```c
+static int8_t *prepack_input(const struct conv3x3 *g, const int8_t *x)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:135`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-179"></a>
+
+### `pack_a`
+
+```c
+static void pack_a(struct conv3x3 *g, const int8_t *xpad, int oh, int ow0)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:179`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-210"></a>
+
+### `conv3x3_run`
+
+```c
+static void conv3x3_run(struct conv3x3 *g, const int8_t *xpad, int32_t *y)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:210`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-230"></a>
+
+### `conv_ref`
+
+```c
+static int conv_ref(const struct conv3x3 *g, const int8_t *x, const int8_t *w, int32_t *y)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:230`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-252"></a>
+
+### `correct_test`
+
+```c
+static int correct_test(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:252`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-298"></a>
+
+### `bench`
+
+```c
+static void bench(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:298`
+
+<a id="fn-apps-c-ime_conv3x3_a100.c-343"></a>
+
+### `main`
+
+```c
+int main(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_conv3x3_a100.c:343`
+
+<a id="mod-apps-c-ime_gemm.c"></a>
+
+## apps/c/ime_gemm.c — IME GEMM 基准（K 累加，C 只写一次）
+
+`apps/c/ime_gemm.c` · 7 个函数 · 0 个有说明 · 284 行
+
+和 ime-bench 的 tile streaming 不同：
+- 每个输出 tile 只清一次累加器；
+- 沿 K 循环 ktiles 个 tile，每个做一次 vmadot；
+- 最后只把 C 写回一次。
+这更接近真实卷积/GEMM 的 K 复用，不会用 C 的写带宽把 DRAM 打满。
+
+固定 M=N=K=512：
+X100: tile 4x8x4, 128x128 输出 tile, ktiles=64
+A100: tile 8x16x8, 64x64 输出 tile, ktiles=32
+两者 A/B 各 256 KiB，C 1 MiB，每线程约 1.5 MiB。
+
+跑法：
+ime-gemm x100 1
+ime-gemm x100 8
+ime-gemm a100 1
+ime-gemm a100 8
+
+<a id="fn-apps-c-ime_gemm.c-49"></a>
+
+### `mark_ai`
+
+```c
+static int mark_ai(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_gemm.c:49`
+
+<a id="fn-apps-c-ime_gemm.c-61"></a>
+
+### `pin_cpu`
+
+```c
+static int pin_cpu(int cpu)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_gemm.c:61`
+
+<a id="fn-apps-c-ime_gemm.c-74"></a>
+
+### `getcpu`
+
+```c
+static int getcpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_gemm.c:74`
+
+<a id="fn-apps-c-ime_gemm.c-83"></a>
+
+### `now_sec`
+
+```c
+static double now_sec(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_gemm.c:83`
+
+<a id="fn-apps-c-ime_gemm.c-112"></a>
+
+### `run_gemm`
+
+```c
+static void run_gemm(struct gemm_arg *g)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_gemm.c:112`
+
+<a id="fn-apps-c-ime_gemm.c-130"></a>
+
+### `gemm_worker`
+
+```c
+static void *gemm_worker(void *p)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 150 行（行尾）**
+
+> warmup
+
+</details>
+
+**位置**：`apps/c/ime_gemm.c:130`
+
+<a id="fn-apps-c-ime_gemm.c-168"></a>
+
+### `main`
+
+```c
+int main(int argc, char **argv)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_gemm.c:168`
+
+<a id="mod-apps-c-ime_probe.c"></a>
+
+## apps/c/ime_probe.c — SpacemiT IME `vmadot` 存在性探针（Phase 0）
+
+`apps/c/ime_probe.c` · 8 个函数 · 1 个有说明 · 199 行
+
+只回答一个问题：目标 class 上 `vmadot` 是否可执行（SIGILL 与否）。
+不做数值对拍；数值语义等 Phase 3 的 ime_bench。
+
+K3 的公开资料有冲突：仓库内厂商 EP 文档说 A100(8–15) 有 IME；
+公开 K3 IME2 逆向说 vmadot 在 X100(0–7) 有效、A100 SIGILL。
+所以必须分两次跑：
+
+/bin/ime-probe x100    // 不标记 AI，pin CPU0
+/bin/ime-probe a100    // 标记 AI，worker pin CPU8
+
+编码（来自公开 IME2 实测）：
+vsetvli t5, t0, e8, m1, ta, ma   = 0x0c02ff57
+vmadot  v0, v2, v4 (ss, vm=1)    = 0xe241302b
+
+vmadot 结果不落内存；只要不 SIGILL 就说明指令存在。
+
+<a id="fn-apps-c-ime_probe.c-43"></a>
+
+### `on_sigill`
+
+```c
+static void on_sigill(int sig)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_probe.c:43`
+
+<a id="fn-apps-c-ime_probe.c-49"></a>
+
+### `mark_ai`
+
+```c
+static int mark_ai(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_probe.c:49`
+
+<a id="fn-apps-c-ime_probe.c-61"></a>
+
+### `pin_cpu`
+
+```c
+static int pin_cpu(int cpu)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 69 行（行尾）**
+
+> 阻塞再唤醒，让调度器按新 cpu_affinity 入队
+
+</details>
+
+**位置**：`apps/c/ime_probe.c:61`
+
+<a id="fn-apps-c-ime_probe.c-73"></a>
+
+### `getcpu`
+
+```c
+static int getcpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_probe.c:73`
+
+<a id="fn-apps-c-ime_probe.c-83"></a>
+
+### `try_vmadot`
+
+```c
+static int try_vmadot(void)
+```
+
+返回 1 = 指令执行成功，0 = SIGILL
+
+<details>
+<summary>函数内备注（2 条）</summary>
+
+**第 93 行（行尾）**
+
+> vsetvli t5, t0, e8, m1, ta, ma
+
+**第 94 行（行尾）**
+
+> vmadot  v0, v2, v4 (signed x signed)
+
+</details>
+
+**位置**：`apps/c/ime_probe.c:83`
+
+<a id="fn-apps-c-ime_probe.c-110"></a>
+
+### `a100_worker`
+
+```c
+static void *a100_worker(void *p)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 117 行**
+
+> 如果 worker 没有继承 AI class，自己再标一次
+
+</details>
+
+**位置**：`apps/c/ime_probe.c:110`
+
+<a id="fn-apps-c-ime_probe.c-135"></a>
+
+### `install_handler`
+
+```c
+static void install_handler(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_probe.c:135`
+
+<a id="fn-apps-c-ime_probe.c-146"></a>
+
+### `main`
+
+```c
+int main(int argc, char **argv)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_probe.c:146`
+
+<a id="mod-apps-c-ime_test.c"></a>
+
+## apps/c/ime_test.c — SpacemiT IME `vmadot` 数值正确性测试
+
+`apps/c/ime_test.c` · 12 个函数 · 0 个有说明 · 246 行
+
+先只做一件事：用固定的 A[4x8] / B[4x8] int8，执行
+C[4x4] += A * B^T
+然后把 v0/v1 里的 16 个 int32 结果和标量参考逐元素对比。
+
+语义（公开 IME2 实测）：
+vmadot vd, vs1, vs2:
+C[i][j] += sum_k A[i][k] * B[j][k]
+A 在 vs1（行主序 4x8），B 在 vs2（行主序 4x8），
+C 在 vd:vd+1（4x4 int32，行主序）。
+
+指令编码：
+vsetvli t0, 32, e8, m1, ta, ma
+vle8.v  v2, (A)
+vle8.v  v4, (B)
+.word   0xe241302b      // vmadot v0, v2, v4 (ss)
+vsetvli t0, 16, e32, m2, ta, ma
+vse32.v v0, (C)
+
+跑法（root）：
+ime-test x100
+ime-test a100
+
+<a id="fn-apps-c-ime_test.c-45"></a>
+
+### `mark_ai`
+
+```c
+static int mark_ai(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:45`
+
+<a id="fn-apps-c-ime_test.c-57"></a>
+
+### `pin_cpu`
+
+```c
+static int pin_cpu(int cpu)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:57`
+
+<a id="fn-apps-c-ime_test.c-70"></a>
+
+### `getcpu`
+
+```c
+static int getcpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:70`
+
+<a id="fn-apps-c-ime_test.c-84"></a>
+
+### `fill_inputs`
+
+```c
+static void fill_inputs(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:84`
+
+<a id="fn-apps-c-ime_test.c-105"></a>
+
+### `run_vmadot`
+
+```c
+static void run_vmadot(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:105`
+
+<a id="fn-apps-c-ime_test.c-110"></a>
+
+### `check`
+
+```c
+static int check(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:110`
+
+<a id="fn-apps-c-ime_test.c-124"></a>
+
+### `do_test`
+
+```c
+static int do_test(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:124`
+
+<a id="fn-apps-c-ime_test.c-138"></a>
+
+### `fill_a100`
+
+```c
+static void fill_a100(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:138`
+
+<a id="fn-apps-c-ime_test.c-157"></a>
+
+### `check_a100`
+
+```c
+static int check_a100(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:157`
+
+<a id="fn-apps-c-ime_test.c-171"></a>
+
+### `do_test_a100`
+
+```c
+static int do_test_a100(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:171`
+
+<a id="fn-apps-c-ime_test.c-185"></a>
+
+### `a100_worker`
+
+```c
+static void *a100_worker(void *p)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:185`
+
+<a id="fn-apps-c-ime_test.c-197"></a>
+
+### `main`
+
+```c
+int main(int argc, char **argv)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/ime_test.c:197`
 
 <a id="mod-apps-c-mutex-test.c"></a>
 
@@ -1641,6 +2889,31 @@ int main(int argc, char **argv)
 
 **位置**：`apps/c/racetest.c:329`
 
+<a id="mod-apps-c-reboot.c"></a>
+
+## apps/c/reboot.c — reboot / poweroff — 直接调用 reboot(2)
+
+`apps/c/reboot.c` · 1 个函数 · 0 个有说明 · 44 行
+
+busybox 的 reboot applet 在 Avatar 上不生效（/busybox reboot 无输出也
+不复位），所以单独装一个几行的工具：
+/bin/reboot     → LINUX_REBOOT_CMD_RESTART
+/bin/poweroff   → LINUX_REBOOT_CMD_POWER_OFF
+
+内核里 reboot(2) 的处理见 kernel/linux/syscall.c 的 reboot_handler()。
+
+<a id="fn-apps-c-reboot.c-25"></a>
+
+### `main`
+
+```c
+int main(int argc, char **argv)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/reboot.c:25`
+
 <a id="mod-apps-c-rt_demo_user.c"></a>
 
 ## apps/c/rt_demo_user.c — 用户态 RT 演示（/bin/rt-demo）
@@ -2723,6 +3996,102 @@ int main(int argc, char **argv)
 
 **位置**：`apps/c/task_ipc_test.c:252`
 
+<a id="mod-apps-c-tcm_probe.c"></a>
+
+## apps/c/tcm_probe.c — K3 TCM 映射/可访问性探针（Phase 1）
+
+`apps/c/tcm_probe.c` · 5 个函数 · 0 个有说明 · 238 行
+
+TCM 的 DT 归属是 A100 cpu8–15；主线程在 X100 上 pin cpu8 会被
+class/affinity 校验拒绝（板子上第一次跑就是 "pin cpu8: No error
+information"）。所以这里改成：
+
+1. mmap /dev/tcm（3 MiB 逻辑连续窗口）；
+2. /proc/set_ai_thread 标记 AI；
+3. 创建 8 个 worker（继承 A100 class），分别钉 cpu8..15；
+4. 每个 worker 只写/读自己 block（block i ↔ cpu8+i）；
+5. 主线程不碰 TCM，只 join/打印。
+
+跑法（root）：/bin/tcm-probe
+
+<a id="fn-apps-c-tcm_probe.c-58"></a>
+
+### `mark_ai`
+
+```c
+static int mark_ai(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/tcm_probe.c:58`
+
+<a id="fn-apps-c-tcm_probe.c-70"></a>
+
+### `getcpu`
+
+```c
+static int getcpu(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/tcm_probe.c:70`
+
+<a id="fn-apps-c-tcm_probe.c-79"></a>
+
+### `pin_cpu`
+
+```c
+static int pin_cpu(int cpu)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 87 行（行尾）**
+
+> 阻塞再唤醒，让调度器按新 cpu_affinity 入队
+
+</details>
+
+**位置**：`apps/c/tcm_probe.c:79`
+
+<a id="fn-apps-c-tcm_probe.c-101"></a>
+
+### `worker`
+
+```c
+static void *worker(void *p)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 111 行**
+
+> 如果 worker 没有继承 AI class，自己再标一次
+
+</details>
+
+**位置**：`apps/c/tcm_probe.c:101`
+
+<a id="fn-apps-c-tcm_probe.c-139"></a>
+
+### `main`
+
+```c
+int main(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/c/tcm_probe.c:139`
+
 <a id="mod-apps-c-vmm_run.c"></a>
 
 ## apps/c/vmm_run.c — 在宿主 shell 里启动 / 接入 / 管理 Linux guest
@@ -3309,3 +4678,39 @@ int main(int argc, char **argv)
 </details>
 
 **位置**：`apps/c/vmm_run.c:517`
+
+<a id="mod-apps-gcc-demo-main.c"></a>
+
+## apps/gcc-demo/main.c
+
+`apps/gcc-demo/main.c` · 1 个函数 · 0 个有说明 · 8 行
+
+<a id="fn-apps-gcc-demo-main.c-4"></a>
+
+### `main`
+
+```c
+int main(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/gcc-demo/main.c:4`
+
+<a id="mod-apps-gcc-demo-util.c"></a>
+
+## apps/gcc-demo/util.c
+
+`apps/gcc-demo/util.c` · 1 个函数 · 0 个有说明 · 6 行
+
+<a id="fn-apps-gcc-demo-util.c-3"></a>
+
+### `demo_add`
+
+```c
+int demo_add(int a, int b)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`apps/gcc-demo/util.c:3`

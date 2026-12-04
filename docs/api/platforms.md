@@ -1,6 +1,6 @@
 # platforms — C API
 
-[← 返回总览](index.md) · 17 个函数 · 说明覆盖率 100.0%
+[← 返回总览](index.md) · 38 个函数 · 说明覆盖率 68.4%
 
 <a id="mod-platforms-common-platform_cfg.c"></a>
 
@@ -114,7 +114,7 @@ void platform_conf_close(void)
 
 ## platforms/common/platform_ops.c — 所有平台共用的平台实现
 
-`platforms/common/platform_ops.c` · 10 个函数 · 10 个有说明 · 183 行
+`platforms/common/platform_ops.c` · 15 个函数 · 11 个有说明 · 258 行
 
 QEMU virt / RK3588 / SG2002 都链接本文件: klog 的物理 UART 输出、
 panic 停机与关机。平台差异只体现在 arch.h 以及下面按架构的
@@ -284,7 +284,31 @@ UART 驱动通过 platform_get_mmio() 查自己的基址。
 
 **位置**：`platforms/common/platform_ops.c:137`
 
-<a id="fn-platforms-common-platform_ops.c-147"></a>
+<a id="fn-platforms-common-platform_ops.c-148"></a>
+
+### `platform_watchdog_init`
+
+```c
+__attribute__((weak)) void platform_watchdog_init(void)
+```
+
+平台看门狗钩子的默认实现：没有看门狗的平台直接跳过
+
+**位置**：`platforms/common/platform_ops.c:148`
+
+<a id="fn-platforms-common-platform_ops.c-151"></a>
+
+### `platform_board_init`
+
+```c
+__attribute__((weak)) void platform_board_init(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`platforms/common/platform_ops.c:151`
+
+<a id="fn-platforms-common-platform_ops.c-154"></a>
 
 ### `platform_early_init`
 
@@ -292,24 +316,32 @@ UART 驱动通过 platform_get_mmio() 查自己的基址。
 void platform_early_init(void)
 ```
 
-platform_early_init — 配置最早需要的设备(UART)。
-
-必须在任何 KLOG_* 之前调用; 此时异常向量/中断控制器可以尚未初始化。
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（1 条）</summary>
+<summary>函数内备注（3 条）</summary>
 
-**第 149 行**
+**第 156 行**
 
 > 最早的一步：串口驱动 probe。klog 依赖 uart_putchar，所以必须发生在
 > 任何 KLOG 之前。具体后端由 driver/ 的构建选择决定，这里不再知道
 > pl011/dw/x86 的任何细节。
 
+**第 163 行**
+
+> 串口可用之后再接管看门狗：vendor U-Boot 可能已经拉起一个 60s 的
+> 硬件看门狗。放在 UART probe 之后是为了 init 里的诊断日志能打出来
+> （WDT 有 60s，晚这几毫秒没有影响）。没有看门狗的平台是空操作。
+
+**第 170 行**
+
+> 板级外设（K3: 风扇 PWM）
+
 </details>
 
-**位置**：`platforms/common/platform_ops.c:147`
+**位置**：`platforms/common/platform_ops.c:154`
 
-<a id="fn-platforms-common-platform_ops.c-171"></a>
+<a id="fn-platforms-common-platform_ops.c-188"></a>
 
 ### `platform_panic`
 
@@ -330,9 +362,9 @@ platform_panic - 所有 panic 的汇聚点(assert / assert_always / 各架构的
 并且只打一次(panic 里再 panic 不会刷屏)。
 3. 最后才停机。
 
-**位置**：`platforms/common/platform_ops.c:171`
+**位置**：`platforms/common/platform_ops.c:188`
 
-<a id="fn-platforms-common-platform_ops.c-180"></a>
+<a id="fn-platforms-common-platform_ops.c-197"></a>
 
 ### `platform_shutdown`
 
@@ -344,4 +376,374 @@ void platform_shutdown(void)
 
 转调 platform_shutdown_impl 执行关机。
 
-**位置**：`platforms/common/platform_ops.c:180`
+**位置**：`platforms/common/platform_ops.c:197`
+
+<a id="fn-platforms-common-platform_ops.c-203"></a>
+
+### `platform_watchdog_force_reset`
+
+```c
+__attribute__((weak)) void platform_watchdog_force_reset(void)
+```
+
+平台级“最后一搏”复位：默认没有，K3 用看门狗实现
+
+**位置**：`platforms/common/platform_ops.c:203`
+
+<a id="fn-platforms-common-platform_ops.c-215"></a>
+
+### `platform_reboot_impl`
+
+```c
+static void platform_reboot_impl(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（5 条）</summary>
+
+**第 219 行**
+
+> 平台专用复位优先：K3 的 vendor OpenSBI 在 SRST COLD_REBOOT 上会
+> 挂死在 M-mode（实测：执行 reboot 后整机无响应、也不复位），所以
+> K3 先用看门狗把自己复位掉；其它平台这个弱符号是空实现，直接落到
+> 下面的固件标准复位。
+
+**第 228 行**
+
+> PSCI SYSTEM_RESET（SMC32，function id 0x84000009）
+
+**第 232 行**
+
+> SBI SRST: reset_type = COLD_REBOOT(1), reason = NONE(0)
+
+**第 239 行（行尾）**
+
+> 8042 keyboard controller reset
+
+**第 242 行**
+
+> 固件复位也返回了：没有别的办法了，停机
+
+</details>
+
+**位置**：`platforms/common/platform_ops.c:215`
+
+<a id="fn-platforms-common-platform_ops.c-255"></a>
+
+### `platform_reboot`
+
+```c
+void platform_reboot(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`platforms/common/platform_ops.c:255`
+
+<a id="mod-platforms-k3-riscv64-platform.c"></a>
+
+## platforms/k3-riscv64/platform.c — SpacemiT K3 板级代码
+
+`platforms/k3-riscv64/platform.c` · 16 个函数 · 8 个有说明 · 424 行
+
+一、看门狗（启动时关闭）
+
+vendor U-Boot 每次启动都会以 60s 超时启动 `watchdog@d4014000` 并自己
+喂狗；`go` 之后如果没人管，60 秒后整机复位（没有 panic，看起来像
+“自己重启”）。
+
+实测：U-Boot 里 `wdt stop` 有效；但 K1x 驱动那套“解锁 + WCR=1”喂狗
+序列在 K3 上写不进去（计数器纹丝不动）—— K3 主域看门狗是另一个
+compatible（`spacemit,k1,wdt`），WCR 语义与 K1 的 `spacemit,soc-wdt`
+不同，而 K3 的 vendor 驱动源码目前拿不到。
+
+所以在驱动搞清之前，按 `wdt stop` 的做法在启动时直接关掉它：
+写 WCR=1 重装计数器，再写 WMER(0xB8)=0 关闭。这样上板不需要再手动
+敲 `wdt stop`。TODO: 拿到 K3 vendor 驱动后改成“保留看门狗 + 定时喂”。
+
+二、reboot 的硬件复位路径
+
+vendor OpenSBI 的 SBI SRST COLD_REBOOT 在 K3 上会挂死在 M-mode，所以
+`platform_reboot()` 先调用 `platform_watchdog_force_reset()`：把 timeout
+调到最小、重新使能“计数 + 复位”，让看门狗把整机复位。
+
+<a id="fn-platforms-k3-riscv64-platform.c-59"></a>
+
+### `k3_wdt_write`
+
+```c
+static void k3_wdt_write(uint32_t off, uint32_t val)
+```
+
+写一个受保护寄存器。注意：**每次写之前都必须重新解锁**，和 vendor
+驱动（U-Boot/U-Boot spacemit_wdt.c、Linux k1x_wdt.c）的 spa_wdt_write()
+一致。只解锁一次连写多个寄存器时，第二个写会被硬件忽略。
+
+**位置**：`platforms/k3-riscv64/platform.c:59`
+
+<a id="fn-platforms-k3-riscv64-platform.c-66"></a>
+
+### `k3_wdt_read`
+
+```c
+static uint32_t k3_wdt_read(uint32_t off)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`platforms/k3-riscv64/platform.c:66`
+
+<a id="fn-platforms-k3-riscv64-platform.c-71"></a>
+
+### `k3_wdt_disable`
+
+```c
+static void k3_wdt_disable(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 73 行**
+
+> 和 `wdt stop` 等价：先重装计数器，再关 WMER
+
+</details>
+
+**位置**：`platforms/k3-riscv64/platform.c:71`
+
+<a id="fn-platforms-k3-riscv64-platform.c-78"></a>
+
+### `platform_watchdog_init`
+
+```c
+void platform_watchdog_init(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`platforms/k3-riscv64/platform.c:78`
+
+<a id="fn-platforms-k3-riscv64-platform.c-99"></a>
+
+### `platform_watchdog_force_reset`
+
+```c
+void platform_watchdog_force_reset(void)
+```
+
+platform_watchdog_force_reset — reboot 的硬件复位路径
+
+vendor OpenSBI 的 SBI SRST COLD_REBOOT 在 K3 上会挂死在 M-mode（实测：
+执行 reboot 后整机无响应、也不复位），所以 platform_reboot() 把平台
+复位放在最前面：K3 直接走看门狗复位，不再碰 SBI SRST。
+
+序列与 vendor Linux 的 spa_wdt_restart_handler() 一致：
+WSR=0（清状态）→ WMR=1（最小超时）→ WMER=3（计数+复位）→
+WCR=1（重装）→ MPMU_APRR |= WDTR（不要屏蔽 WDT 复位）→ 等复位。
+
+<details>
+<summary>函数内备注（3 条）</summary>
+
+**第 108 行（行尾）**
+
+> 最小超时
+
+**第 109 行（行尾）**
+
+> 计数 + 复位/中断
+
+**第 110 行（行尾）**
+
+> 重装计数器
+
+</details>
+
+**位置**：`platforms/k3-riscv64/platform.c:99`
+
+<a id="fn-platforms-k3-riscv64-platform.c-181"></a>
+
+### `k3_i2c_rd`
+
+```c
+static uint32_t k3_i2c_rd(uint32_t off)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`platforms/k3-riscv64/platform.c:181`
+
+<a id="fn-platforms-k3-riscv64-platform.c-186"></a>
+
+### `k3_i2c_wr`
+
+```c
+static void k3_i2c_wr(uint32_t off, uint32_t val)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`platforms/k3-riscv64/platform.c:186`
+
+<a id="fn-platforms-k3-riscv64-platform.c-192"></a>
+
+### `k3_delay_us`
+
+```c
+static void k3_delay_us(uint32_t us)
+```
+
+早期延时：timer 尚未初始化，直接用 rdtime（24MHz）
+
+**位置**：`platforms/k3-riscv64/platform.c:192`
+
+<a id="fn-platforms-k3-riscv64-platform.c-202"></a>
+
+### `k3_i2c_wait_set`
+
+```c
+static bool k3_i2c_wait_set(uint32_t mask, uint32_t us)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`platforms/k3-riscv64/platform.c:202`
+
+<a id="fn-platforms-k3-riscv64-platform.c-212"></a>
+
+### `k3_i2c_wait_clear`
+
+```c
+static bool k3_i2c_wait_clear(uint32_t mask, uint32_t us)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`platforms/k3-riscv64/platform.c:212`
+
+<a id="fn-platforms-k3-riscv64-platform.c-223"></a>
+
+### `k3_i2c_reset`
+
+```c
+static void k3_i2c_reset(void)
+```
+
+控制器内部复位，等价于 U-Boot 的 i2c_reset()
+
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 241 行**
+
+> U-Boot 的可用值：标准模式时序 + glitch fix
+
+</details>
+
+**位置**：`platforms/k3-riscv64/platform.c:223`
+
+<a id="fn-platforms-k3-riscv64-platform.c-254"></a>
+
+### `k3_i2c_write_byte`
+
+```c
+static int k3_i2c_write_byte(uint8_t data, bool start, bool stop)
+```
+
+发送一个字节（U-Boot i2c_transfer 的 WRITE 分支）
+
+<details>
+<summary>函数内备注（2 条）</summary>
+
+**第 285 行**
+
+> 写 1 清 ITE
+
+**第 289 行**
+
+> 等从机 ACK
+
+</details>
+
+**位置**：`platforms/k3-riscv64/platform.c:254`
+
+<a id="fn-platforms-k3-riscv64-platform.c-297"></a>
+
+### `k3_i2c_read_byte`
+
+```c
+static int k3_i2c_read_byte(uint8_t *data, bool start, bool stop, bool nak)
+```
+
+读一个字节（U-Boot i2c_transfer 的 READ 分支）
+
+**位置**：`platforms/k3-riscv64/platform.c:297`
+
+<a id="fn-platforms-k3-riscv64-platform.c-339"></a>
+
+### `k3_i2c_write_reg`
+
+```c
+static int k3_i2c_write_reg(uint8_t addr, uint8_t reg, uint8_t val)
+```
+
+写一个 8 位寄存器：reset → addr+W → reg → data+STOP
+
+**位置**：`platforms/k3-riscv64/platform.c:339`
+
+<a id="fn-platforms-k3-riscv64-platform.c-355"></a>
+
+### `k3_i2c_read_reg`
+
+```c
+static int k3_i2c_read_reg(uint8_t addr, uint8_t reg, uint8_t *out)
+```
+
+读一个 8 位寄存器：reset → addr+W → reg → addr+R(START) → 读 1 字节(NAK+STOP)
+
+**位置**：`platforms/k3-riscv64/platform.c:355`
+
+<a id="fn-platforms-k3-riscv64-platform.c-371"></a>
+
+### `platform_board_init`
+
+```c
+void platform_board_init(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+<details>
+<summary>函数内备注（6 条）</summary>
+
+**第 382 行**
+
+> GPIO1 IO 电源域 = 3.3V（APBC ASAR 解锁后只允许一次访问）
+
+**第 387 行**
+
+> pin7 = SCL、pin8 = SDA，function 6；0xD00E 取自 vendor Linux 的 pad 值
+
+**第 391 行**
+
+> APBC TWSI6：bit0/1 时钟，bit2 复位（做一次复位脉冲）
+
+**第 399 行**
+
+> 功能时钟父时钟：pll1_d78_31p5 由 MPMU_ACGR bit6 门控
+
+**第 403 行**
+
+> 手动模式 + 静音占空比
+
+**第 413 行**
+
+> 读回确认
+
+</details>
+
+**位置**：`platforms/k3-riscv64/platform.c:371`

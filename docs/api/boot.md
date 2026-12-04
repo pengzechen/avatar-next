@@ -144,14 +144,14 @@ void invalid_exception(uint64_t *stack_pointer, uint64_t kind, uint64_t source)
 
 ## boot/riscv64/exception.c — RISC-V 64-bit S-mode 异常/中断 C 分发器
 
-`boot/riscv64/exception.c` · 7 个函数 · 7 个有说明 · 254 行
+`boot/riscv64/exception.c` · 7 个函数 · 7 个有说明 · 279 行
 
 提供：
 exception_init()   — 设置 stvec, 配置异常入口
 irq_install()      — 注册 scause 对应的中断处理函数
 handle_exception() — 从 exception.S 调用, 分发陷阱
 
-<a id="fn-boot-riscv64-exception.c-35"></a>
+<a id="fn-boot-riscv64-exception.c-42"></a>
 
 ### `irq_install`
 
@@ -163,9 +163,9 @@ void irq_install(int cause, irq_handler_t h)
 
 检查 cause 落在数组范围内后，把处理函数登记到对应中断表项。
 
-**位置**：`boot/riscv64/exception.c:35`
+**位置**：`boot/riscv64/exception.c:42`
 
-<a id="fn-boot-riscv64-exception.c-48"></a>
+<a id="fn-boot-riscv64-exception.c-55"></a>
 
 ### `riscv_dispatch_host_irq`
 
@@ -179,9 +179,9 @@ riscv_dispatch_host_irq — 给 VMM 的 guest 陷阱向量复用宿主中断分�
 `interrupt_handlers[irq](frame_ptr)` 那一行, 只是不经过 trap_frame
 的保存/恢复(现场已在 hext_trap_vector 里保存)。
 
-**位置**：`boot/riscv64/exception.c:48`
+**位置**：`boot/riscv64/exception.c:55`
 
-<a id="fn-boot-riscv64-exception.c-64"></a>
+<a id="fn-boot-riscv64-exception.c-71"></a>
 
 ### `rv_dump_trap_regs`
 
@@ -193,9 +193,9 @@ static void rv_dump_trap_regs(trap_frame_t *frame)
 
 借助寄存器名字表，以每行四个的格式用 ERROR 级日志打印陷阱帧中的 32 个整数寄存器。
 
-**位置**：`boot/riscv64/exception.c:64`
+**位置**：`boot/riscv64/exception.c:71`
 
-<a id="fn-boot-riscv64-exception.c-83"></a>
+<a id="fn-boot-riscv64-exception.c-90"></a>
 
 ### `riscv_kernel_interrupt_enable`
 
@@ -207,9 +207,9 @@ void riscv_kernel_interrupt_enable(void)
 
 置位 sstatus.SIE 以允许内核态中断。
 
-**位置**：`boot/riscv64/exception.c:83`
+**位置**：`boot/riscv64/exception.c:90`
 
-<a id="fn-boot-riscv64-exception.c-88"></a>
+<a id="fn-boot-riscv64-exception.c-95"></a>
 
 ### `riscv_kernel_interrupt_disable`
 
@@ -221,9 +221,9 @@ void riscv_kernel_interrupt_disable(void)
 
 清除 sstatus.SIE 以关闭内核态中断。
 
-**位置**：`boot/riscv64/exception.c:88`
+**位置**：`boot/riscv64/exception.c:95`
 
-<a id="fn-boot-riscv64-exception.c-93"></a>
+<a id="fn-boot-riscv64-exception.c-100"></a>
 
 ### `exception_init`
 
@@ -238,35 +238,35 @@ void exception_init(void)
 <details>
 <summary>函数内备注（5 条）</summary>
 
-**第 95 行**
+**第 102 行**
 
 > trap_vector 在 exception.S 中定义(.align 4, 直接模式)
 
-**第 98 行**
+**第 105 行**
 
 > 写入 stvec, bits[1:0] = 00 表示 Direct 模式
 
-**第 101 行**
+**第 108 行**
 
 > 注意：不在此处使能 sstatus.SIE(内核态中断开关)。
 > trap_vector 已能保存 S-&gt;S 的完整现场；这里仍保持 SIE=0,
 > 由调度器和 timer 初始化完成后的显式开关决定何时允许内核态收中断。
 
-**第 107 行**
+**第 114 行**
 
 > 使能 sstatus.SUM(Supervisor User Memory access)。
 > 置 1 后 S 模式可直接读写带 PTE_U 的用户页面,
 > 使 syscall 处理函数能直接解引用用户空间指针(如 write buf)。
 
-**第 112 行（行尾）**
+**第 119 行（行尾）**
 
 > bit 18 = SUM
 
 </details>
 
-**位置**：`boot/riscv64/exception.c:93`
+**位置**：`boot/riscv64/exception.c:100`
 
-<a id="fn-boot-riscv64-exception.c-120"></a>
+<a id="fn-boot-riscv64-exception.c-127"></a>
 
 ### `handle_exception`
 
@@ -278,59 +278,59 @@ void handle_exception(void *frame_ptr)
 由 exception.S 的 trap_vector 调用, 参数为 trap_frame_t *
 
 <details>
-<summary>函数内备注（18 条）</summary>
+<summary>函数内备注（19 条）</summary>
 
-**第 126 行**
+**第 133 行**
 
 > 更新调试计数器
 
-**第 131 行**
+**第 138 行**
 
 > 调试：打印异常基本信息
 
-**第 133 行**
+**第 140 行**
 
 > KLOG_ERROR(&quot;[exception] sync: code=%llu pc=0x%lx stval=0x%lx sstatus=0x%lx\n&quot;,
 > code, frame-&gt;sepc, frame-&gt;stval, frame-&gt;sstatus);
 
-**第 140 行**
+**第 147 行**
 
 > ── 中断路径 ────────────────────────────────────────────
 
-**第 147 行**
+**第 154 行**
 
 > ISR 上下文 + 逐中断一行, 必须采样
 
-**第 148 行**
+**第 155 行**
 
 > KLOG_WARN_SAMPLE(
 
-**第 149 行**
+**第 156 行**
 
 > &quot;[riscv irq] non-timer IRQ #%llu cause=%llu mode=%c sepc=0x%lx sstatus=0x%lx stval=0x%lx\n&quot;,
 
-**第 150 行**
+**第 157 行**
 
 > (unsigned long long)++g_rv_non_timer_irq_count, irq, (frame-&gt;sstatus &amp; SSTATUS_SPP) ? &#x27;S&#x27; : &#x27;U&#x27;,
 
-**第 151 行**
+**第 158 行**
 
 > frame-&gt;sepc, frame-&gt;sstatus, frame-&gt;stval);
 
-**第 155 行**
+**第 162 行**
 
 > 内核态收到中断的计数。曾在这里打一行确认, 太吵 —— 需要时把下面
 > 计数配合 KLOG_DEBUG 打开即可。
 
-**第 168 行**
+**第 175 行**
 
 > ── 同步异常路径 ──────────────────────────────────────
 
-**第 170 行**
+**第 177 行**
 
 > RISC-V ecall: sepc 指向 ecall 本身, 需手动前进到下一条
 
-**第 173 行**
+**第 180 行**
 
 > 现场已完整保存在 frame 里，可以打开 SIE：长 syscall
 > （文件系统/等待输入等）不再把整颗核的 IRQ 延迟拖到毫秒级。
@@ -339,25 +339,35 @@ void handle_exception(void *frame_ptr)
 > is_user_process 返回 false）。返回 trap_vector 前恢复
 > SIE=0，signal/调度检查和 sret 路径保持原有约定。
 
-**第 190 行**
+**第 194 行**
+
+> 探测式非法指令恢复：没有 V 扩展的核上，riscv_vec_probe() 在
+> kernel/task/riscv64/vec_regs.S 里读 vlenb(0xc22) 必然非法。
+> 只放行**精确命中那条指令**的情况：sepc 前进 4 字节返回，汇编
+> 已经把 a0 预置成 0，于是探测函数拿到 0（= 本核没有 V）。
+> 其它任何非法指令都不受影响，仍走下面的错误/停机路径。
+
+**第 209 行**
 
 > 用户态 page fault → 投递 SIGSEGV 而不是 shutdown
 
-**第 198 行**
+**第 217 行**
 
 > 崩溃现场：环形缓冲常开, 这里直接把该 pid 最近的 syscall 打出来
 
-**第 206 行**
+**第 225 行**
 
 > 其他异常：打印简单信息后挂起
 
-**第 223 行**
+**第 242 行**
 
 > 注意：这里必须是 0x600。写符号名 hstatus 会被汇编成
 > 0x200(vsstatus), 印出来的 SPV/SPVP 就是别的寄存器的位 ——
 > 详见 include/arch/riscv64/hext.h 顶部的警告。
+> K3 的 A100（hart 8–15）没有 H 扩展，读 hstatus 会非法指令；
+> 这种 hart 上故障时 hstatus 打 0 即可。
 
-**第 237 行**
+**第 262 行**
 
 > 打调用栈, 回答&quot;是谁调过来的&quot;。
 
@@ -373,7 +383,7 @@ void handle_exception(void *frame_ptr)
 
 </details>
 
-**位置**：`boot/riscv64/exception.c:120`
+**位置**：`boot/riscv64/exception.c:127`
 
 <a id="mod-boot-x86_64-exception.c"></a>
 

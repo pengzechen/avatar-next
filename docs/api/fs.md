@@ -1,12 +1,12 @@
 # fs — C API
 
-[← 返回总览](index.md) · 226 个函数 · 说明覆盖率 15.5%
+[← 返回总览](index.md) · 232 个函数 · 说明覆盖率 15.5%
 
 <a id="mod-fs-ext4-port-fs_lock.c"></a>
 
 ## fs/ext4/port/fs_lock.c — lwext4 的全局串行化
 
-`fs/ext4/port/fs_lock.c` · 5 个函数 · 1 个有说明 · 222 行
+`fs/ext4/port/fs_lock.c` · 5 个函数 · 1 个有说明 · 229 行
 
 为什么需要：lwext4 是个单线程用户态库, 它的全局缓冲缓存(一棵红黑树)
 没有任何内部同步。内核这边从前也没有在 fs 路径上加过锁, 于是 SMP>1 时
@@ -424,7 +424,7 @@ bool fatfs_is_mounted(void)
 
 ## fs/init.c — 根文件系统与 MBR 分区初始化
 
-`fs/init.c` · 10 个函数 · 1 个有说明 · 357 行
+`fs/init.c` · 10 个函数 · 1 个有说明 · 369 行
 
 这是**文件系统总入口**，不属于 lwext4 移植层：它把块设备注册到 lwext4，
 把 ext4 分区挂到 "/"；如果磁盘是 MBR 分区表，再把第一个 FAT 分区挂到
@@ -438,7 +438,7 @@ MBR 解析必须自己做，不能复用 lwext4 的 ext4_mbr_scan()：它只保�
 
 编译要求：FATFS_CFLAGS（同时包含 lwext4 与 FatFs 头文件）。
 
-<a id="fn-fs-init.c-70"></a>
+<a id="fn-fs-init.c-72"></a>
 
 ### `mbr_le32`
 
@@ -448,9 +448,9 @@ static uint32_t mbr_le32(const uint8_t *p)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/init.c:70`
+**位置**：`fs/init.c:72`
 
-<a id="fn-fs-init.c-75"></a>
+<a id="fn-fs-init.c-77"></a>
 
 ### `mbr_type_is_ext4`
 
@@ -460,9 +460,9 @@ static bool mbr_type_is_ext4(uint8_t type)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/init.c:75`
+**位置**：`fs/init.c:77`
 
-<a id="fn-fs-init.c-80"></a>
+<a id="fn-fs-init.c-82"></a>
 
 ### `mbr_type_is_fat`
 
@@ -475,39 +475,39 @@ static bool mbr_type_is_fat(uint8_t type)
 <details>
 <summary>函数内备注（7 条）</summary>
 
-**第 83 行（行尾）**
+**第 85 行（行尾）**
 
 > FAT12
 
-**第 84 行（行尾）**
+**第 86 行（行尾）**
 
 > FAT16 &lt; 32M
 
-**第 85 行（行尾）**
+**第 87 行（行尾）**
 
 > FAT16
 
-**第 86 行（行尾）**
+**第 88 行（行尾）**
 
 > FAT32
 
-**第 87 行（行尾）**
+**第 89 行（行尾）**
 
 > FAT32 LBA
 
-**第 88 行（行尾）**
+**第 90 行（行尾）**
 
 > FAT16 LBA
 
-**第 89 行（行尾）**
+**第 91 行（行尾）**
 
 > EFI system partition (FAT)
 
 </details>
 
-**位置**：`fs/init.c:80`
+**位置**：`fs/init.c:82`
 
-<a id="fn-fs-init.c-106"></a>
+<a id="fn-fs-init.c-108"></a>
 
 ### `mbr_read`
 
@@ -527,19 +527,19 @@ ext4 处理（QEMU/ramblk 的旧镜像就是这种）。
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 117 行**
+**第 119 行**
 
 > 确保 sdblk 的 ph_bcnt/part_size 已经由 open 回调填好
 
-**第 134 行（行尾）**
+**第 136 行（行尾）**
 
 > 不是 MBR
 
 </details>
 
-**位置**：`fs/init.c:106`
+**位置**：`fs/init.c:108`
 
-<a id="fn-fs-init.c-179"></a>
+<a id="fn-fs-init.c-181"></a>
 
 ### `mbr_make_bdev`
 
@@ -549,9 +549,9 @@ static void mbr_make_bdev(struct ext4_blockdev *dst, struct ext4_blockdev *paren
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/init.c:179`
+**位置**：`fs/init.c:181`
 
-<a id="fn-fs-init.c-187"></a>
+<a id="fn-fs-init.c-189"></a>
 
 ### `fs_log_ext4_features`
 
@@ -564,20 +564,20 @@ static void fs_log_ext4_features(struct ext4_blockdev *bdev)
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 206 行**
+**第 208 行**
 
 > 成功读到了超级块 —— 这是&quot;生效配置&quot;, 不是错误。
 
-**第 209 行**
+**第 211 行**
 
 > 只在确实存在不支持的位时才 WARN：非零意味着我们在静默忽略磁盘上的
 > 语义, 那是真该被看见的；全零是正常情况, 不该占 WARN 的注意力。
 
 </details>
 
-**位置**：`fs/init.c:187`
+**位置**：`fs/init.c:189`
 
-<a id="fn-fs-init.c-224"></a>
+<a id="fn-fs-init.c-226"></a>
 
 ### `fs_dump_root_dir`
 
@@ -590,15 +590,15 @@ static void fs_dump_root_dir(void)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 232 行**
+**第 234 行**
 
 > 目录项数量由镜像内容决定 —— 逐项一行, 只能采样, 不能留在 INFO
 
 </details>
 
-**位置**：`fs/init.c:224`
+**位置**：`fs/init.c:226`
 
-<a id="fn-fs-init.c-239"></a>
+<a id="fn-fs-init.c-241"></a>
 
 ### `fs_mount_bdev`
 
@@ -608,9 +608,19 @@ static int fs_mount_bdev(struct ext4_blockdev *bdev, const char *name, int parti
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/init.c:239`
+<details>
+<summary>函数内备注（1 条）</summary>
 
-<a id="fn-fs-init.c-269"></a>
+**第 268 行**
+
+> 没有 RTC：用 ext4 镜像的 write_time 作为墙上时钟起点，否则时间从
+> 1970 开始，pip/requests 的 TLS 证书会 not-yet-valid。
+
+</details>
+
+**位置**：`fs/init.c:241`
+
+<a id="fn-fs-init.c-281"></a>
 
 ### `fs_init_mbr`
 
@@ -623,15 +633,15 @@ static int fs_init_mbr(struct ext4_blockdev *raw, const struct mbr_table *tbl)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 326 行（行尾）**
+**第 338 行（行尾）**
 
 > root 仍然可用
 
 </details>
 
-**位置**：`fs/init.c:269`
+**位置**：`fs/init.c:281`
 
-<a id="fn-fs-init.c-333"></a>
+<a id="fn-fs-init.c-345"></a>
 
 ### `fs_init`
 
@@ -644,13 +654,13 @@ int fs_init(void)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 350 行**
+**第 362 行**
 
 > 没有 MBR：ramblk 平台保持“整盘 ext4”的旧行为，sdblk 则视为错误
 
 </details>
 
-**位置**：`fs/init.c:333`
+**位置**：`fs/init.c:345`
 
 <a id="mod-fs-pseudofs-dev.c"></a>
 
@@ -1072,7 +1082,7 @@ int pfs_stat_pid_path(uint32_t pid, const char *rest, struct kernel_stat *st)
 
 ## fs/pseudofs/pseudofs.c — 虚拟文件系统实现
 
-`fs/pseudofs/pseudofs.c` · 38 个函数 · 17 个有说明 · 761 行
+`fs/pseudofs/pseudofs.c` · 41 个函数 · 18 个有说明 · 854 行
 
 节点表(g_pseudo_nodes[])将路径映射到内容生成器回调。
 syscall.c 通过 API 函数在各系统调用处集成此模块。
@@ -1080,7 +1090,7 @@ syscall.c 通过 API 函数在各系统调用处集成此模块。
 依赖(均已在全局 CFLAGS 中)：
 -Iinclude  -Idriver  -Ikernel  -Ikernel/mm
 
-<a id="fn-fs-pseudofs-pseudofs.c-40"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-41"></a>
 
 ### `lfsr_byte`
 
@@ -1090,9 +1100,9 @@ static uint8_t lfsr_byte(void)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:40`
+**位置**：`fs/pseudofs/pseudofs.c:41`
 
-<a id="fn-fs-pseudofs-pseudofs.c-51"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-52"></a>
 
 ### `null_read`
 
@@ -1102,9 +1112,9 @@ static int null_read(int nid, uint64_t off, void *buf, size_t len)
 
 /dev/null
 
-**位置**：`fs/pseudofs/pseudofs.c:51`
+**位置**：`fs/pseudofs/pseudofs.c:52`
 
-<a id="fn-fs-pseudofs-pseudofs.c-59"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-60"></a>
 
 ### `null_write`
 
@@ -1114,9 +1124,9 @@ static int null_write(int nid, const void *buf, size_t len)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:59`
+**位置**：`fs/pseudofs/pseudofs.c:60`
 
-<a id="fn-fs-pseudofs-pseudofs.c-67"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-68"></a>
 
 ### `zero_read`
 
@@ -1126,9 +1136,9 @@ static int zero_read(int nid, uint64_t off, void *buf, size_t len)
 
 /dev/zero
 
-**位置**：`fs/pseudofs/pseudofs.c:67`
+**位置**：`fs/pseudofs/pseudofs.c:68`
 
-<a id="fn-fs-pseudofs-pseudofs.c-80"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-81"></a>
 
 ### `tty_read`
 
@@ -1141,15 +1151,15 @@ static int tty_read(int nid, uint64_t off, void *buf, size_t len)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 95 行（行尾）**
+**第 96 行（行尾）**
 
 > raw: 单字符; canonical: 换行截止
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:80`
+**位置**：`fs/pseudofs/pseudofs.c:81`
 
-<a id="fn-fs-pseudofs-pseudofs.c-102"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-103"></a>
 
 ### `tty_write`
 
@@ -1162,7 +1172,7 @@ static int tty_write(int nid, const void *buf, size_t len)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 106 行**
+**第 107 行**
 
 > 逐字符走 klog_write, 而不是整段 —— 因为 src 可能是用户指针
 > (vfs_write 的 buf 一路来自 syscall 的 regs[]), 整段输出会把裸访问
@@ -1171,9 +1181,9 @@ static int tty_write(int nid, const void *buf, size_t len)
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:102`
+**位置**：`fs/pseudofs/pseudofs.c:103`
 
-<a id="fn-fs-pseudofs-pseudofs.c-118"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-119"></a>
 
 ### `rand_read`
 
@@ -1183,9 +1193,59 @@ static int rand_read(int nid, uint64_t off, void *buf, size_t len)
 
 /dev/urandom, /dev/random
 
-**位置**：`fs/pseudofs/pseudofs.c:118`
+**位置**：`fs/pseudofs/pseudofs.c:119`
 
-<a id="fn-fs-pseudofs-pseudofs.c-129"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-141"></a>
+
+### `auxv_read`
+
+```c
+static int auxv_read(int nid, uint64_t off, void *buf, size_t len)
+```
+
+/proc/self/auxv —— Linux 的 ELF auxv 二进制接口。
+
+ncnn 在非 Android 平台上**不调用 getauxval()**，而是直接 fopen
+/proc/self/auxv 扫 AT_HWCAP（见 ncnn/src/cpu.cpp
+get_elf_hwcap_from_proc_self_auxv）。没有这个文件时 g_hwcaps=0，
+cpu_support_riscv_v() 返回 false，cpu_riscv_vlenb() 返回 0，
+RVV 卷积内核会拿 packn=0 继续算 —— 表现是 SIGSEGV @ Mat::fill。
+
+K3 的 X100/A100 都有 V/F/D/C；A100 还多 IME，但 IME 没有对应的
+HWCAP 位，这里不声明。
+
+<details>
+<summary>函数内备注（6 条）</summary>
+
+**第 145 行**
+
+> Linux RISC-V: 每个 ISA 字母映射成 (1 &lt;&lt; (letter - &#x27;A&#x27;))
+
+**第 154 行（行尾）**
+
+> AT_PAGESZ
+
+**第 155 行（行尾）**
+
+> AT_CLKTCK
+
+**第 156 行（行尾）**
+
+> AT_HWCAP  (占位, 下面按架构替换)
+
+**第 157 行（行尾）**
+
+> AT_HWCAP2
+
+**第 158 行（行尾）**
+
+> AT_NULL
+
+</details>
+
+**位置**：`fs/pseudofs/pseudofs.c:141`
+
+<a id="fn-fs-pseudofs-pseudofs.c-170"></a>
 
 ### `maps_read`
 
@@ -1195,9 +1255,9 @@ static int maps_read(int nid, uint64_t off, void *buf, size_t len)
 
 /proc/self/maps — musl 启动时读取, 空文件即可
 
-**位置**：`fs/pseudofs/pseudofs.c:129`
+**位置**：`fs/pseudofs/pseudofs.c:170`
 
-<a id="fn-fs-pseudofs-pseudofs.c-138"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-179"></a>
 
 ### `status_read`
 
@@ -1207,9 +1267,9 @@ static int status_read(int nid, uint64_t off, void *buf, size_t len)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:138`
+**位置**：`fs/pseudofs/pseudofs.c:179`
 
-<a id="fn-fs-pseudofs-pseudofs.c-144"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-185"></a>
 
 ### `stat_read`
 
@@ -1219,9 +1279,9 @@ static int stat_read(int nid, uint64_t off, void *buf, size_t len)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:144`
+**位置**：`fs/pseudofs/pseudofs.c:185`
 
-<a id="fn-fs-pseudofs-pseudofs.c-151"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-192"></a>
 
 ### `version_read`
 
@@ -1231,9 +1291,9 @@ static int version_read(int nid, uint64_t off, void *buf, size_t len)
 
 /proc/version
 
-**位置**：`fs/pseudofs/pseudofs.c:151`
+**位置**：`fs/pseudofs/pseudofs.c:192`
 
-<a id="fn-fs-pseudofs-pseudofs.c-170"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-211"></a>
 
 ### `dri_name_read`
 
@@ -1251,9 +1311,9 @@ librknnrt 实测会依次读 /proc/dri/0/name … /proc/dri/7/name 来认设备
 注意： 驱动名必须是 rknpu —— 它按名字匹配, 写别的(比如我们 DRM 节点上
 用的 "rknpu-avatar")会被当成"不是 RKNPU 设备"。
 
-**位置**：`fs/pseudofs/pseudofs.c:170`
+**位置**：`fs/pseudofs/pseudofs.c:211`
 
-<a id="fn-fs-pseudofs-pseudofs.c-180"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-221"></a>
 
 ### `uptime_put_secs`
 
@@ -1266,15 +1326,15 @@ static size_t uptime_put_secs(char *dst, size_t pos, size_t cap, uint64_t cs)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 183 行**
+**第 224 行**
 
 > u64_to_dec 是&quot;填 buf, 返回长度&quot;, 不是返回指针 —— 别拿它的返回值当字符串
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:180`
+**位置**：`fs/pseudofs/pseudofs.c:221`
 
-<a id="fn-fs-pseudofs-pseudofs.c-201"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-242"></a>
 
 ### `uptime_read`
 
@@ -1291,17 +1351,17 @@ static int uptime_read(int nid, uint64_t off, void *buf, size_t len)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 207 行**
+**第 248 行**
 
 > 上电以来的单调时间。用 timer_get_ns() 而不是 g_system_ticks：
 > 后者是 100 Hz 的 tick 计数, 先除成秒再乘回百分秒会丢精度,
 > 而且 tick 在中断关闭的窗口里不一定在走。
 
-**第 211 行（行尾）**
+**第 252 行（行尾）**
 
 > 纳秒 → 百分之一秒
 
-**第 213 行**
+**第 254 行**
 
 > idle：所有核在 idle 任务上累计的 tick 数 ÷ tick 频率。
 > 求和而不是只看本核 —— Linux 的 /proc/uptime 第二列就是各 CPU 之和。
@@ -1309,9 +1369,9 @@ static int uptime_read(int nid, uint64_t off, void *buf, size_t len)
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:201`
+**位置**：`fs/pseudofs/pseudofs.c:242`
 
-<a id="fn-fs-pseudofs-pseudofs.c-233"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-274"></a>
 
 ### `rtstat_read`
 
@@ -1321,9 +1381,9 @@ static int rtstat_read(int nid, uint64_t off, void *buf, size_t len)
 
 /proc/rtstat —— R0 延迟统计（wake→run / syscall / tick gap）
 
-**位置**：`fs/pseudofs/pseudofs.c:233`
+**位置**：`fs/pseudofs/pseudofs.c:274`
 
-<a id="fn-fs-pseudofs-pseudofs.c-244"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-285"></a>
 
 ### `mounts_read`
 
@@ -1333,9 +1393,9 @@ static int mounts_read(int nid, uint64_t off, void *buf, size_t len)
 
 /proc/mounts
 
-**位置**：`fs/pseudofs/pseudofs.c:244`
+**位置**：`fs/pseudofs/pseudofs.c:285`
 
-<a id="fn-fs-pseudofs-pseudofs.c-255"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-296"></a>
 
 ### `meminfo_read`
 
@@ -1348,27 +1408,51 @@ static int meminfo_read(int nid, uint64_t off, void *buf, size_t len)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 268 行**
+**第 309 行**
 
 > MemTotal
 
-**第 273 行**
+**第 314 行**
 
 > MemFree
 
-**第 278 行**
+**第 319 行**
 
 > MemAvailable
 
-**第 282 行**
+**第 323 行**
 
 > Stubs
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:255`
+**位置**：`fs/pseudofs/pseudofs.c:296`
 
-<a id="fn-fs-pseudofs-pseudofs.c-293"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-334"></a>
+
+### `set_ai_thread_write`
+
+```c
+static int set_ai_thread_write(int nid, const void *buf, size_t len)
+```
+
+/proc/set_ai_thread：把当前任务标记为 A100 执行类（vendor HMP 同名接口）
+
+**位置**：`fs/pseudofs/pseudofs.c:334`
+
+<a id="fn-fs-pseudofs-pseudofs.c-349"></a>
+
+### `cpuinfo_snprintf`
+
+```c
+static int cpuinfo_snprintf(char *buf, int size, const char *fmt, ...)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`fs/pseudofs/pseudofs.c:349`
+
+<a id="fn-fs-pseudofs-pseudofs.c-360"></a>
 
 ### `cpuinfo_read`
 
@@ -1376,11 +1460,11 @@ static int meminfo_read(int nid, uint64_t off, void *buf, size_t len)
 static int cpuinfo_read(int nid, uint64_t off, void *buf, size_t len)
 ```
 
-/proc/cpuinfo
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:293`
+**位置**：`fs/pseudofs/pseudofs.c:360`
 
-<a id="fn-fs-pseudofs-pseudofs.c-312"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-393"></a>
 
 ### `pid_max_read`
 
@@ -1390,9 +1474,9 @@ static int pid_max_read(int nid, uint64_t off, void *buf, size_t len)
 
 /proc/sys/kernel/pid_max
 
-**位置**：`fs/pseudofs/pseudofs.c:312`
+**位置**：`fs/pseudofs/pseudofs.c:393`
 
-<a id="fn-fs-pseudofs-pseudofs.c-342"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-423"></a>
 
 ### `syscalls_read`
 
@@ -1402,9 +1486,9 @@ static int syscalls_read(int nid, uint64_t off, void *buf, size_t len)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:342`
+**位置**：`fs/pseudofs/pseudofs.c:423`
 
-<a id="fn-fs-pseudofs-pseudofs.c-361"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-442"></a>
 
 ### `backtrace_read`
 
@@ -1420,9 +1504,9 @@ static int backtrace_read(int nid, uint64_t off, void *buf, size_t len)
 最上面几帧必然是 backtrace_read → vfs → syscall 入口那一串 ——
 那条路径就是这个任务此刻的内核栈, 不是噪声。往下才是调用者。
 
-**位置**：`fs/pseudofs/pseudofs.c:361`
+**位置**：`fs/pseudofs/pseudofs.c:442`
 
-<a id="fn-fs-pseudofs-pseudofs.c-472"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-565"></a>
 
 ### `pfs_node_count`
 
@@ -1432,9 +1516,9 @@ int pfs_node_count(void)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:472`
+**位置**：`fs/pseudofs/pseudofs.c:565`
 
-<a id="fn-fs-pseudofs-pseudofs.c-477"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-570"></a>
 
 ### `pfs_node_at`
 
@@ -1444,9 +1528,9 @@ const pseudo_node_t *pfs_node_at(int nid)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:477`
+**位置**：`fs/pseudofs/pseudofs.c:570`
 
-<a id="fn-fs-pseudofs-pseudofs.c-489"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-582"></a>
 
 ### `pfs_node_available`
 
@@ -1458,9 +1542,9 @@ bool pfs_node_available(const pseudo_node_t *node)
 open/read/ioctl 全都直接用它), 只在查找和目录枚举时过滤 —— 这样
 移除 #if DRIVER_* 不会改变 nid 的含义。
 
-**位置**：`fs/pseudofs/pseudofs.c:489`
+**位置**：`fs/pseudofs/pseudofs.c:582`
 
-<a id="fn-fs-pseudofs-pseudofs.c-510"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-603"></a>
 
 ### `find_node`
 
@@ -1470,9 +1554,9 @@ static int find_node(const char *path)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:510`
+**位置**：`fs/pseudofs/pseudofs.c:603`
 
-<a id="fn-fs-pseudofs-pseudofs.c-522"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-615"></a>
 
 ### `pfs_node_name`
 
@@ -1482,9 +1566,9 @@ const char *pfs_node_name(const pseudo_node_t *n)
 
 节点路径的最后一个分量(即名称)
 
-**位置**：`fs/pseudofs/pseudofs.c:522`
+**位置**：`fs/pseudofs/pseudofs.c:615`
 
-<a id="fn-fs-pseudofs-pseudofs.c-535"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-628"></a>
 
 ### `pseudo_open`
 
@@ -1497,31 +1581,31 @@ int pseudo_open(const char *abspath)
 <details>
 <summary>函数内备注（5 条）</summary>
 
-**第 539 行**
+**第 632 行**
 
 > /proc/self/fd/&lt;N&gt; 归并到 /proc/self/fd 目录节点
 
-**第 543 行**
+**第 636 行**
 
 > /proc/&lt;pid&gt;  或  /proc/&lt;pid&gt;/status
 
-**第 547 行（行尾）**
+**第 640 行（行尾）**
 
 > /proc/&lt;pid&gt;
 
-**第 549 行（行尾）**
+**第 642 行（行尾）**
 
 > /proc/&lt;pid&gt;/status
 
-**第 551 行（行尾）**
+**第 644 行（行尾）**
 
 > /proc/&lt;pid&gt;/stat
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:535`
+**位置**：`fs/pseudofs/pseudofs.c:628`
 
-<a id="fn-fs-pseudofs-pseudofs.c-558"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-651"></a>
 
 ### `pseudo_read`
 
@@ -1534,27 +1618,27 @@ int pseudo_read(int nid, uint64_t *off, void *buf, size_t len)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 563 行**
+**第 656 行**
 
 > 动态 /proc/&lt;pid&gt;/stat
 
-**第 572 行**
+**第 665 行**
 
 > 动态 /proc/&lt;pid&gt;/status
 
-**第 580 行**
+**第 673 行**
 
 > 动态 /proc/&lt;pid&gt; 目录：无内容可读
 
-**第 588 行（行尾）**
+**第 681 行（行尾）**
 
 > 空文件
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:558`
+**位置**：`fs/pseudofs/pseudofs.c:651`
 
-<a id="fn-fs-pseudofs-pseudofs.c-595"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-688"></a>
 
 ### `pseudo_write`
 
@@ -1564,9 +1648,9 @@ int pseudo_write(int nid, const void *buf, size_t len)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:595`
+**位置**：`fs/pseudofs/pseudofs.c:688`
 
-<a id="fn-fs-pseudofs-pseudofs.c-605"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-698"></a>
 
 ### `pseudo_ioctl`
 
@@ -1576,9 +1660,9 @@ int pseudo_ioctl(int nid, uint64_t req, void *argp)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:605`
+**位置**：`fs/pseudofs/pseudofs.c:698`
 
-<a id="fn-fs-pseudofs-pseudofs.c-615"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-708"></a>
 
 ### `pseudo_poll`
 
@@ -1591,16 +1675,16 @@ uint32_t pseudo_poll(int nid)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 617 行**
+**第 710 行**
 
 > 无 poll_fn 的节点保持老行为：永远可读可写。
 > 这与 vfs_poll() 在没有 ops-&gt;poll 时的兜底一致。
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:615`
+**位置**：`fs/pseudofs/pseudofs.c:708`
 
-<a id="fn-fs-pseudofs-pseudofs.c-628"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-721"></a>
 
 ### `pseudo_close`
 
@@ -1610,9 +1694,9 @@ int pseudo_close(int nid)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:628`
+**位置**：`fs/pseudofs/pseudofs.c:721`
 
-<a id="fn-fs-pseudofs-pseudofs.c-643"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-736"></a>
 
 ### `pseudo_ioctl_file`
 
@@ -1627,16 +1711,16 @@ ioctl_file_fn 的说明 —— 只有需要 per-open 状态的节点(DRM 渲染�
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 648 行**
+**第 741 行**
 
 > 同样截 32 位 —— 理由见 kernel/linux/fs/ioctl.c 里那段说明。
 > syscall 层已经截过一次, 这里是防别的调用者直接进来。
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:643`
+**位置**：`fs/pseudofs/pseudofs.c:736`
 
-<a id="fn-fs-pseudofs-pseudofs.c-658"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-751"></a>
 
 ### `pseudo_close_file`
 
@@ -1646,9 +1730,9 @@ int pseudo_close_file(void *file, int nid)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:658`
+**位置**：`fs/pseudofs/pseudofs.c:751`
 
-<a id="fn-fs-pseudofs-pseudofs.c-670"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-763"></a>
 
 ### `pseudo_stat_path`
 
@@ -1661,19 +1745,19 @@ int pseudo_stat_path(const char *abspath, struct kernel_stat *st)
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 674 行**
+**第 767 行**
 
 > /proc/self/fd/&lt;N&gt;
 
-**第 683 行**
+**第 776 行**
 
 > /proc/&lt;pid&gt;  或  /proc/&lt;pid&gt;/status
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:670`
+**位置**：`fs/pseudofs/pseudofs.c:763`
 
-<a id="fn-fs-pseudofs-pseudofs.c-697"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-790"></a>
 
 ### `pseudo_fill_stat`
 
@@ -1686,19 +1770,19 @@ void pseudo_fill_stat(int nid, struct kernel_stat *st)
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 703 行（行尾）**
+**第 796 行（行尾）**
 
 > 虚拟设备号
 
-**第 709 行**
+**第 802 行**
 
 > 目录和符号链接给个合理的 size
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:697`
+**位置**：`fs/pseudofs/pseudofs.c:790`
 
-<a id="fn-fs-pseudofs-pseudofs.c-716"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-809"></a>
 
 ### `pseudo_readlink`
 
@@ -1711,19 +1795,19 @@ int pseudo_readlink(const char *abspath, char *buf, size_t bufsz)
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 721 行**
+**第 814 行**
 
 > /proc/self/exe → 当前进程的可执行路径
 
-**第 731 行**
+**第 824 行**
 
 > /proc/self/fd/&lt;N&gt; → 合成路径(仅 0/1/2)
 
 </details>
 
-**位置**：`fs/pseudofs/pseudofs.c:716`
+**位置**：`fs/pseudofs/pseudofs.c:809`
 
-<a id="fn-fs-pseudofs-pseudofs.c-758"></a>
+<a id="fn-fs-pseudofs-pseudofs.c-851"></a>
 
 ### `pseudo_getdents`
 
@@ -1733,7 +1817,7 @@ int pseudo_getdents(int nid, uint64_t *off, void *buf, size_t bufsz)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/pseudofs/pseudofs.c:758`
+**位置**：`fs/pseudofs/pseudofs.c:851`
 
 <a id="mod-fs-pseudofs-rtctl_dev.c"></a>
 
@@ -1855,6 +1939,56 @@ int rtworkers_read(int nid, uint64_t off, void *buf, size_t len)
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 **位置**：`fs/pseudofs/rtworkers.c:104`
+
+<a id="mod-fs-pseudofs-tcm_dev.c"></a>
+
+## fs/pseudofs/tcm_dev.c — /dev/tcm（K3）
+
+`fs/pseudofs/tcm_dev.c` · 3 个函数 · 0 个有说明 · 112 行
+
+Phase 1 的最小 ABI：mmap + 两个 info ioctl，和 vendor /dev/tcm 对齐。
+用户态 mmap 3 MiB，看到的是逻辑连续的 8 个 384 KiB block；真正的
+物理 block 由 kernel/linux/mm/mmap.c 的 map_tcm_buf() 逐块映射
+（cluster1 在 0x2000000，不是紧接 cluster0）。
+
+权限：V1 只允许 root。TCM 是全局 scratchpad，Phase 2 再引入
+per-job 配额/refcount/清零；现在不要在接口上假装已经隔离。
+
+<a id="fn-fs-pseudofs-tcm_dev.c-53"></a>
+
+### `tcm_is_root`
+
+```c
+static bool tcm_is_root(void)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`fs/pseudofs/tcm_dev.c:53`
+
+<a id="fn-fs-pseudofs-tcm_dev.c-59"></a>
+
+### `tcm_dev_ioctl`
+
+```c
+int tcm_dev_ioctl(int nid, uint64_t req, void *argp)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`fs/pseudofs/tcm_dev.c:59`
+
+<a id="fn-fs-pseudofs-tcm_dev.c-104"></a>
+
+### `tcm_dev_ioctl`
+
+```c
+int tcm_dev_ioctl(int nid, uint64_t req, void *argp)
+```
+
+> ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
+
+**位置**：`fs/pseudofs/tcm_dev.c:104`
 
 <a id="mod-fs-pseudofs-util.c"></a>
 
@@ -2886,7 +3020,7 @@ static int fat_mount_rename(const vfs_mount_t *mnt, const char *oldpath, const c
 
 ## fs/vfs/vfs.c — small VFS dispatch layer
 
-`fs/vfs/vfs.c` · 78 个函数 · 4 个有说明 · 1119 行
+`fs/vfs/vfs.c` · 78 个函数 · 4 个有说明 · 1165 行
 
 <a id="fn-fs-vfs-vfs.c-65"></a>
 
@@ -3820,9 +3954,27 @@ static int ext4_mount_rename(const vfs_mount_t *mnt, const char *oldpath, const 
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
+<details>
+<summary>函数内备注（1 条）</summary>
+
+**第 1024 行**
+
+> POSIX rename 会覆盖已存在的 newpath，lwext4 的 ext4_frename 不会：
+> 它内部用 ext4_create_hardlink(new_path)，目标已存在就返回 EEXIST。
+> pip install 的 os.replace(INSTALLER.tmp, INSTALLER) 正好命中，
+> 于是每次 pip install 都报 FileExistsError/OSError。
+
+> 这里补上替换语义：
+> - newpath 是普通文件：先 unlink 再 rename；
+> - newpath 是空目录、oldpath 也是目录：rmdir 后再 rename；
+> - 类型不匹配按 Linux 返回 EISDIR / ENOTDIR。
+> 不是原子 rename，但单用户开发环境够用，且比“pip 装不上”好。
+
+</details>
+
 **位置**：`fs/vfs/vfs.c:1014`
 
-<a id="fn-fs-vfs-vfs.c-1023"></a>
+<a id="fn-fs-vfs-vfs.c-1069"></a>
 
 ### `vfs_stat_path`
 
@@ -3832,9 +3984,9 @@ int vfs_stat_path(const char *path, struct kernel_stat *st)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/vfs/vfs.c:1023`
+**位置**：`fs/vfs/vfs.c:1069`
 
-<a id="fn-fs-vfs-vfs.c-1034"></a>
+<a id="fn-fs-vfs-vfs.c-1080"></a>
 
 ### `vfs_mkdir`
 
@@ -3844,9 +3996,9 @@ int vfs_mkdir(const char *path, int mode)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/vfs/vfs.c:1034`
+**位置**：`fs/vfs/vfs.c:1080`
 
-<a id="fn-fs-vfs-vfs.c-1047"></a>
+<a id="fn-fs-vfs-vfs.c-1093"></a>
 
 ### `vfs_unlink`
 
@@ -3856,9 +4008,9 @@ int vfs_unlink(const char *path, bool is_dir)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/vfs/vfs.c:1047`
+**位置**：`fs/vfs/vfs.c:1093`
 
-<a id="fn-fs-vfs-vfs.c-1060"></a>
+<a id="fn-fs-vfs-vfs.c-1106"></a>
 
 ### `vfs_rename`
 
@@ -3868,9 +4020,9 @@ int vfs_rename(const char *oldpath, const char *newpath)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/vfs/vfs.c:1060`
+**位置**：`fs/vfs/vfs.c:1106`
 
-<a id="fn-fs-vfs-vfs.c-1076"></a>
+<a id="fn-fs-vfs-vfs.c-1122"></a>
 
 ### `pseudo_mount_readlink`
 
@@ -3880,9 +4032,9 @@ static int pseudo_mount_readlink(const vfs_mount_t *mnt, const char *path, char 
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/vfs/vfs.c:1076`
+**位置**：`fs/vfs/vfs.c:1122`
 
-<a id="fn-fs-vfs-vfs.c-1094"></a>
+<a id="fn-fs-vfs-vfs.c-1140"></a>
 
 ### `ext4_mount_readlink`
 
@@ -3901,9 +4053,9 @@ ext4 的 readlink。原先是 `return -VFS_ENOENT;` 的桩, 于是根文件系�
 
 返回值：成功时是写入 buf 的字节数(>0), 失败时是负 errno。
 
-**位置**：`fs/vfs/vfs.c:1094`
+**位置**：`fs/vfs/vfs.c:1140`
 
-<a id="fn-fs-vfs-vfs.c-1110"></a>
+<a id="fn-fs-vfs-vfs.c-1156"></a>
 
 ### `vfs_readlink`
 
@@ -3913,4 +4065,4 @@ int vfs_readlink(const char *path, char *buf, size_t bufsz)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`fs/vfs/vfs.c:1110`
+**位置**：`fs/vfs/vfs.c:1156`
