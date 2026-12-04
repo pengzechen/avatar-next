@@ -64,6 +64,8 @@ help:
 	@echo "  ROOTFS=ramfs   rootfs 预加载到 RAM，走 ramblk（默认）"
 	@echo "  ROOTFS=virtio  rootfs 作为 virtio-blk 磁盘，走 virtio-blk"
 	@echo "  ROOTFS_IMG_MB=N  virtio 镜像容量（默认 2048 MiB；ramfs 必须等于预留大小）"
+	@echo "  PYTHON_DEV=1  rootfs 装 musl Python3 + pip"
+	@echo "  GCC_DEV=1     rootfs 装 musl GCC/G++/binutils/make + /root/demo"
 	@echo "                 e.g. make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio run-net"
 	@echo "  run-net       Build and run QEMU with rootfs and virtio-net"
 	@echo "  run-fs        Build and run kernel with rootfs (busybox shell)"

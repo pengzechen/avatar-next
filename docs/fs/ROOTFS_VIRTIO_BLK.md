@@ -37,6 +37,28 @@ make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio PYTHON_DEV=1 run-net
 riscv64 `0x10008000`）不变；块设备随后拿到下面一个槽。`run-net` 已经把
 `QEMU_NET_FLAGS` 放在 `QEMU_ROOTFS_FLAGS` 前面。
 
+## 把 GCC/G++ 和 Python 都放进 2G virtio 镜像
+
+`GCC_DEV=1` 使用和 `../test_imgs/rootfs-x86_64-gcc.img` 相同的 Alpine musl
+GCC overlay（GCC/G++ 13.2.1 + binutils + make），并自动装 `/root/demo`：
+
+```bash
+make PLATFORM=qemu-virt-x86_64 clean
+make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio ROOTFS_IMG_MB=2048 \
+     PYTHON_DEV=1 GCC_DEV=1 kernel rootfs
+make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio ROOTFS_IMG_MB=2048 \
+     PYTHON_DEV=1 GCC_DEV=1 run-net
+```
+
+guest 里：
+
+```bash
+gcc --version
+g++ --version
+make --version
+cd /root/demo && make && ./hello && ./hello++
+```
+
 ## 内核实现
 
 - `driver/blk/virtio_blk.c`：MMIO transport、一个 virtqueue、同步
