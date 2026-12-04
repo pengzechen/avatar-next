@@ -31,7 +31,7 @@
    桶数取 2 的幂, 平均链长 = 4096 / 512 = 8, 查找代价与容量基本无关。
 */
 #define SHARED_PAGE_BUCKETS 512u
-#define SHARED_PAGE_MAX     4096u
+#define SHARED_PAGE_MAX     16384u
 
 typedef struct {
     uint64_t paddr;

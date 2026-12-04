@@ -88,6 +88,28 @@ static int mmap_user_range_ok(uint64_t start, uint64_t size)
     return 1;
 }
 
+static uint64_t mmap_find_gap(task_t *current, uint64_t size)
+{
+    void *pgd = phys_to_virt((uint64_t)current->mm->pgd);
+    uint64_t lo = ALIGN_UP(current->mm->heap_end, PAGE_SIZE);
+    uint64_t hi = USER_STACK_TOP - USER_STACK_SIZE;
+    uint64_t need = size / PAGE_SIZE;
+    uint64_t run = 0;
+    uint64_t cand = 0;
+
+    for (uint64_t va = lo; va + size <= hi; va += PAGE_SIZE) {
+        if (mm_vm_get_paddr(pgd, va) == 0) {
+            if (run == 0)
+                cand = va;
+            if (++run >= need)
+                return cand;
+        } else {
+            run = 0;
+        }
+    }
+    return 0;
+}
+
 static void sync_shared_mmap_next_to(task_t *current, uint64_t val)
 {
     for (uint32_t i = 0; i < TASK_MAX; i++) {
@@ -205,8 +227,8 @@ static int map_contiguous_buf(task_t *current, void *pgd, uint64_t map_addr, uin
    所以不能像普通 dma-buf 那样“一个 pa + 连续长度”，必须逐 block
    计算物理地址。TCM 不是 RAM，页归 TCM 硬件所有，统一打 PTE_KEEP。
 */
-static int map_tcm_buf(task_t *current, void *pgd, uint64_t map_addr, uint64_t map_size,
-                       uint64_t offset, uint64_t flags)
+static int map_tcm_buf(task_t *current, void *pgd, uint64_t map_addr, uint64_t map_size, uint64_t offset,
+                       uint64_t flags)
 {
     for (uint64_t page_off = 0; page_off < map_size; page_off += PAGE_SIZE) {
         uint64_t va = map_addr + page_off;
@@ -318,10 +340,17 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
         }
         uint64_t map_size = ALIGN_UP(len, PAGE_SIZE);
 
-        if (!mmap_user_range_ok(map_addr, map_size)) {
-            KLOG_WARN("[mmap] file range rejected: path=%s req=0x%llx base=0x%llx size=0x%llx flags=0x%x\n",
-                      fobj ? fobj->path : "<none>", addr, map_addr, map_size, flags);
-            return (uint64_t)(int64_t)-ENOMEM;
+        if (!(flags & MAP_FIXED)) {
+            void *pgd0 = phys_to_virt((uint64_t)current->mm->pgd);
+            if (!mmap_user_range_ok(map_addr, map_size) || mm_vm_get_paddr(pgd0, map_addr) != 0) {
+                uint64_t gap = mmap_find_gap(current, map_size);
+                if (gap == 0) {
+                    KLOG_WARN("[mmap] file gap-search failed: path=%s len=0x%llx\n", fobj ? fobj->path : "<none>",
+                              map_size);
+                    return (uint64_t)(int64_t)-ENOMEM;
+                }
+                map_addr = gap;
+            }
         }
 
         void *pgd = phys_to_virt((uint64_t)current->mm->pgd);
@@ -340,23 +369,20 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
            /dev/tcm：offset 是 TCM 逻辑字节偏移（必须页对齐），
            整个窗口 3 MiB。只允许 root；Phase 2 再做 per-job 配额。
         */
-        if (fobj && fobj->type == FDT_VFS && fd_obj_file(fobj) &&
-            fd_obj_file(fobj)->kind == VFS_FILE_PSEUDO &&
+        if (fobj && fobj->type == FDT_VFS && fd_obj_file(fobj) && fd_obj_file(fobj)->kind == VFS_FILE_PSEUDO &&
             strcmp(fd_obj_file(fobj)->path, "/dev/tcm") == 0) {
             if (current->uid != 0)
                 return (uint64_t)(int64_t)-EPERM;
-            if ((offset & (PAGE_SIZE - 1)) != 0 || offset >= K3_TCM_SIZE ||
-                map_size > K3_TCM_SIZE - offset) {
-                KLOG_WARN("[mmap] tcm bad range: off=0x%llx len=0x%llx\n",
-                          (unsigned long long)offset, (unsigned long long)map_size);
+            if ((offset & (PAGE_SIZE - 1)) != 0 || offset >= K3_TCM_SIZE || map_size > K3_TCM_SIZE - offset) {
+                KLOG_WARN("[mmap] tcm bad range: off=0x%llx len=0x%llx\n", (unsigned long long)offset,
+                          (unsigned long long)map_size);
                 return (uint64_t)(int64_t)-EINVAL;
             }
             int rc = map_tcm_buf(current, pgd, map_addr, map_size, offset, flags);
             if (rc != 0)
                 return (uint64_t)(int64_t)rc;
-            KLOG_SYSCALL("[mmap] tcm fd=%d off=0x%llx 0x%llx-0x%llx\n", fd,
-                         (unsigned long long)offset, (unsigned long long)map_addr,
-                         (unsigned long long)(map_addr + map_size));
+            KLOG_SYSCALL("[mmap] tcm fd=%d off=0x%llx 0x%llx-0x%llx\n", fd, (unsigned long long)offset,
+                         (unsigned long long)map_addr, (unsigned long long)(map_addr + map_size));
             return map_addr;
         }
 #endif
@@ -562,34 +588,16 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
 
     size = ALIGN_UP(len + page_off, PAGE_SIZE);
 
-    if (!(flags & MAP_FIXED) && !mmap_user_range_ok(map_addr, size)) {
+    if (!(flags & MAP_FIXED)) {
         void *pgd = phys_to_virt((uint64_t)current->mm->pgd);
-        uint64_t lo = ALIGN_UP(current->mm->heap_end, PAGE_SIZE);
-        uint64_t hi = USER_STACK_TOP - USER_STACK_SIZE;
-        uint64_t need = size / PAGE_SIZE;
-        uint64_t run = 0;
-        uint64_t cand = 0;
-        for (uint64_t va = lo; va + size <= hi; va += PAGE_SIZE) {
-            if (mm_vm_get_paddr(pgd, va) == 0) {
-                if (run == 0)
-                    cand = va;
-                if (++run >= need) {
-                    map_addr = cand;
-                    goto found;
-                }
-            } else {
-                run = 0;
+        if (!mmap_user_range_ok(map_addr, size) || mm_vm_get_paddr(pgd, map_addr) != 0) {
+            uint64_t gap = mmap_find_gap(current, size);
+            if (gap == 0) {
+                KLOG_WARN("[mmap] anon gap-search failed: len=0x%llx free_pg=%llu\n", len, pmm_get_free_pages(&g_pmm));
+                return (uint64_t)(int64_t)-ENOMEM;
             }
+            map_addr = gap;
         }
-        KLOG_WARN("[mmap] anon gap-search failed: len=0x%llx free_pg=%llu\n", len, pmm_get_free_pages(&g_pmm));
-        return (uint64_t)(int64_t)-ENOMEM;
-    found:;
-    }
-
-    if (!mmap_user_range_ok(map_addr, size)) {
-        KLOG_WARN("[mmap] anon range rejected: req=0x%llx base=0x%llx size=0x%llx flags=0x%x\n", addr, map_addr, size,
-                  flags);
-        return (uint64_t)(int64_t)-ENOMEM;
     }
 
     /* KLOG_SYSCALL("[mmap] req: addr=0x%llx len=0x%llx flags=0x%x fd=%d off=0x%llx -> base=0x%llx size=0x%llx\n",
