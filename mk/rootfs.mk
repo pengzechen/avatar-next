@@ -17,6 +17,20 @@ FAT_PART_MB      ?= 16
 ROOTFS_IMG       := $(BUILD_DIR)/rootfs$(if $(filter 1,$(ROOTFS_MBR)),-mbr,)-$(ARCH).img
 ROOTFS_STAGE     := $(BUILD_DIR)/rootfs-stage-$(ARCH)
 
+# 镜像实际容量。ramfs/ramblk 下镜像要被 loader 放进 platform.conf 预留的
+# ROOTFS_SIZE_MB 物理区间，所以默认必须与它一致；virtio-blk 不经过 RAM，
+# 默认给 2 GiB，方便装 pandas/scipy 这类大包。可以命令行覆盖：
+#   make ... ROOTFS=virtio ROOTFS_IMG_MB=4096 rootfs
+ifeq ($(ROOTFS),virtio)
+ROOTFS_IMG_MB    ?= 2048
+else
+ROOTFS_IMG_MB    ?= $(ROOTFS_SIZE_MB)
+ifneq ($(ROOTFS_IMG_MB),$(ROOTFS_SIZE_MB))
+$(error ROOTFS_IMG_MB=$(ROOTFS_IMG_MB) requires ROOTFS=virtio (ramfs loader only has ROOTFS_SIZE_MB=$(ROOTFS_SIZE_MB) MiB of RAM))
+endif
+endif
+ROOTFS_SIZE_STAMP := $(BUILD_DIR)/.rootfs-size-$(ARCH)$(if $(filter 1,$(ROOTFS_MBR)),-mbr,)
+
 # rootfs 的 /etc/resolv.conf。QEMU user-net（slirp）的虚拟 nameserver 默认是
 # 网段第 3 个地址（net=192.168.7.0/24 → 192.168.7.3），和静态网关 .2 不是同一个。
 # 换 QEMU_NET_FLAGS 的网段时记得同步改这里，或 make rootfs DNS_SERVER=...
@@ -212,10 +226,19 @@ endif
 # 依赖：Host 已安装 e2fsprogs（mkfs.ext4 >= 1.43 支持 -d 选项）
 # 每次 apps 变动时自动重建；切换架构直接使用各自的镜像文件，无需 make clean。
 # 安装 / guest / LTP / dropbear 等细节在 tools/make_rootfs.sh，配置经环境变量传入。
-$(ROOTFS_IMG): $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(GCC_DEV_STAMP) $(PYTHON_DEV_STAMP) $(wildcard apps/gcc-demo/*) $(wildcard apps/python-demo/*) $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(AI_TEST_BIN) $(TCM_PROBE_BIN) $(IME_PROBE_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
+.PHONY: FORCE
+FORCE:
+
+$(ROOTFS_SIZE_STAMP): FORCE
+	@mkdir -p $(BUILD_DIR)
+	@if [ "$$(cat $@ 2>/dev/null)" != "$(ROOTFS_IMG_MB)" ]; then \
+		printf '%s\n' "$(ROOTFS_IMG_MB)" > $@; \
+	fi
+
+$(ROOTFS_IMG): $(ROOTFS_SIZE_STAMP) $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(TOOLS_DIR)/make_rootfs.sh $(GCC_DEV_STAMP) $(PYTHON_DEV_STAMP) $(wildcard apps/gcc-demo/*) $(wildcard apps/python-demo/*) $(APPS_BINS) $(APPS_C_ELFS) $(LTP_BINS) $(EPOLL_PERF_BIN) $(RACETEST_BIN) $(TASKIPC_BIN) $(TASKCOMP_BIN) $(REBOOT_BIN) $(AI_TEST_BIN) $(TCM_PROBE_BIN) $(IME_PROBE_BIN) $(RTPS_BIN) $(RTCTL_BIN) $(RTEVENT_BIN) $(RTDEMO_USER_BIN) $(DMATEST_BIN) $(DRMTEST_BIN) $(VMM_RUN_BIN) $(NGINX_BIN) $(GUEST_LINUX_FILES) $(GUEST_GIC_STAMP) | $(BUILD_DIR)
 	@ARCH="$(ARCH)" \
 	 ROOTFS_STAGE="$(ROOTFS_STAGE)" \
-	 ROOTFS_SIZE_MB="$(ROOTFS_SIZE_MB)" \
+	 ROOTFS_SIZE_MB="$(ROOTFS_IMG_MB)" \
 	 ROOTFS_MBR="$(ROOTFS_MBR)" \
 	 FAT_PART_MB="$(FAT_PART_MB)" \
 	 FAT_MOUNT_POINT="$(FAT_MOUNT_POINT)" \

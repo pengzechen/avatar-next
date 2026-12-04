@@ -63,6 +63,7 @@ help:
 	@echo "  run           Build and run kernel in QEMU (no rootfs)"
 	@echo "  ROOTFS=ramfs   rootfs 预加载到 RAM，走 ramblk（默认）"
 	@echo "  ROOTFS=virtio  rootfs 作为 virtio-blk 磁盘，走 virtio-blk"
+	@echo "  ROOTFS_IMG_MB=N  virtio 镜像容量（默认 2048 MiB；ramfs 必须等于预留大小）"
 	@echo "                 e.g. make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio run-net"
 	@echo "  run-net       Build and run QEMU with rootfs and virtio-net"
 	@echo "  run-fs        Build and run kernel with rootfs (busybox shell)"

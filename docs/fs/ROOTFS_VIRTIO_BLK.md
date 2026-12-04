@@ -8,8 +8,10 @@ make PLATFORM=qemu-virt-x86_64 ROOTFS=ramfs kernel rootfs
 make PLATFORM=qemu-virt-x86_64 ROOTFS=ramfs run-net
 
 # 2) virtio-blk：镜像作为 QEMU 块设备挂给 guest
-make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio kernel rootfs
-make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio run-net
+#    virtio 下 ROOTFS_IMG_MB 默认 2048（2 GiB），可用 -M 覆盖；
+#    ramfs 下镜像必须等于 platform.conf 的 ROOTFS_SIZE_MB。
+make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio PYTHON_DEV=1 kernel rootfs
+make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio PYTHON_DEV=1 run-net
 ```
 
 未指定 `ROOTFS=` 时沿用 `platform.conf` 的 `block.driver`（QEMU 当前是
@@ -47,6 +49,10 @@ riscv64 `0x10008000`）不变；块设备随后拿到下面一个槽。`run-net`
 
 - **写入行为**：ramblk 的写只改 guest RAM；virtio-blk 的写会真正写回宿主
   上的 `rootfs-<arch>.img`；
+- **容量**：`ROOTFS=virtio` 默认生成 2 GiB 镜像（`ROOTFS_IMG_MB`，默认
+  2048）；镜像大小变化会通过 `.rootfs-size-<arch>` 时间戳自动触发重建。
+  `ROOTFS=ramfs` 时镜像大小仍必须等于 `platform.conf` 的 `ROOTFS_SIZE_MB`
+  （QEMU loader 的物理预留），不允许单独放大。
 - 当前 virtio-blk 走 **轮询 used ring**，没有注册中断；
 - 只实现根盘需要的读写，没有 flush/discard/多队列；
 - QEMU `microvm`/`virt` 的 virtio-blk 是 legacy v1 和 modern v2 都支持；
