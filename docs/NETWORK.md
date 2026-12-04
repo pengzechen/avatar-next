@@ -33,6 +33,32 @@ lwIP 是 `NO_SYS=1` 构建，raw API 不是线程安全的。内核用
 SMP=4 下修过的几个丢唤醒/丢 SIGCHLD 问题见
 [`docs/bugfix/SMP_SSH_LWIP_RACES.md`](bugfix/SMP_SSH_LWIP_RACES.md)。
 
+### ip 命令（2026-12）
+
+rootfs 里的 `/bin/ip` 是 **busybox 自带的 `ip` applet**（不是自造工具）。
+内核实现了只读的 rtnetlink（`AF_NETLINK` + `NETLINK_ROUTE`）：
+
+- `RTM_GETLINK` → `RTM_NEWLINK`（ifname/MAC/MTU/flags/operstate）
+- `RTM_GETADDR` → `RTM_NEWADDR`（IPv4 地址/前缀/广播/永久标志）
+- `RTM_GETROUTE` → `RTM_NEWROUTE`（default + 直连路由）
+- 每个 dump 以 `NLM_F_MULTI` + `NLMSG_DONE` 结束
+
+支持：
+
+```bash
+ip addr
+ip link
+ip route
+ip neigh        # 空表（没有导出 lwIP ARP 表）
+```
+
+**只读**：`ip addr add/del`、`ip route add`、`ip link set` 等配置类请求没有
+实现，会返回 `Operation not supported`。Avatar 目前只有一个静态 `av0`，
+改地址仍然走 `net/net.c` 的 `net_init()`。
+
+内核实现见 `kernel/linux/net/netlink.c`；`ifconfig` / `route` 仍然依赖
+`SIOCGIF*` / `/proc/net/dev`，未实现。
+
 ### DNS 与 ping（2026-12）
 
 - **DNS**：rootfs 的 `/etc/resolv.conf` 由 `tools/make_rootfs.sh` 生成，

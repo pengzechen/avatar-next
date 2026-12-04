@@ -16,6 +16,7 @@
 #include "linux/fs/char/pty.h"
 #include "linux/io/epoll.h"
 #include "linux/net/ksocket.h"
+#include "linux/syscall_internal.h"
 #include "mm/kmalloc.h"
 #include "string.h"
 #include <ext4.h> /* ext4_readlink(ext4_errno.h 由它带入) */
@@ -639,9 +640,26 @@ static const vfs_file_ops_t pty_ops = {
     .close = pty_file_close,
 };
 
+static int socket_file_ioctl(vfs_file_t *file, uint64_t req, void *argp)
+{
+    (void)file;
+    /* busybox `ip addr` 会无条件查 txqueuelen（SIOCGIFTXQLEN = 0x8942）；
+       不实现就会打一行 "SIOCGIFTXQLEN: Not a tty" 并在链接信息中间断行。 */
+    if ((uint32_t)req == 0x8942U) {
+        int qlen = 1000;
+        if (!argp)
+            return -14; /* EFAULT */
+        if (copy_to_user_bytes(&qlen, (char *)argp + 16 /* ifr_name[16] 之后 */, sizeof(qlen)) < 0)
+            return -14;
+        return 0;
+    }
+    return -38; /* ENOSYS：让 ioctl_handler 继续走默认 ENOTTY */
+}
+
 static const vfs_file_ops_t socket_ops = {
     .read = socket_file_read,
     .write = socket_file_write,
+    .ioctl = socket_file_ioctl,
     .poll = socket_file_poll,
     .close = socket_file_close,
 };

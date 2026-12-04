@@ -13,6 +13,7 @@
 #include "linux/syscall_internal.h"
 #include "linux/fs/fd/fd_pool.h"
 #include "linux/net/ksocket.h"
+#include "linux/netlink.h"
 #include "task/task.h"
 #include "klog.h"
 #include "string.h"
@@ -124,7 +125,28 @@ void bind_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    int rc = ksock_bind(si, addr->sin_addr, ntohs_val(addr->sin_port));
+    uint16_t family;
+    if (copy_from_user_bytes(addr, &family, sizeof(family)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    int rc;
+    if (family == AF_NETLINK) {
+        struct sockaddr_nl nl;
+        if (copy_from_user_bytes(addr, &nl, sizeof(nl)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        rc = ksock_bind(si, nl.nl_pid, 0);
+    } else {
+        struct kernel_sockaddr_in sa;
+        if (copy_from_user_bytes(addr, &sa, sizeof(sa)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        rc = ksock_bind(si, sa.sin_addr, ntohs_val(sa.sin_port));
+    }
     regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
 }
 
@@ -270,17 +292,41 @@ void recvfrom_handler(uint64_t regs[6], task_t *current)
     flags |= sock_nonblock_flag(current, fd);
 
     int rc;
+    bool is_nl = ksock_is_netlink(si);
     if (src) {
         uint32_t out_addr;
         uint16_t out_port;
         rc = ksock_recvfrom(si, buf, len, flags, &out_addr, &out_port);
         if (rc >= 0) {
-            memset(src, 0, sizeof(*src));
-            src->sin_family = AF_INET;
-            src->sin_port = htons_val(out_port);
-            src->sin_addr = out_addr;
-            if (addrlen)
-                *addrlen = sizeof(struct kernel_sockaddr_in);
+            if (is_nl) {
+                struct sockaddr_nl nl;
+                memset(&nl, 0, sizeof(nl));
+                nl.nl_family = AF_NETLINK;
+                if (copy_to_user_bytes(&nl, src, sizeof(nl)) < 0) {
+                    regs[0] = (uint64_t)(int64_t)-EFAULT;
+                    return;
+                }
+                uint32_t alen = sizeof(nl);
+                if (addrlen && copy_to_user_bytes(&alen, addrlen, sizeof(alen)) < 0) {
+                    regs[0] = (uint64_t)(int64_t)-EFAULT;
+                    return;
+                }
+            } else {
+                struct kernel_sockaddr_in sa;
+                memset(&sa, 0, sizeof(sa));
+                sa.sin_family = AF_INET;
+                sa.sin_port = htons_val(out_port);
+                sa.sin_addr = out_addr;
+                if (copy_to_user_bytes(&sa, src, sizeof(sa)) < 0) {
+                    regs[0] = (uint64_t)(int64_t)-EFAULT;
+                    return;
+                }
+                uint32_t alen = sizeof(sa);
+                if (addrlen && copy_to_user_bytes(&alen, addrlen, sizeof(alen)) < 0) {
+                    regs[0] = (uint64_t)(int64_t)-EFAULT;
+                    return;
+                }
+            }
         }
     } else {
         rc = ksock_recv(si, buf, len, flags);
@@ -371,6 +417,24 @@ void getsockname_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
+    if (ksock_is_netlink(si)) {
+        struct sockaddr_nl nl;
+        memset(&nl, 0, sizeof(nl));
+        nl.nl_family = AF_NETLINK;
+        nl.nl_pid = ksock_netlink_pid(si);
+        if (addr && copy_to_user_bytes(&nl, addr, sizeof(nl)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        uint32_t alen = sizeof(nl);
+        if (addrlen && copy_to_user_bytes(&alen, addrlen, sizeof(alen)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        regs[0] = 0;
+        return;
+    }
+
     uint32_t a;
     uint16_t p;
     int rc = ksock_getsockname(si, &a, &p);
@@ -379,14 +443,20 @@ void getsockname_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    if (addr) {
-        memset(addr, 0, sizeof(*addr));
-        addr->sin_family = AF_INET;
-        addr->sin_port = htons_val(p);
-        addr->sin_addr = a;
+    struct kernel_sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons_val(p);
+    sa.sin_addr = a;
+    if (addr && copy_to_user_bytes(&sa, addr, sizeof(sa)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
     }
-    if (addrlen)
-        *addrlen = sizeof(struct kernel_sockaddr_in);
+    uint32_t alen = sizeof(sa);
+    if (addrlen && copy_to_user_bytes(&alen, addrlen, sizeof(alen)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
     regs[0] = 0;
 }
 
@@ -402,6 +472,23 @@ void getpeername_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
+    if (ksock_is_netlink(si)) {
+        struct sockaddr_nl nl;
+        memset(&nl, 0, sizeof(nl));
+        nl.nl_family = AF_NETLINK;
+        if (addr && copy_to_user_bytes(&nl, addr, sizeof(nl)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        uint32_t alen = sizeof(nl);
+        if (addrlen && copy_to_user_bytes(&alen, addrlen, sizeof(alen)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        regs[0] = 0;
+        return;
+    }
+
     uint32_t a;
     uint16_t p;
     int rc = ksock_getpeername(si, &a, &p);
@@ -410,14 +497,20 @@ void getpeername_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    if (addr) {
-        memset(addr, 0, sizeof(*addr));
-        addr->sin_family = AF_INET;
-        addr->sin_port = htons_val(p);
-        addr->sin_addr = a;
+    struct kernel_sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons_val(p);
+    sa.sin_addr = a;
+    if (addr && copy_to_user_bytes(&sa, addr, sizeof(sa)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
     }
-    if (addrlen)
-        *addrlen = sizeof(struct kernel_sockaddr_in);
+    uint32_t alen = sizeof(sa);
+    if (addrlen && copy_to_user_bytes(&alen, addrlen, sizeof(alen)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
     regs[0] = 0;
 }
 
@@ -592,7 +685,19 @@ void recvmsg_handler(uint64_t regs[6], task_t *current)
         left -= (uint32_t)n;
     }
 
-    if (mh.msg_name && mh.msg_namelen >= sizeof(struct kernel_sockaddr_in) && (src || sport)) {
+    if (ksock_is_netlink(si)) {
+        struct sockaddr_nl nl;
+        memset(&nl, 0, sizeof(nl));
+        nl.nl_family = AF_NETLINK;
+        if (mh.msg_name && mh.msg_namelen >= sizeof(nl)) {
+            if (copy_to_user_bytes(&nl, (void *)mh.msg_name, sizeof(nl)) < 0) {
+                kfree(kbuf);
+                regs[0] = (uint64_t)(int64_t)-EFAULT;
+                return;
+            }
+        }
+        mh.msg_namelen = sizeof(nl);
+    } else if (mh.msg_name && mh.msg_namelen >= sizeof(struct kernel_sockaddr_in) && (src || sport)) {
         struct kernel_sockaddr_in sa;
         memset(&sa, 0, sizeof(sa));
         sa.sin_family = AF_INET;

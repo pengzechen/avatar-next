@@ -7,6 +7,7 @@
 #include "net/net.h"
 
 #include "klog.h"
+#include "string.h"
 #include "demo/bwtest.h"
 #include "demo/tcp_echo.h"
 #include "services/dhcp_server.h"
@@ -96,6 +97,28 @@ void net_init(void)
 #else
     http_server_init();
 #endif
+}
+
+int net_get_info(net_info_t *out)
+{
+    struct netif *n = netif_default;
+
+    if (!out || !g_net_ready || !n)
+        return -1;
+
+    memset(out, 0, sizeof(*out));
+    out->name[0] = n->name[0];
+    out->name[1] = n->name[1];
+    out->name[2] = (char)('0' + (n->num % 10));
+    out->name[3] = '\0';
+    memcpy(out->mac, n->hwaddr, 6);
+    out->ip = ip4_addr_get_u32(netif_ip4_addr(n));
+    out->netmask = ip4_addr_get_u32(netif_ip4_netmask(n));
+    out->gw = ip4_addr_get_u32(netif_ip4_gw(n));
+    out->mtu = n->mtu;
+    out->up = netif_is_up(n) != 0;
+    out->link_up = netif_is_link_up(n) != 0;
+    return 0;
 }
 
 void net_poll_once(void)

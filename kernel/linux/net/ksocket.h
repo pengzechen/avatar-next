@@ -30,6 +30,7 @@ typedef enum {
     KSOCK_TCP = 0,
     KSOCK_UDP,
     KSOCK_RAW,
+    KSOCK_NETLINK,
 } ksock_proto_t;
 
 int ksock_create(int domain, int type, int protocol);
@@ -51,5 +52,10 @@ int ksock_getpeername(int si, uint32_t *addr, uint16_t *port);
 
 bool ksock_poll_readable(int si);
 bool ksock_poll_writable(int si);
+
+/* rtnetlink socket（AF_NETLINK / NETLINK_ROUTE）；syscall 层用它决定
+   sockaddr 的布局是 sockaddr_nl(12B) 还是 sockaddr_in(16B)。 */
+bool ksock_is_netlink(int si);
+uint32_t ksock_netlink_pid(int si);
 
 #endif /* KERNEL_SYSCALL_NET_KSOCKET_H */

@@ -108,7 +108,7 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 
 **网络（15）**：`socket`, `bind`, `listen`, `accept`, `accept4`, `connect`,
 `getsockname`, `getpeername`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg`,
-`setsockopt`, `getsockopt`, `shutdown`。只支持 AF_INET；`SOCK_STREAM`/`SOCK_DGRAM`
+`setsockopt`, `getsockopt`, `shutdown`。支持 AF_INET 和只读的 AF_NETLINK（NETLINK_ROUTE）；`SOCK_STREAM`/`SOCK_DGRAM`
 之外新增 `SOCK_RAW + IPPROTO_ICMP`（ping）。`sendmsg/recvmsg` 支持 iovec 聚合/
 散开（≤16 个 iovec、单次 ≤256 KiB），`setsockopt/getsockopt` 的 optval 已改为
 先拷进内核再处理；`bind/getsockname/getpeername` 的 sockaddr 仍是裸用户指针；

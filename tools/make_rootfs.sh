@@ -58,7 +58,7 @@ if [ -f "apps/busybox-$ARCH" ]; then
     # 所以 /bin/ls 和 /busybox 同 inode 与原行为完全等价。
     # 不用符号链接：exec 路径不必依赖 readlink，和原来的独立文件最接近。
     for applet in sh ls cat echo pwd mkdir rmdir rm cp mv ln grep find ps kill dd time \
-                  uname id hostname whoami ifconfig route netstat ping nc wget \
+                  uname id hostname whoami ifconfig route netstat ip ping nc wget \
                   vi sed awk head tail sort uniq tr cut date sleep touch \
                   chmod chown mount umount df du free uptime dmesg less more \
                   env printenv mktemp tar gzip gunzip md5sum sha256sum base64 \

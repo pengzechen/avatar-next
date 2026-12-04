@@ -23,6 +23,7 @@
        任务永久睡死。SMP=4 下 SSH 卡在 EXT_INFO 之后就是这个。
 */
 #include "linux/net/ksocket.h"
+#include "linux/net/netlink.h"
 #include "linux/fs/fd/fd_pool.h"
 #include "linux/io/epoll.h"
 #include "task/sched.h"
@@ -60,6 +61,7 @@ typedef struct ksock {
     struct tcp_pcb *tcp_pcb;
     struct udp_pcb *udp_pcb;
     struct raw_pcb *raw_pcb;
+    netlink_sock_t nl;
 
     /* recv queue: chain of pbufs */
     struct pbuf *recv_head;
@@ -424,7 +426,7 @@ int ksock_create(int domain, int type, int protocol)
 {
     int rc = 0;
 
-    if (domain != 2 /* AF_INET */)
+    if (domain != 2 /* AF_INET */ && domain != 16 /* AF_NETLINK */)
         return -97; /* EAFNOSUPPORT */
 
     net_core_lock();
@@ -440,6 +442,18 @@ int ksock_create(int domain, int type, int protocol)
     sk->refcount = 1;
 
     int sock_type = type & 0xFF;
+
+    if (domain == 16 /* AF_NETLINK */) {
+        if (sock_type != KSOCK_SOCK_RAW || protocol != 0 /* NETLINK_ROUTE */) {
+            rc = -93; /* EPROTONOSUPPORT */
+            goto out;
+        }
+        sk->proto = KSOCK_NETLINK;
+        sk->state = KSOCK_CREATED;
+        rc = si;
+        goto out;
+    }
+
     if (sock_type == 1) { /* SOCK_STREAM */
         sk->proto = KSOCK_TCP;
         sk->tcp_pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
@@ -506,6 +520,12 @@ int ksock_bind(int si, uint32_t addr, uint16_t port)
     ip_addr_t bind_addr;
     ip_addr_set_ip4_u32(&bind_addr, addr);
     err_t rc;
+
+    if (sk->proto == KSOCK_NETLINK) {
+        ret = netlink_bind(&sk->nl, addr);
+        sk->state = KSOCK_BOUND;
+        goto out;
+    }
 
     if (sk->proto == KSOCK_TCP) {
         rc = tcp_bind(sk->tcp_pcb, &bind_addr, port);
@@ -698,6 +718,11 @@ static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
 
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
+    if (sk->proto == KSOCK_NETLINK) {
+        ret = netlink_send(&sk->nl, buf, len);
+        goto out;
+    }
+
     if (sk->proto == KSOCK_TCP) {
         if (sk->state != KSOCK_CONNECTED || !sk->tcp_pcb) {
             ret = -107; /* ENOTCONN */
@@ -853,6 +878,11 @@ static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, u
     if (!sk)
         goto out;
 
+    if (sk->proto == KSOCK_NETLINK) {
+        ret = netlink_send(&sk->nl, buf, len);
+        goto out;
+    }
+
     if (sk->proto == KSOCK_TCP) {
         ret = ksock_send_locked(si, buf, len, flags);
         goto out;
@@ -913,6 +943,15 @@ static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint3
         goto out;
 
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
+
+    if (sk->proto == KSOCK_NETLINK) {
+        ret = netlink_recv(&sk->nl, buf, len);
+        if (out_addr)
+            *out_addr = 0;
+        if (out_port)
+            *out_port = 0;
+        goto out;
+    }
 
     if (sk->proto == KSOCK_TCP) {
         ret = ksock_recv_locked(si, buf, len, flags);
@@ -1018,7 +1057,9 @@ int ksock_close(int si)
         }
     }
 
-    if (sk->proto == KSOCK_TCP && sk->tcp_pcb) {
+    if (sk->proto == KSOCK_NETLINK) {
+        netlink_close(&sk->nl);
+    } else if (sk->proto == KSOCK_TCP && sk->tcp_pcb) {
         tcp_arg(sk->tcp_pcb, NULL);
 
         /*
@@ -1258,6 +1299,8 @@ bool ksock_poll_readable(int si)
         goto out;
     if (sk->state == KSOCK_LISTENING)
         ret = sk->accept_count > 0;
+    else if (sk->proto == KSOCK_NETLINK)
+        ret = netlink_readable(&sk->nl);
     else if (sk->proto == KSOCK_RAW)
         ret = sk->raw_q_count > 0;
     else
@@ -1283,6 +1326,24 @@ bool ksock_poll_writable(int si)
         ret = true;
 
 out:
+    net_core_unlock();
+    return ret;
+}
+
+bool ksock_is_netlink(int si)
+{
+    net_core_lock();
+    ksock_t *sk = ksock_get(si);
+    bool ret = sk && sk->proto == KSOCK_NETLINK;
+    net_core_unlock();
+    return ret;
+}
+
+uint32_t ksock_netlink_pid(int si)
+{
+    net_core_lock();
+    ksock_t *sk = ksock_get(si);
+    uint32_t ret = sk && sk->proto == KSOCK_NETLINK ? netlink_pid(&sk->nl) : 0;
     net_core_unlock();
     return ret;
 }

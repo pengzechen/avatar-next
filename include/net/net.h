@@ -7,6 +7,8 @@
 #ifndef NET_NET_H
 #define NET_NET_H
 
+#include "types.h"
+
 void net_init(void);
 void net_poll_once(void);
 void net_poll_task(void *arg);
@@ -22,5 +24,25 @@ void net_poll_task(void *arg);
 */
 void net_core_lock(void);
 void net_core_unlock(void);
+
+/*
+   当前网卡/地址快照，供 rtnetlink（busybox ip）读取。
+
+   ip/netmask/gw 都是**网络字节序**的 u32（和 lwIP pcb 里存的一致），
+   调用方按 4 个字节解释即可。
+*/
+typedef struct {
+    char name[8];
+    uint8_t mac[6];
+    uint32_t ip;
+    uint32_t netmask;
+    uint32_t gw;
+    uint32_t mtu;
+    bool up;
+    bool link_up;
+} net_info_t;
+
+/* 返回 0 成功；-1 = 网络还没初始化 / 没有默认 netif */
+int net_get_info(net_info_t *out);
 
 #endif /* NET_NET_H */
