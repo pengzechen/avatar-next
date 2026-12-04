@@ -354,6 +354,9 @@ index-url = https://pypi.tuna.tsinghua.edu.cn/simple
 # 不走 pypi.org 的版本自检：pypi.org 可能不可达，pip 启动会先等 TCP 超时。
 disable-pip-version-check = true
 timeout = 60
+# rich 的进度条依赖后台刷新线程/终端重绘；Avatar 的串口/PTY 下经常只在
+# 结束时刷一次。用 raw 模式输出 "Progress N of M" 行，随下载递增。
+progress-bar = raw
 PIPCONF
 
     echo "  [musl Python installed → /usr/bin/python3, /root/hello.py]"

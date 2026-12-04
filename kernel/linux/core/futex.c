@@ -17,6 +17,7 @@
 #include "task/switch.h"
 #include "spinlock.h"
 #include "arch.h"
+#include "driver/time.h"
 
 #define FUTEX_TABLE_SIZE 64
 
@@ -42,6 +43,7 @@ int futex_do_wake(uintptr_t uaddr, int count)
     for (int i = 0; i < FUTEX_TABLE_SIZE && woken < count; i++) {
         if (g_futex_table[i].uaddr == uaddr && g_futex_table[i].waiter != NULL) {
             wake[woken++] = g_futex_table[i].waiter;
+            g_futex_table[i].waiter->sleep_expire_ns = 0;
             g_futex_table[i].uaddr = 0;
             g_futex_table[i].waiter = NULL;
         }
@@ -58,10 +60,11 @@ int futex_do_wake(uintptr_t uaddr, int count)
     return woken;
 }
 
-int sys_futex_wait(uint32_t *uaddr, uint32_t val)
+int sys_futex_wait(uint32_t *uaddr, uint32_t val, const void *timeout_user)
 {
     uint32_t cur_val;
     uint64_t flags;
+    uint64_t deadline = 0;
 
     /*
        用户指针一律经 copy_from_user_bytes 读：这是来自 syscall 参数的地址,
@@ -70,6 +73,18 @@ int sys_futex_wait(uint32_t *uaddr, uint32_t val)
     */
     if (copy_from_user_bytes(uaddr, &cur_val, sizeof(cur_val)) < 0)
         return -EFAULT;
+
+    if (timeout_user) {
+        struct {
+            int64_t tv_sec;
+            int64_t tv_nsec;
+        } ts;
+        if (copy_from_user_bytes(timeout_user, &ts, sizeof(ts)) < 0)
+            return -EFAULT;
+        if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000LL)
+            return -EINVAL;
+        deadline = timer_get_ns() + (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+    }
 
     spin_lock_irqsave(&g_futex_lock, &flags);
 
@@ -95,13 +110,32 @@ int sys_futex_wait(uint32_t *uaddr, uint32_t val)
     task_t *cur = task_current();
     g_futex_table[slot].uaddr = (uintptr_t)uaddr;
     g_futex_table[slot].waiter = cur;
+    cur->sleep_expire_ns = deadline;
     cur->state = TASK_BLOCKED;
 
     spin_unlock_irqrestore(&g_futex_lock, flags);
 
     /* 让出 CPU；被 futex_do_wake 设回 TASK_READY 后继续 */
     sched_schedule();
-    return 0;
+
+    /*
+       timeout 到点由 tick 把任务唤醒，但 futex 表项不会自己消失；
+       这里统一摘表：表里还有说明是超时，没有说明是被 futex_do_wake 唤醒。
+    */
+    bool timed_out = false;
+    spin_lock_irqsave(&g_futex_lock, &flags);
+    for (int i = 0; i < FUTEX_TABLE_SIZE; i++) {
+        if (g_futex_table[i].uaddr == (uintptr_t)uaddr && g_futex_table[i].waiter == cur) {
+            g_futex_table[i].uaddr = 0;
+            g_futex_table[i].waiter = NULL;
+            timed_out = true;
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&g_futex_lock, flags);
+    cur->sleep_expire_ns = 0;
+
+    return timed_out ? -ETIMEDOUT : 0;
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -115,7 +149,7 @@ void futex_handler(uint64_t regs[6])
     uint32_t val = (uint32_t)regs[2];
     /* FUTEX_WAKE: regs[2] 是唤醒数量 */
     if (op == FUTEX_WAIT)
-        regs[0] = (uint64_t)(int64_t)sys_futex_wait(uaddr, val);
+        regs[0] = (uint64_t)(int64_t)sys_futex_wait(uaddr, val, (const void *)regs[3]);
     else if (op == FUTEX_WAKE)
         regs[0] = (uint64_t)(int64_t)futex_do_wake((uintptr_t)uaddr, (int)val);
     else

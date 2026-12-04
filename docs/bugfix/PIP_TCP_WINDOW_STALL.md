@@ -142,8 +142,12 @@ TIMER_ABSTIME, ...)`，而内核之前只实现了 `nanosleep`。没有
 aarch64/riscv64 115），`TIMER_ABSTIME` 用单调时钟换算成相对时长；把
 `nanosleep` 的睡眠核心抽成 `sleep_ns()` 复用。
 
-验证：`python3 -c "time.sleep(0.5)"` 实测 0.5s；`pip install numpy` 的
-进度条能正常推进到 17.1/17.1 MB。
+验证：`python3 -c "time.sleep(0.5)"` 实测 0.5s；`threading.Event().wait(0.5)`
+也能按时返回（futex 之前完全忽略 timeout）。
+
+不过 rich 的 Live 重绘在 Avatar 的串口/PTY 下仍可能只在结束时刷一次；
+`/etc/pip.conf` 默认改成 `progress-bar = raw`，输出随下载递增的
+`Progress N of M` 行，不依赖后台刷新线程。
 
 ## 结果
 
