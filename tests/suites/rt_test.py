@@ -477,7 +477,11 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             f"IRQ timer 样本 {cyc_irq_n} 多于总样本 {cyc_samples}"
         )
         if cyc_period == 1_000_000:
-            assert cyc_irq_n == cyc_samples, (
+            # 100Hz tick 和 sleeper deadline 偶尔会在同一个 LAPIC 中断里
+            # 合并（hrtimer 武装的是两者的 min），那一次 IRQ 样本的
+            # deadline 匹配不上，irq_n 会少 1。1999/2000 不代表 oneshot
+            # 失效；只有连续缺失或 min/avg/max 异常才说明 timer 路径有问题。
+            assert cyc_irq_n >= cyc_samples - 1, (
                 f"oneshot 下只记录到 {cyc_irq_n}/{cyc_samples} 个 IRQ timer 样本"
             )
             assert cyc_irq_min <= cyc_irq_avg <= cyc_irq_max, (

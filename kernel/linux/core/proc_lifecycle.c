@@ -830,6 +830,8 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
             child->files->fd_table[k] = (int16_t)new_idx;
         }
         memcpy(child->files->fd_cloexec, parent->files->fd_cloexec, sizeof(parent->files->fd_cloexec));
+        /* fork 路径不走 fd_table_inherit()，这里要同步 0/1/2 的显式关闭位。 */
+        child->files->fd_console_closed = parent->files->fd_console_closed;
         {
             int k = 0;
             while (parent->name[k] && k < (int)TASK_NAME_LEN - 1) {
