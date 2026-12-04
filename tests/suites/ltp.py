@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import pathlib
 import shutil
+import time
 
 from framework import ltp, platforms
+from framework.qemu import QemuTimeout
 from framework.context import SkipTest, TestContext
 from framework.report import Report
 
@@ -68,10 +70,28 @@ LIST_OK = b"__AVATAR_LIST_OK__"
 
 
 def _checked(q, cmd: str, timeout: float) -> None:
-    """发一条短命令，并等它**执行完**（哨兵只会在执行后出现，回显里没有）。"""
-    since = q.mark()
-    q.send_slow((cmd + "; echo __AVATAR_LIST_OK__\n").encode())
-    q.wait_for(LIST_OK, timeout, since=since, desc=f"命令 {cmd!r}")
+    """发一条短命令，并等它**执行完**；哨兵被串口吃掉时重发。
+
+    重复执行是安全的：调用方只用幂等的 rm/echo/: > 命令。串口回显和
+    输入都可能丢字节，光靠一次哨兵会把 x86 的 ltp-mm 误判成 TIMEOUT。
+    """
+    last = None
+    for _ in range(5):
+        since = q.mark()
+        q.send_slow((cmd + "; echo __AVATAR_LIST_OK__\n").encode(), chunk=1, delay=0.01)
+        try:
+            q.wait_for(LIST_OK, timeout, since=since, desc=f"命令 {cmd!r}")
+            time.sleep(0.08)
+            return
+        except QemuTimeout as exc:
+            last = exc
+            # 串口丢字节可能把命令变成未闭合的引号/case，shell 停在
+            # 续行提示符；Ctrl-C 回到顶层，再重发。
+            q.send(b"\x03\n")
+            time.sleep(0.2)
+    raise last
+
+
 
 
 
@@ -133,6 +153,21 @@ def run(ctx: TestContext, report: Report, arches, subset_name: str = "smoke") ->
                     rb"LTP Results:", ctx.timeout(1800), desc=f"{arch.name} LTP 汇总"
                 )
                 q.drain(0.5)
+                if subset:
+                    # 子集 setup 的 echo 仍可能被串口吃掉一两个名字。
+                    # 出现缺例时清掉 list，退化成跑一遍全量，保证子集
+                    # 里每个测例都有真实结果（全量也只要 ~10s）。
+                    text0 = log_path.read_text(errors="replace")
+                    seen = ltp.parse(text0).cases
+                    if any(n not in seen for n in subset):
+                        _checked(q, "rm -f /tmp/ltp.list", ctx.timeout(15))
+                        q.send_line(". /ltp/run_ltp.sh")
+                        q.wait_for(
+                            rb"LTP Results:",
+                            ctx.timeout(1800),
+                            desc=f"{arch.name} LTP 全量回退",
+                        )
+                        q.drain(0.5)
             finally:
                 q.stop()
 
