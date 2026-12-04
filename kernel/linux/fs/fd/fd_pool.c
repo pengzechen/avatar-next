@@ -169,12 +169,21 @@ int task_alloc_fd(task_t *task, int pool_idx)
        用户用 setrlimit 调小之后这里要真正生效(LTP setrlimit01 的 NOFILE 项)。
     */
     uint64_t nofile_limit = task->rlimit_cur[7];
-    /* fd 0,1,2 reserved for stdin/stdout/stderr */
-    for (int i = 3; i < (int)TASK_MAX_FD; i++) {
+    /*
+       fd 0/1/2 默认保留给 stdin/stdout/stderr（隐式控制台）；但被显式
+       close 过之后（fd_console_closed 对应位为 1）就是真正的空闲槽，
+       下一次 open/dup 必须能按 Linux 语义拿到最小 fd（busybox ash 的
+       后台任务依赖 open 返回 0）。
+    */
+    for (int i = 0; i < (int)TASK_MAX_FD; i++) {
         if ((uint64_t)i >= nofile_limit)
             break;
+        if (i < 3 && !(task->files->fd_console_closed & (uint8_t)(1U << i)))
+            continue;
         if (task->files->fd_table[i] == -1) {
             task->files->fd_table[i] = (int16_t)pool_idx;
+            if (i < 3)
+                task->files->fd_console_closed &= (uint8_t)~(1U << i);
             fd = i;
             /*
                新 fd 默认不是 CLOEXEC。必须在这里清掉上一个占位者留下的位：
@@ -333,9 +342,11 @@ void fd_table_inherit(task_t *child, task_t *parent)
     if (!parent->is_user_process) {
         for (uint32_t fd = 0; fd < TASK_MAX_FD; fd++)
             child->files->fd_table[fd] = -1;
+        child->files->fd_console_closed = 0;
         return;
     }
 
+    child->files->fd_console_closed = parent->files->fd_console_closed;
     for (uint32_t fd = 0; fd < TASK_MAX_FD; fd++) {
         /* execve: FD_CLOEXEC 标记的 fd 不继承 */
         if ((parent->files->fd_cloexec[fd / 8] >> (fd % 8)) & 1) {

@@ -375,9 +375,13 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
         kern_envp = env_ptrs;
     }
 
-    /* 将相对路径转为绝对路径 */
+    /* 将相对路径转为绝对路径。pathname 来自用户态，必须先安全拷进内核；
+       resolve_path() 会直接解引用它，坏指针否则就是内核 #PF。 */
+    char kpath[512];
     char abs_path[512];
-    resolve_path(current->fs->cwd, pathname, abs_path, (int)sizeof(abs_path));
+    if (copy_string_from_user(pathname, kpath, (int)sizeof(kpath)) < 0)
+        return -EFAULT;
+    resolve_path(current->fs->cwd, kpath, abs_path, (int)sizeof(abs_path));
 
     /*
        成功时当前进程已被原地替换成新程序(PID 不变), 返回 0;
@@ -609,6 +613,7 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
             for (uint32_t k = 0; k < TASK_MAX_FD; k++)
                 child->files->fd_table[k] = parent->files->fd_table[k];
             memcpy(child->files->fd_cloexec, parent->files->fd_cloexec, sizeof(parent->files->fd_cloexec));
+            child->files->fd_console_closed = parent->files->fd_console_closed;
         } else {
             fd_table_inherit(child, parent);
         }

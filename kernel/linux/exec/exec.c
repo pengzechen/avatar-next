@@ -271,10 +271,15 @@ static void exec_close_cloexec_fds(task_t *t)
             continue;
 
         int idx = task_take_fd(t, fd);
-        if (idx < 0)
+        if (idx < 0) {
+            if (fd <= 2)
+                t->files->fd_console_closed |= (uint8_t)(1U << fd);
             continue;
+        }
         fd_obj_close(idx);
         fd_pool_free(idx);
+        if (fd <= 2)
+            t->files->fd_console_closed |= (uint8_t)(1U << fd);
     }
     memset(t->files->fd_cloexec, 0, sizeof(t->files->fd_cloexec));
 }

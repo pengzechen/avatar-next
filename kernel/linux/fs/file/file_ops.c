@@ -183,11 +183,17 @@ void close_handler(uint64_t regs[6], task_t *current)
     int idx = task_take_fd(current, fd);
     if (idx < 0 || idx >= FD_POOL_SIZE) {
         /*
-           fd 0/1/2 的 fd_table 初值就是 -1（隐式控制台），close 应当成功；
-           fd >= 3 从未打开过/已经关过一次 → Linux 返回 EBADF。
-           LTP close02 就是测重复 close。
+           fd 0/1/2 的 fd_table 初值是 -1（隐式控制台），第一次 close 应当
+           成功并记下"已关闭"位，之后 open 才能复用这个 fd 号（ash 后台
+           任务依赖这一点）。已经关过一次再 close → EBADF。
+           fd >= 3 从未打开过/已经关过一次 → EBADF。
         */
-        regs[0] = (fd <= 2) ? 0 : (uint64_t)(int64_t)-EBADF;
+        if (fd <= 2 && !(current->files->fd_console_closed & (uint8_t)(1U << fd))) {
+            current->files->fd_console_closed |= (uint8_t)(1U << fd);
+            regs[0] = 0;
+        } else {
+            regs[0] = (uint64_t)(int64_t)-EBADF;
+        }
         return;
     }
     fd_obj_t *obj = &g_fd_pool[idx];
@@ -195,6 +201,8 @@ void close_handler(uint64_t regs[6], task_t *current)
     fd_close_notify(idx);
     fd_obj_close(idx);
     fd_pool_free(idx);
+    if (fd <= 2)
+        current->files->fd_console_closed |= (uint8_t)(1U << fd);
     regs[0] = 0;
 }
 
@@ -206,8 +214,12 @@ static int dup_to_fd(task_t *current, int oldfd, int newfd, int flags)
         return -EBADF;
 
     fd_obj_t *src = task_get_fd(current, oldfd);
-    if (oldfd > 2 && !src)
-        return -EBADF;
+    if (!src) {
+        if (oldfd <= 2 && (current->files->fd_console_closed & (uint8_t)(1U << oldfd)))
+            return -EBADF;
+        if (oldfd > 2)
+            return -EBADF;
+    }
 
     int old_idx = task_take_fd(current, newfd);
     if (old_idx >= 0 && old_idx < FD_POOL_SIZE) {
@@ -238,6 +250,8 @@ static int dup_to_fd(task_t *current, int oldfd, int newfd, int flags)
         }
         current->files->fd_table[newfd] = new_idx;
     }
+    if (newfd <= 2)
+        current->files->fd_console_closed &= (uint8_t)~(1U << newfd);
     if (flags & 0x80000)
         current->files->fd_cloexec[newfd / 8] |= (uint8_t)(1u << (newfd % 8));
     else

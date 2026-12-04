@@ -42,6 +42,7 @@ files_struct_t *files_alloc(void)
         for (uint32_t fd = 0; fd < FILES_FD_MAX; fd++)
             f->fd_table[fd] = -1;
         memset(f->fd_cloexec, 0, sizeof(f->fd_cloexec));
+        f->fd_console_closed = 0;
         f->refcount = 1;
         spin_unlock_irqrestore(&g_proc_fs_lock, flags);
         return f;

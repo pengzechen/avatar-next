@@ -154,14 +154,17 @@ uint32_t fd_poll(task_t *task, int fd)
         return 0;
 
     fd_obj_t *obj = task_get_fd(task, fd);
-    if (!obj && fd == 0) {
-        if (!uart_ringbuf_empty())
-            revents |= EPOLLIN;
-        revents |= EPOLLOUT;
-        return revents;
-    }
-    if (!obj && (fd == 1 || fd == 2))
+    if (!obj && fd < 3) {
+        if (task->files->fd_console_closed & (uint8_t)(1U << fd))
+            return 0; /* 显式 close 过：poll 对无效 fd 不报告事件 */
+        if (fd == 0) {
+            if (!uart_ringbuf_empty())
+                revents |= EPOLLIN;
+            revents |= EPOLLOUT;
+            return revents;
+        }
         return EPOLLOUT;
+    }
     if (!obj)
         return 0;
 

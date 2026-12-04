@@ -124,7 +124,18 @@ void read_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    if (fd == 0 || (obj && !fd_obj_file(obj))) {
+    /*
+       fd 0 的「隐式控制台」只在没被 close 过时成立。ash 后台任务会
+       close(0) 再 open("/dev/null")；如果这里继续把已关闭的 0 当控制台，
+       read(0) 会读串口而不是 EBADF。
+    */
+    bool console_read = false;
+    if (fd == 0)
+        console_read = !(current->files->fd_console_closed & 0x1U);
+    else if (obj && !fd_obj_file(obj))
+        console_read = true;
+
+    if (console_read) {
         /* stdin 未重定向：通过 UART 环形缓冲区读取 */
         int raw = !(g_termios.c_lflag & 0x0002u);  /* !ICANON */
         int do_cr = (g_termios.c_iflag & 0x0100u); /* ICRNL */
@@ -258,7 +269,13 @@ void write_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    if (fd == 1 || fd == 2 || (wobj && !fd_obj_file(wobj))) {
+    bool console_write = false;
+    if (fd == 1 || fd == 2)
+        console_write = !(current->files->fd_console_closed & (uint8_t)(1U << fd));
+    else if (wobj && !fd_obj_file(wobj))
+        console_write = true;
+
+    if (console_write) {
         regs[0] = sys_write(buf, count);
     } else {
         regs[0] = (uint64_t)(int64_t)-EBADF;

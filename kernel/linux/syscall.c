@@ -208,6 +208,9 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 11:
         *nr = LINUX_SYS_MUNMAP;
         break; /* munmap */
+    case 28:   /* madvise(addr,len,advice) -> 内部 233（目前是静默成功桩） */
+        *nr = LINUX_SYS_MADVISE;
+        break; /* madvise */
     case 12:
         *nr = LINUX_SYS_BRK;
         break; /* brk */

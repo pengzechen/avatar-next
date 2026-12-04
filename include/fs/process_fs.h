@@ -26,6 +26,21 @@ typedef struct files_struct {
     volatile int refcount;
     int16_t fd_table[FILES_FD_MAX];       /* g_fd_pool 索引, -1 = 未打开 */
     uint8_t fd_cloexec[FILES_FD_MAX / 8]; /* FD_CLOEXEC 位图 */
+    /*
+       fd 0/1/2 的"被显式 close 过"位。
+
+       这三个 fd 的 fd_table 初值是 -1，表示隐式 UART 控制台；光看
+       fd_table 分不清"从未打开"和"close 掉了"。busybox ash 启动后台
+       任务时会 close(0) 再 open("/dev/null")，并断言 open 返回 0：
+           close(0);
+           if (open("/dev/null", O_RDONLY) != 0) error;
+       如果内核仍把 fd 0 当隐式控制台、open 返回 3，ash 会以为打开失败
+       并杀掉后台子 shell（症状就是 `sh: can't open '/dev/null'` 且
+       Redis/服务用 `&` 起不来）。用这一位记录"已经关掉，下次 open
+       可以复用这个 fd 号"。
+    */
+    uint8_t fd_console_closed;
+
 } files_struct_t;
 
 typedef struct fs_struct {

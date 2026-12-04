@@ -75,7 +75,7 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 | syscall | 主要缺口 |
 |---|---|
 | `openat` | dirfd 非目录已改返 `ENOTDIR`（`openat01` 通过）；`O_NOFOLLOW`/`O_SYNC`/`O_TMPFILE` 等未实现 |
-| `close` | 重复 close 返回 `EBADF`（`close02` 通过）；fd 0/1/2 视为隐式控制台，无法真正关闭 |
+| `close` | 重复 close 返回 `EBADF`（`close02` 通过）；fd 0/1/2 可显式 close，之后 open/dup 会按最小 fd 复用（busybox ash 后台任务依赖这一点） |
 | `read` / `write` / `readv` / `writev` | 参数校验和部分写/目录语义不全（`read02`/`write03` 失败） |
 | `ftruncate` | ext4 只支持缩小，扩大是空操作；FAT 才补零扩展 |
 | `fsync` / `fdatasync` | ext4 上是空操作；FAT 真正 `f_sync` |

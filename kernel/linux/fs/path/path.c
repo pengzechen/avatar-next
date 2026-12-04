@@ -274,6 +274,15 @@ int copy_string_from_user(const char *ustr, char *kbuf, int maxlen)
         return -1;
 
     /*
+       起始页必须先查一次。下面的逐页检查只在 i 走到页边界时触发，
+       如果 ustr 本身落在未映射页的中间（例如 syscall_trace 拿到的
+       path 参数是 0xa），第一页永远不会被检查，kbuf[0] = ustr[0]
+       直接变成内核态 #PF。
+    */
+    if (!user_range_accessible(ustr, 1))
+        return -1;
+
+    /*
        映射检查逐页做, 而不是对 [ustr, ustr+maxlen) 整段预检。
 
        原因：maxlen 是内核缓冲的大小(调用方给的是 sizeof(kbuf)), 通常远大于
@@ -300,6 +309,8 @@ int copy_string_from_user(const char *ustr, char *kbuf, int maxlen)
 int copy_string_to_user(const char *kstr, char *ubuf, int maxlen)
 {
     if (!user_range_ok(ubuf, (uint64_t)maxlen))
+        return -1;
+    if (!user_range_accessible(ubuf, 1))
         return -1;
     int i = 0;
     while (i < maxlen - 1 && kstr[i]) {
