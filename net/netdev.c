@@ -55,11 +55,6 @@ int netdev_register(netdev_t *dev)
     return 0;
 }
 
-netdev_t *netdev_default(void)
-{
-    return g_default_netdev;
-}
-
 int netdev_send(const uint8_t *frame, size_t len)
 {
     netdev_t *dev = g_default_netdev;

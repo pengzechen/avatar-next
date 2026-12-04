@@ -289,8 +289,9 @@ avatar-next/
 ├── driver/        # UART、定时器、LAPIC/GIC/PLIC、块设备、virtio、NPU...
 ├── fs/            # VFS + ext4（lwext4，first-party）+ FAT（FatFs，first-party）
 ├── include/       # 公共头；include/arch/<arch>/* 架构相关内联实现
-├── kernel/        # main、mm、task、linux（ABI personality）、rt、vmm、net、debug、time
+├── kernel/        # main、mm、task、linux（ABI personality）、rt、vmm、debug、time
 ├── lib/           # klog、string、vsnprintf、bitmap
+├── net/           # 网络子系统：lwIP + 移植层 + services/ + demo/
 ├── mk/            # Makefile 分片（平台/工具链/源文件/变体/QEMU/格式）
 ├── platforms/     # qemu-virt-{x86_64,aarch64,riscv64} + rk3588-aarch64 + sg2002-riscv64 + k3-riscv64
 ├── tests/         # 统一测试框架（run.py + suites + unit-test + ltp）

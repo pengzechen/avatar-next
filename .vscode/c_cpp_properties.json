@@ -49,8 +49,8 @@
                 "${workspaceFolder}/kernel",
                 "${workspaceFolder}/fs/ext4/lwext4/include",
                 "${workspaceFolder}/fs/ext4/port",
-                "${workspaceFolder}/kernel/net/lwip/src/include",
-                "${workspaceFolder}/kernel/net/lwip_port",
+                "${workspaceFolder}/net/lwip/src/include",
+                "${workspaceFolder}/net/lwip_port",
                 "${workspaceFolder}/fs/fat/fatfs/source",
                 "${workspaceFolder}/fs"
             ],

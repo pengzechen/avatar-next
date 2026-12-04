@@ -18,9 +18,9 @@ Claude 会自动读取这个文件来了解项目上下文。
 
 **lwext4、FatFs 与 lwIP 都已收编为 first-party**：核心源码分别在
 `fs/ext4/lwext4/`（`src/` + `include/`，BSD-3-Clause）、`fs/fat/fatfs/`
-（`source/`）和 `kernel/net/lwip/`（上游 `src/` + `COPYING`，BSD-3-Clause，
+（`source/`）和 `net/lwip/`（上游 `src/` + `COPYING`，BSD-3-Clause，
 **未修改**）；对应的移植层在 `fs/ext4/port/`、`fs/fat/port/`、
-`kernel/net/lwip_port/`。dropbear 的 vendored 构建树在
+`net/lwip_port/`。dropbear 的 vendored 构建树在
 `apps/dropbear-2024.86/`，只有 `dropbearmulti-aarch64` 入库，其余由
 `.gitignore` 忽略。
 `git clone` 直接就能拿到全部源码，**不需要** `--recurse-submodules`，也没有
@@ -29,12 +29,12 @@ Claude 会自动读取这个文件来了解项目上下文。
 （历史：lwext4 曾是 submodule，`.gitmodules` 指向上游、父仓库钉的却是我们
 fork 的 commit —— 全新 clone 必然失败，且报错指向 `include/fs/vfs.h` 这个
 **我们自己的**头文件，极具误导性。后来先改为 `third_party/` 内嵌，现在
-lwext4 收编到 `fs/ext4/lwext4/`、lwIP 收编到 `kernel/net/lwip/`，
+lwext4 收编到 `fs/ext4/lwext4/`、lwIP 收编到 `net/lwip/`，
 `third_party/` 目录已删除。lwext4 为什么 fork、lwIP 为什么原样内嵌，见各自的
 `README.md`。）
 
 lwext4/FatFs/lwIP 的核心代码保持上游风格，**不参与 `make format`**；
-只格式化 `fs/ext4/port/`、`fs/fat/port/`、`kernel/net/lwip_port/` 和我们的补丁块。
+只格式化 `fs/ext4/port/`、`fs/fat/port/`、`net/lwip_port/` 和我们的补丁块。
 
 如果构建报 `ext4.h: No such file or directory`（或 lwIP 的头），现在只有一个
 原因：**工作树不完整**，重新 clone 即可。`make` 会在编译任何东西之前先拦一道。
@@ -133,6 +133,7 @@ avatar/
 │   └── assert.h         # 断言系统
 ├── lib/                  # 库实现
 ├── kernel/               # 内核代码
+├── net/                  # 网络子系统：lwIP + 移植层 + services/ + demo/（与 fs/ 并列）
 ├── tests/                # 测试代码
 └── docs/                 # 详细文档
 ```
@@ -185,7 +186,7 @@ avatar/
 
 - **网络与 SSH**: `docs/NETWORK.md` - lwIP/virtio-net、静态 192.168.7.0/24、
   QEMU user-net hostfwd（三架构端口 2222/2223/2224）、rootfs 的 `/etc/rcS`
-  自动启动 dropbear。改 `kernel/net/net.c`、`QEMU_NET_FLAGS`、rootfs sshd
+  自动启动 dropbear。改 `net/net.c`、`QEMU_NET_FLAGS`、rootfs sshd
   或 syscall 的 link/utimensat 桩前必读。
 
 - **双向链表**: `docs/basic/LIST_API.md` - list.h Linux 风格链表

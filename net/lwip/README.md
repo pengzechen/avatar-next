@@ -1,9 +1,9 @@
 # lwIP (Avatar OS 内嵌副本)
 
 本目录**不再是 git submodule**，也不再放在 `third_party/`，而是直接随仓库
-内嵌的源码副本（`kernel/net/lwip/`）。与 `fs/ext4/lwext4/`（已收编为 first-party、
+内嵌的源码副本（`net/lwip/`）。与 `fs/ext4/lwext4/`（已收编为 first-party、
 由我们 fork 维护）不同，lwIP 保持**未修改的上游代码**；移植层在
-`kernel/net/lwip_port/`。
+`net/lwip_port/`。
 
 ## 来源
 
@@ -48,7 +48,7 @@ contrib/apps/LwipMibCompiler/SharpSnmpLib/license.txt
 **校验方法**（换机器/换人接手时先跑一遍）：
 
 ```bash
-cd kernel/net/lwip && grep -rl "GNU General Public License" src/ COPYING
+cd net/lwip && grep -rl "GNU General Public License" src/ COPYING
 # 应无输出
 ```
 
@@ -60,7 +60,7 @@ cd kernel/net/lwip && grep -rl "GNU General Public License" src/ COPYING
 - **升级**：将来要升到新的 lwIP release，直接把上游 `src/` 覆盖过来即可，
   没有本地改动要合并。
 - **不要在这个目录里做项目相关的改动**。本项目的适配都在
-  **`kernel/net/lwip_port/`**（`netif_avatar.c`、`lwipopts.h`、`sys_arch` 等）
+  **`net/lwip_port/`**（`netif_avatar.c`、`lwipopts.h`、`sys_arch` 等）
   和 `Makefile` 的 `LWIP_CFLAGS` 里。一旦在这里改了，上面那条"直接覆盖升级"
   就不成立了，而且会重演 lwext4 那个"钉住的 commit 不在配置的远端上"的坑。
 
@@ -68,7 +68,7 @@ cd kernel/net/lwip && grep -rl "GNU General Public License" src/ COPYING
 
 `Makefile` 里 `LWIP_CORE_SRCS` 逐条列出用到的源文件（`src/core/`、
 `src/core/ipv4/`、`src/netif/`），编译用 `LWIP_CFLAGS`
-（`-I$(LWIP_DIR)/src/include` + `-Ikernel/net/lwip_port`，带 `-w`）。
+（`-I$(LWIP_DIR)/src/include` + `-Inet/lwip_port`，带 `-w`）。
 
 **注意 `src/` 里有一部分没被编进来**（`src/apps/`、`src/api/` 等）——
 保留它们是出于"上游源码完整性"的考虑（覆盖升级时不用挑挑拣拣），

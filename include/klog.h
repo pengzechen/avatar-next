@@ -128,7 +128,7 @@ static inline int log_is_module_enabled(uint64_t module)
    这是三处相同形状的手写采样的提取, 以后不要再各写一份：
        driver/irq/plic.c         的 plic_irq_log_sample()
        boot/riscv64/exception.c  的 rv_irq_log_sample()
-       kernel/net/netdev.c       的内联 rx_count <= 16 || rx_count % 32 == 0
+       net/netdev.c       的内联 rx_count <= 16 || rx_count % 32 == 0
 
    关键性质：单个调用点的输出有上界。FIRST=8 / CAP=4096 时最多
    8 + 9 = 17 行, 无论事件实际发生多少次。中断风暴下这是唯一能保住串口的性质。

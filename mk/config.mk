@@ -122,6 +122,7 @@ TESTS_DIR       := tests
 UNIT_TEST_DIR   := $(TESTS_DIR)/unit-test
 TOOLS_DIR       := tools
 FS_DIR          := fs
+NET_DIR         := net
 
 # 宿主 Python：tools/ 下的生成脚本（gen_platform.py / gen_kallsyms.py）用它
 PYTHON ?= python3

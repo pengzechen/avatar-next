@@ -5,20 +5,20 @@
 */
 
 /*
-   kernel/net/bwtest.c — 以太网带宽测试：UDP 丢弃式接收端 + 每秒速率统计
+   net/demo/bwtest.c — 以太网带宽测试：UDP 丢弃式接收端 + 每秒速率统计
 
    ── 为什么用 UDP 而不是 TCP ──────────────────────────────────────────────
-   kernel/net/lwip_port/lwipopts.h 里
-       TCP_WND     = 4 * TCP_MSS = 5840 字节
-       TCP_SND_BUF = 4 * TCP_MSS = 5840 字节
-   收发窗口都只有 5840 字节, TCP 吞吐被"在途字节数 / RTT"卡死在几 MB/s 量级 ——
+   net/lwip_port/lwipopts.h 里
+       TCP_WND     = 44 * TCP_MSS = 64240 字节
+       TCP_SND_BUF = 32 * TCP_MSS = 46720 字节
+   收发窗口只有 64 KB 量级, TCP 吞吐被"在途字节数 / RTT"卡死在几 MB/s 量级 ——
    拿 TCP 流去测, 量到的是窗口大小, 不是以太网和驱动本身的能力。
    UDP 没有窗口也没有 ACK 往返, 才能真正把线打满, 暴露 RX 环深度,
    轮询节奏, 拷贝开销这些真实瓶颈。
 
    ── 为什么直接调 kprintf 而不走 KLOG_* ───────────────────────────────────
-   测性能必须用 LOG=none 构建：收包热路径上的 KLOG(kernel/net/netdev.c 与
-   kernel/net/lwip_port/netif_avatar.c 每 32 帧各打一条)走的是 SG2002 的
+   测性能必须用 LOG=none 构建：收包热路径上的 KLOG(net/netdev.c 与
+   net/lwip_port/netif_avatar.c 每 32 帧各打一条)走的是 SG2002 的
    同步串口路径 driver/uart/uart_dw.c 的 sg2002_dbg_putc(), 逐字节 busy-wait,
    每 32 帧要阻塞 ~7.6ms, 而同样 32 帧在线上只要 3.9ms —— 日志本身就是瓶颈。
    但 LOG=none 会把 KLOG_* 编译期抹成 do{}while(0), 所以本模块的统计输出

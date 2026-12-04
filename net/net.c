@@ -7,9 +7,9 @@
 #include "net/net.h"
 
 #include "klog.h"
-#include "bwtest.h"
-#include "dhcp_server.h"
-#include "tcp_echo.h"
+#include "demo/bwtest.h"
+#include "demo/tcp_echo.h"
+#include "services/dhcp_server.h"
 #include "task/mutex.h"
 #include "task/task.h"
 
@@ -21,7 +21,7 @@
 #include "netif/ethernet.h"
 #include "lwip_port/netif_avatar.h"
 
-#include "http_server.h"
+#include "demo/http_server.h"
 
 static struct netif g_lwip_netif;
 static int g_net_ready;

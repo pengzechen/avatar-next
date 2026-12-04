@@ -3,7 +3,7 @@
     Avatar OS / SG2002 以太网带宽测试 —— UDP blast 到板子的 bwtest sink。
 
 .DESCRIPTION
-    搭配 kernel/net/bwtest.c 使用。往 <板子IP>:1235 打 UDP 包，每条 datagram
+    搭配 net/bwtest.c 使用。往 <板子IP>:1235 打 UDP 包，每条 datagram
     前 8 字节是 "AVBW"(0x41564257，小端) magic + 小端递增序号，其后是填充。
 
     板子会在**串口**上每秒打一行速率统计（[bwtest] ... MB/s ... lost=... ooo=...）；

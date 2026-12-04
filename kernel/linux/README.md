@@ -12,7 +12,7 @@
 - `kernel/task/`：TCB、调度、上下文切换、sleep/wake、completion、mutex；
 - `kernel/mm/`：PMM、kmalloc、通用页表/地址空间；
 - `kernel/time/`：tick、hrtimer、ITIMER 核心；timer/sleep 字段可被 RT 复用；
-- `fs/vfs/`、`kernel/net/`：通用 VFS 与网络栈。
+- `fs/vfs/`、`net/`：通用 VFS 与网络栈。
 
 `include/syscall_abi.h` 和 `boot/<arch>/` 里的 syscall 入口是**架构机制**，
 保留通用命名；它们只负责把寄存器现场交给本目录的 Linux 分发器。

@@ -31,8 +31,7 @@ _KERNEL_ARCH_MODULES := mm task vmm
 _KERNEL_OTHER_ARCH   := $(filter-out $(ARCH),$(_KERNEL_ARCHES))
 
 _KERNEL_EXCLUDE_DIRS := $(foreach a,$(_KERNEL_OTHER_ARCH),$(foreach m,$(_KERNEL_ARCH_MODULES),$(KERNEL_DIR)/$(m)/$(a)/)) \
-                        $(KERNEL_DIR)/vmm/vdev/ \
-                        $(KERNEL_DIR)/net/lwip/
+                        $(KERNEL_DIR)/vmm/vdev/
 _KERNEL_EXCLUDE_PAT  := $(addsuffix %,$(_KERNEL_EXCLUDE_DIRS)) \
                         $(if $(filter 0,$(VMM)),$(KERNEL_DIR)/vmm/%)
 
@@ -113,6 +112,15 @@ FS_CORE_SRCS := $(filter-out $(FS_DIR)/pseudofs/vmm_dev.c,$(FS_CORE_SRCS))
 endif
 KERNEL_SRCS += $(FS_CORE_SRCS)
 
+# net/ 与 fs/ 并列，是内核侧的第二个"带上游代码的子系统"：这里只收栈入口、
+# 网卡抽象、内建服务（services/）和演示/手工测试服务器（demo/）。lwIP 本体与
+# 移植层由 §8a 单独编译，不在这个列表里。
+NET_CORE_SRCS := $(NET_DIR)/net.c $(NET_DIR)/netdev.c \
+                 $(wildcard $(NET_DIR)/lwip_port/*.c) \
+                 $(wildcard $(NET_DIR)/services/*.c) \
+                 $(wildcard $(NET_DIR)/demo/*.c)
+KERNEL_SRCS += $(NET_CORE_SRCS)
+
 # 源路径 → 扁平对象名：kernel/mm/pmm.c → $(BUILD_DIR)/kernel_mm_pmm.o
 kobj = $(BUILD_DIR)/$(subst /,_,$(basename $(1))).o
 KERNEL_OBJECTS := $(foreach f,$(KERNEL_SRCS),$(call kobj,$(f)))
@@ -165,8 +173,8 @@ endif
 KERNEL_FS_SRCS := $(FS_DIR)/init.c \
                   $(FS_DIR)/vfs/fat_vfs.c
 
-# kernel/net/** 全部引用 lwIP，按目录自动派生，将来新增文件不会漏。
-KERNEL_LWIP_SRCS := $(filter $(KERNEL_DIR)/net/%,$(KERNEL_SRCS))
+# net/** 全部引用 lwIP，按目录自动派生，将来新增文件不会漏。
+KERNEL_LWIP_SRCS := $(filter $(NET_DIR)/%,$(KERNEL_SRCS))
 
 # 这两个同时引用 lwIP 与 lwext4：
 # ksocket.c → linux/fs/fd/fd_pool.h → include/fs/vfs.h:14 → #include <ext4.h>

@@ -5,15 +5,15 @@ QEMU 平台（aarch64 / riscv64 / x86_64）。
 
 ## 1. 内核侧现状
 
-- 协议栈：lwIP（`kernel/net/lwip`），网卡驱动 `driver/net/virtio_net.c`
+- 协议栈：lwIP（`net/lwip`），网卡驱动 `driver/eth/virtio_net.c`
   （virtio-mmio）。
 - 每架构 MMIO 基址在 `platforms/*/platform.conf` 的 `eth.base`：
   - aarch64: `0x0a003e00`
   - riscv64: `0x10008000`
   - x86_64:  `0xfeb02e00`（`-machine microvm`）
-- 静态 IPv4（`kernel/net/net.c`）：
+- 静态 IPv4（`net/net.c`）：
   ```
-  addr=192.168.7.1/24   gw=192.168.7.1（自己）   MAC=52:54:00:12:34:56
+  addr=192.168.7.1/24   gw=192.168.7.2（QEMU user-net 宿主）   MAC=52:54:00:12:34:56
   ```
 - 内核内建服务：
   | 端口 | 服务 | 备注 |
@@ -103,8 +103,8 @@ make PLATFORM=qemu-virt-aarch64 run-net \
 ssh root@192.168.7.1     # 同一 /24，无需 hostfwd
 ```
 
-tap 模式下宿主与 Avatar 同网段，`hostfwd` 不需要；但 Avatar 的默认网关仍是
-它自己（.1），访问其它网段需要在内核里补默认路由。
+tap 模式下宿主与 Avatar 同网段，`hostfwd` 不需要；但 Avatar 的默认网关是
+QEMU/宿主侧的 192.168.7.2，访问其它网段仍需在内核里补默认路由。
 
 ## 5. 交互式 SSH（PTY）
 

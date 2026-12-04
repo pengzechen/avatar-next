@@ -34,7 +34,6 @@ typedef struct netdev {
 } netdev_t;
 
 int netdev_register(netdev_t *dev);
-netdev_t *netdev_default(void);
 int netdev_send(const uint8_t *frame, size_t len);
 int netdev_recv(uint8_t *frame, size_t maxlen);
 

@@ -26,7 +26,7 @@ SMP=1 下同一镜像正常。
 
 ### 1. lwIP raw API 被多核并发调用
 
-`kernel/net/lwip_port/lwipopts.h` 是 `NO_SYS=1` + `SYS_LIGHTWEIGHT_PROT=0`，
+`net/lwip_port/lwipopts.h` 是 `NO_SYS=1` + `SYS_LIGHTWEIGHT_PROT=0`，
 lwIP 的 memp/pbuf 池、TCP PCB 链表、超时链表全是全局状态，**完全不是线程
 安全的**。但内核里有两类调用者：
 
@@ -121,7 +121,7 @@ make PLATFORM=qemu-virt-x86_64  SMP=4 kernel
 
 ## 五、改动文件
 
-- `include/net/net.h`、`kernel/net/net.c`：`net_core_lock/unlock`
+- `include/net/net.h`、`net/net.c`：`net_core_lock/unlock`
 - `kernel/linux/net/ksocket.c`：全局锁、`ksock_wait()`、EPIPE
 - `kernel/linux/syscall.c`：SIGCHLD 投递
 - `docs/NETWORK.md`：SMP=4 说明与残留限制

@@ -680,7 +680,7 @@ static void cvitek_eth_isr(void *frame, void *ctx)
 
     /*
        通知网络层有新帧。目前 netdev 层没有任何注册者, 所以这是一个空转发 ——
-       因为"中断唤醒阻塞的 net-poll 任务"这条路走不通(原因见 kernel/net/net.c
+       因为"中断唤醒阻塞的 net-poll 任务"这条路走不通(原因见 net/net.c
        的"收包唤醒链路(暂缓)"), net-poll 回到了协作式轮询, 不需要被唤醒。
        保留这个调用是为了给将来留一个明确的接入点：修好异常返回路径之后,
        在 netdev 层注册唤醒函数即可, 驱动这边不用再动。

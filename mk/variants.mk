@@ -150,7 +150,7 @@ CFLAGS += -DCONFIG_VMM=$(VMM)
 _VARIANT_SRC_TABLE := \
     guest_linux=$(KERNEL_DIR)/main.c \
     vmm_test=$(KERNEL_DIR)/main.c \
-    nginx_test=$(KERNEL_DIR)/net/net.c \
+    nginx_test=$(NET_DIR)/net.c \
     string_test=$(KERNEL_DIR)/main.c \
     task_test=$(KERNEL_DIR)/linux/syscall.c \
     rt_test=$(KERNEL_DIR)/main.c \

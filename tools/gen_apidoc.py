@@ -42,8 +42,8 @@ gen_apidoc.py — 从 C 源码注释生成 API 参考文档（类 rustdoc）
   - 输出是单页可搜索 HTML，交互接近 rustdoc，且能嵌入 CI/Artifact。
 
 扫描范围:
-  kernel driver fs lib boot platforms apps include tools
-  默认排除 kernel/net/lwip / build / imgs / docs / tests/ltp / apps/rknn-aarch64
+  kernel driver fs net lib boot platforms apps include tools
+  默认排除 net/lwip / build / imgs / docs / tests/ltp / apps/rknn-aarch64
 """
 
 from __future__ import annotations
@@ -63,6 +63,7 @@ DEFAULT_ROOTS = [
     "kernel",
     "driver",
     "fs",
+    "net",
     "lib",
     "boot",
     "platforms",
@@ -86,7 +87,8 @@ EXCLUDE_PREFIXES = (
     "tests/.artifacts/",
     "apps/rknn-aarch64/",  # 厂商 SDK 头文件，不属于本项目的 API
     "apps/dropbear-2024.86/",  # vendored Dropbear 构建树，不属于本项目 API
-    "kernel/net/lwip/",    # 上游 lwIP，保持原样；内部 API 不生成项目文档
+    "apps/nginx-",         # vendored nginx 源码树/产物（gitignore），不属于本项目 API
+    "net/lwip/",           # 上游 lwIP，保持原样；内部 API 不生成项目文档
     # 已收编为 first-party 但保持上游风格的文件系统核心：内部 API 不生成
     # 项目 API 文档；端口层（fs/ext4/port、fs/fat/port）仍会被扫描。
     "fs/ext4/lwext4/",

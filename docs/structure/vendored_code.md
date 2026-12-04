@@ -6,9 +6,9 @@ no `third_party/` directory anymore: everything needed for a clone lives under
 
 ## Directory rules
 
-- `kernel/net/lwip/`: upstream lwIP source only (`src/` + `COPYING`,
+- `net/lwip/`: upstream lwIP source only (`src/` + `COPYING`,
   BSD-3-Clause). It is unmodified; do not add Avatar-specific headers or glue here.
-- `kernel/net/lwip_port/`: Avatar port layer for lwIP (OS callbacks, config,
+- `net/lwip_port/`: Avatar port layer for lwIP (OS callbacks, config,
   arch glue).
 - `fs/ext4/lwext4/`, `fs/fat/fatfs/`: **first-party** filesystem implementations
   that started life upstream but are now maintained in this repository. Keep their
@@ -34,7 +34,7 @@ no `third_party/` directory anymore: everything needed for a clone lives under
 ## Packages
 
 - **lwIP** (BSD-3-Clause, unmodified upstream):
-  `kernel/net/lwip` with port code in `kernel/net/lwip_port`
+  `net/lwip` with port code in `net/lwip_port`
 - **lwext4** (BSD-3-Clause, forked and maintained first-party):
   `fs/ext4/lwext4` with port code in `fs/ext4/port`
 - **FatFs** (ChaN license, first-party): `fs/fat/fatfs` with port code in

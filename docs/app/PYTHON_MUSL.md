@@ -119,7 +119,7 @@ python3 -c 'import requests; r=requests.get("https://pypi.org", timeout=20); pri
   `not yet valid`，pip/requests 的 HTTPS 全挂；
 - 内核的 `getsockopt(SO_TYPE)` 返回真实 socket 类型（`ksocket.c`），
   Python `ssl` 才能把 TCP socket 包成 SSL；
-- 网卡默认网关改成 QEMU user-net 的宿主 `192.168.7.2`（`kernel/net/net.c`），
+- 网卡默认网关改成 QEMU user-net 的宿主 `192.168.7.2`（`net/net.c`），
   否则出站包没有下一跳。
 
 这样不需要在 guest 里跑 CPython 的交叉编译/bootstrapping，也不需要

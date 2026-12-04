@@ -5,8 +5,8 @@ LWEXT4_DIR      := $(FS_DIR)/ext4/lwext4
 LWEXT4_PORT_DIR := $(FS_DIR)/ext4/port
 
 # ─── §8a  内核网络栈：netdev + lwIP ─────────────────────────────────────────────
-LWIP_DIR      := $(KERNEL_DIR)/net/lwip
-LWIP_PORT_DIR := $(KERNEL_DIR)/net/lwip_port
+LWIP_DIR      := $(NET_DIR)/lwip
+LWIP_PORT_DIR := $(NET_DIR)/lwip_port
 
 
 LWIP_CORE_SRCS := $(LWIP_DIR)/src/core/init.c \
@@ -135,10 +135,10 @@ VENDOR_HEADERS := $(LWEXT4_DIR)/include/ext4.h \
                   $(LWIP_DIR)/src/include/lwip/init.h \
                   $(FATFS_DIR)/source/ff.h
 
-# 兼容旧命令：本仓库不使用 submodule（lwIP 在 kernel/net/lwip，
+# 兼容旧命令：本仓库不使用 submodule（lwIP 在 net/lwip，
 # lwext4/FatFs 在 fs/）。保留空目标只为别让旧脚本/旧文档报错。
 submodules:
-	@echo "No submodule fetch is needed: lwIP lives under kernel/net/lwip, lwext4/FatFs under fs/."
+	@echo "No submodule fetch is needed: lwIP lives under net/lwip, lwext4/FatFs under fs/."
 
 check-submodules:
 	@missing=""; \
@@ -148,7 +148,7 @@ check-submodules:
 	if [ -n "$$missing" ]; then \
 	    echo ""; \
 	    echo "════════════════════════════════════════════════════════════════"; \
-	    echo " Required sources are missing (lwIP is under kernel/net/lwip; lwext4/FatFs under fs/)."; \
+	    echo " Required sources are missing (lwIP is under net/lwip; lwext4/FatFs under fs/)."; \
 	    echo " The working tree is incomplete; please re-clone. Missing:"; \
 	    for h in $$missing; do echo "     $$h"; done; \
 	    echo ""; \

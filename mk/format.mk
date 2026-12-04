@@ -2,12 +2,12 @@
 
 # 代码格式化（配置见仓库根的 .clang-format）
 #
-# FORMAT_DIRS 只列本项目自己的源码树。kernel/net/lwip 是上游代码（lwIP），
+# FORMAT_DIRS 只列本项目自己的源码树。net/lwip 是上游代码（lwIP），
 # 人家有自己的风格；build/ 是产物。与 PLATFORM 无关。
 # fs/ext4/lwext4、fs/fat/fatfs 虽已收编为 first-party，但核心代码保持上游风格，
 # 不参与全量格式化（否则和上游 diff 完全失去可比性）；只格式化 port/ 和
 # 我们自己的补丁块。
-FORMAT_DIRS  := boot driver fs include kernel lib platforms apps tests
+FORMAT_DIRS  := boot driver fs include kernel lib net platforms apps tests
 # tests/ltp/src 是 `make env` 拉下来的 LTP 上游源码（约 5944 个 .c/.h），
 # tests/.artifacts 是跑测例生成的构建/运行目录，apps/rknn-aarch64/include
 # 是 RKNN 官方运行时头文件，fs/ext4/lwext4|fs/fat/fatfs 的核心源码保持上游风格 ——
@@ -15,7 +15,7 @@ FORMAT_DIRS  := boot driver fs include kernel lib platforms apps tests
 FORMAT_EXCLUDES := tests/ltp/src tests/.artifacts apps/rknn-aarch64/include \
                    apps/dropbear-2024.86 \
                    fs/ext4/lwext4/src fs/ext4/lwext4/include fs/fat/fatfs/source \
-                   kernel/net/lwip include/rbtree.h
+                   net/lwip include/rbtree.h
 FORMAT_PRUNE    := $(foreach d,$(FORMAT_EXCLUDES),-path '$(d)' -prune -o)
 FORMAT_SRCS     := $(shell find $(FORMAT_DIRS) $(FORMAT_PRUNE) \
     \( -name '*.c' -o -name '*.h' \) -print 2>/dev/null)
