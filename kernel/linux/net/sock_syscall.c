@@ -91,6 +91,24 @@ static int get_sock_idx(task_t *current, int fd)
     return vfs_socket_index(fd_obj_file(obj));
 }
 
+/*
+   syscall 路径（sendto/recvfrom/sendmsg/recvmsg）和 read/write 不一样：
+   它们不经过 vfs_file_ops，必须自己把 fd 的 O_NONBLOCK 翻译成
+   KSOCK_MSG_DONTWAIT。musl 的 DNS 解析器创建的是 SOCK_NONBLOCK 的 UDP
+   socket；漏掉这一步时，SERVFAIL 重发后的 recvmsg 会阻塞在 ksock 里，
+   getaddrinfo() 永远不返回（python -m http.server 的 getfqdn 就卡在这）。
+*/
+static int sock_nonblock_flag(task_t *current, int fd)
+{
+    fd_obj_t *obj = task_get_fd(current, fd);
+    if (!obj)
+        return 0;
+    vfs_file_t *vf = fd_obj_file(obj);
+    if (!vf)
+        return 0;
+    return (vf->flags & O_NONBLOCK) ? KSOCK_MSG_DONTWAIT : 0;
+}
+
 void bind_handler(uint64_t regs[6], task_t *current)
 {
     int fd = (int)regs[0];
@@ -224,6 +242,7 @@ void sendto_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EBADF;
         return;
     }
+    flags |= sock_nonblock_flag(current, fd);
 
     int rc;
     if (dest) {
@@ -248,6 +267,7 @@ void recvfrom_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EBADF;
         return;
     }
+    flags |= sock_nonblock_flag(current, fd);
 
     int rc;
     if (src) {
@@ -489,6 +509,7 @@ void sendmsg_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EBADF;
         return;
     }
+    flags |= sock_nonblock_flag(current, fd);
 
     if (mh.msg_name && mh.msg_namelen >= sizeof(struct kernel_sockaddr_in)) {
         struct kernel_sockaddr_in dest;
@@ -545,6 +566,7 @@ void recvmsg_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EBADF;
         return;
     }
+    flags |= sock_nonblock_flag(current, fd);
 
     uint32_t src = 0;
     uint16_t sport = 0;

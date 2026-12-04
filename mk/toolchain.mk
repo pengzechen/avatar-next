@@ -119,7 +119,7 @@ endif
 # ⚠️ hostfwd 的 guest 地址必须显式写 192.168.7.1：写成空（`-:22`）会转发到
 # slirp 自己 DHCP 分配的地址（默认 .15），而 Avatar 并不跑 DHCP client，
 # 结果就是「端口 nc 得通、SSH 一握手就断」。
-QEMU_NET_FLAGS ?= -netdev user,id=net0,net=192.168.7.0/24,host=192.168.7.2,hostfwd=tcp:127.0.0.1:$(NET_SSH_PORT)-192.168.7.1:22 -device virtio-net-device,netdev=net0,mac=52:54:00:12:34:56
+QEMU_NET_FLAGS ?= -netdev user,id=net0,net=192.168.7.0/24,host=192.168.7.2,hostfwd=tcp:127.0.0.1:$(NET_SSH_PORT)-192.168.7.1:22,hostfwd=tcp:127.0.0.1:$(NET_HTTP_PORT)-192.168.7.1:8000 -device virtio-net-device,netdev=net0,mac=52:54:00:12:34:56
 
 # ⚠️ 必须加在架构块之后、§8 (`LWEXT4_CFLAGS := $(CFLAGS)`) 之前：
 #   - 架构块里是 `CFLAGS := ...`，会覆盖掉更早 append 的内容；

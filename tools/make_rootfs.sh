@@ -41,6 +41,13 @@ mkdir -p "$ROOTFS_STAGE$FAT_MOUNT_POINT"
 mkdir -p "$ROOTFS_STAGE/root" "$ROOTFS_STAGE/tmp" "$ROOTFS_STAGE/etc" \
          "$ROOTFS_STAGE/var/log"
 
+# 本地回环/主机名。musl 的 socket.getfqdn()/gethostbyaddr() 会查这里；
+# 没有条目时单标签主机名会走 DNS（SERVFAIL），python -m http.server 在
+# HTTPServer.server_bind() 里就会卡住 5 秒以上。
+cat > "$ROOTFS_STAGE/etc/hosts" <<'HOSTS'
+127.0.0.1 localhost avatar
+HOSTS
+
 # 安装 busybox
 if [ -f "apps/busybox-$ARCH" ]; then
     cp "apps/busybox-$ARCH" "$ROOTFS_STAGE/busybox"

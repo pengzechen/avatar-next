@@ -48,6 +48,8 @@
 #define KSOCK_IPPROTO_IP      0
 #define KSOCK_IP_TTL          2
 #define KSOCK_ICMP_ECHO_REPLY 0
+#define KSOCK_SOL_SOCKET      1
+#define KSOCK_SO_REUSEADDR    2
 
 /* ── socket pool ─────────────────────────────────────────────── */
 
@@ -1018,9 +1020,20 @@ int ksock_close(int si)
 
     if (sk->proto == KSOCK_TCP && sk->tcp_pcb) {
         tcp_arg(sk->tcp_pcb, NULL);
-        tcp_recv(sk->tcp_pcb, NULL);
-        tcp_err(sk->tcp_pcb, NULL);
-        tcp_sent(sk->tcp_pcb, NULL);
+
+        /*
+           LISTEN pcb 上不能调 tcp_recv/tcp_err/tcp_sent：lwIP 这三个函数都有
+           LWIP_ASSERT(pcb->state != LISTEN)，而 cc.h 里 LWIP_PLATFORM_ASSERT
+           是 `do {} while (1)` —— 在持有 net_core_lock 的情况下死循环，整机网络
+           立刻停摆。python -m http.server 退出时 close(listen_fd) 就会走到这里。
+        */
+        if (sk->tcp_pcb->state == LISTEN) {
+            tcp_accept(sk->tcp_pcb, NULL);
+        } else {
+            tcp_recv(sk->tcp_pcb, NULL);
+            tcp_err(sk->tcp_pcb, NULL);
+            tcp_sent(sk->tcp_pcb, NULL);
+        }
         tcp_close(sk->tcp_pcb);
     } else if (sk->proto == KSOCK_UDP && sk->udp_pcb) {
         udp_remove(sk->udp_pcb);
@@ -1100,6 +1113,33 @@ int ksock_setsockopt(int si, int level, int optname, const void *optval, uint32_
                 tcp_nagle_enable(sk->tcp_pcb);
         }
         KLOG_SYSCALL("[ksock] TCP_NODELAY si=%d enabled=%d\n", si, enabled != 0);
+        ret = 0;
+        goto out;
+    }
+
+    /*
+       SO_REUSEADDR 必须真的落到 lwIP 的 pcb 上：python -m http.server 关闭后，
+       已完成的连接会留在 TIME_WAIT，tcp_bind 只放行"新旧 pcb 都设了
+       SOF_REUSEADDR"的绑定，否则立刻重启就是 EADDRINUSE。
+    */
+    if (level == KSOCK_SOL_SOCKET && optname == KSOCK_SO_REUSEADDR) {
+        if (!optval || optlen < sizeof(int)) {
+            ret = -22; /* EINVAL */
+            goto out;
+        }
+        int on = *(const int *)optval;
+        if (sk->tcp_pcb) {
+            if (on)
+                ip_set_option(sk->tcp_pcb, SOF_REUSEADDR);
+            else
+                ip_reset_option(sk->tcp_pcb, SOF_REUSEADDR);
+        }
+        if (sk->udp_pcb) {
+            if (on)
+                ip_set_option(sk->udp_pcb, SOF_REUSEADDR);
+            else
+                ip_reset_option(sk->udp_pcb, SOF_REUSEADDR);
+        }
         ret = 0;
         goto out;
     }

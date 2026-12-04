@@ -66,9 +66,15 @@ SMP=4 下修过的几个丢唤醒/丢 SIGCHLD 问题见
 
 ```
 -netdev user,id=net0,net=192.168.7.0/24,host=192.168.7.2,\
-hostfwd=tcp:127.0.0.1:$(NET_SSH_PORT)-192.168.7.1:22
+hostfwd=tcp:127.0.0.1:$(NET_SSH_PORT)-192.168.7.1:22,\
+hostfwd=tcp:127.0.0.1:$(NET_HTTP_PORT)-192.168.7.1:8000
 -device virtio-net-device,netdev=net0,mac=52:54:00:12:34:56
 ```
+
+- `NET_SSH_PORT`：aarch64 2222 / riscv64 2223 / x86_64 2224；
+- `NET_HTTP_PORT`：aarch64 18001 / riscv64 18002 / x86_64 18000。
+  它把 guest 的 8000 转到宿主，`python3 -m http.server 8000` 后直接访问
+  `http://127.0.0.1:18000/`（x86_64）。可用 `NET_HTTP_PORT=` 覆盖。
 
 - slirp 的虚拟网段与 Avatar 同为 `192.168.7.0/24`，宿主是 `192.168.7.2`；
 - `hostfwd` 的 guest 地址必须**显式**写 `192.168.7.1`。写成 `-:22` 会落到

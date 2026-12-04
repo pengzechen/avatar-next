@@ -145,14 +145,20 @@ endif
 
 # QEMU user-net 的 SSH hostfwd 端口。三个架构同时跑时错开，避免抢同一个
 # 127.0.0.1 端口；命令行可用 NET_SSH_PORT= 覆盖。
+# QEMU user-net 的 HTTP hostfwd 端口（guest 8000 → 宿主 127.0.0.1）。
+# 默认给 python -m http.server 用；三架构同样错开。可用 NET_HTTP_PORT= 覆盖。
 ifeq ($(ARCH),aarch64)
 NET_SSH_PORT ?= 2222
+NET_HTTP_PORT ?= 18001
 else ifeq ($(ARCH),riscv64)
 NET_SSH_PORT ?= 2223
+NET_HTTP_PORT ?= 18002
 else ifeq ($(ARCH),x86_64)
 NET_SSH_PORT ?= 2224
+NET_HTTP_PORT ?= 18000
 else
 NET_SSH_PORT ?= 2222
+NET_HTTP_PORT ?= 18000
 endif
 
 PLATFORM_MK  := $(BUILD_DIR)/platform.mk

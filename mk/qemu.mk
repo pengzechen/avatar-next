@@ -17,6 +17,7 @@ ifeq ($(origin QEMU_NET_FLAGS),command line)
 	@echo "  (custom QEMU_NET_FLAGS: SSH hostfwd 由你自行配置)"
 else
 	@echo "  SSH: ssh -p $(NET_SSH_PORT) root@127.0.0.1   # root 空密码，sshd 由 /etc/rcS 自动启动"
+	@echo "  HTTP: http://127.0.0.1:$(NET_HTTP_PORT)/   # guest 里 python3 -m http.server 8000"
 endif
 	@# guest ping 外网需要 QEMU(slirp) 能创建 ICMP socket；不满足时明确提示，
 	@# 否则现象是「ping 192.168.7.2 通、ping baidu 超时」，很容易误判成内核没实现。
