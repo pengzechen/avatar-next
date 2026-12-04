@@ -454,10 +454,13 @@ void task_send_signal(task_t *t, int sig)
     t->pending_sigs |= (1ULL << (sig - 1));
 
     /*
-       nanosleep 的睡眠点在 task_block() 里，只有信号能让它提前醒。
-       默认动作通常是终止，不唤醒就永远看不到这个信号。
+       睡眠点（nanosleep / socket 阻塞 / 管道）都在 task_block()/sched_schedule
+       里，只有信号能让它们提前醒。默认动作通常是终止，不唤醒就永远看不到
+       这个信号 —— 典型现象是 Ctrl+C 停不掉阻塞在 recvfrom 的 ping。
+       只醒"会被真正投递"的信号（SIG_IGN/SIGCHLD 等不算），与
+       task_signal_pending_effective() 的判据保持一致。
     */
-    if (t->sleep_expire_ns != 0 && t->state == TASK_BLOCKED)
+    if (t->state == TASK_BLOCKED && (t->sleep_expire_ns != 0 || task_signal_pending_effective(t)))
         task_unblock(t);
 }
 

@@ -27,6 +27,7 @@
 #include "linux/io/epoll.h"
 #include "task/sched.h"
 #include "task/task.h"
+#include "linux/signal.h"
 #include "net/net.h"
 #include "klog.h"
 #include "string.h"
@@ -144,20 +145,32 @@ static void ksock_unblock(ksock_t *sk)
    sched_unblock() 一定能看到 BLOCKED/on_cpu 并补 wake_pending。
    这一点是旧代码丢唤醒的根因：旧顺序正好相反。
 */
-static void ksock_wait(ksock_t *sk)
+static bool ksock_wait(ksock_t *sk)
 {
     task_t *cur = task_current();
     if (!cur)
-        return;
+        return false;
 
     cur->state = TASK_BLOCKED;
     sk->blocked_task = cur;
+
+    /*
+       信号（Ctrl+C 的 SIGINT、busybox ping 每秒重发用的 SIGALRM）必须能把
+       阻塞的 recv/send/accept 打断成 EINTR。task_send_signal() 只在看到
+       state==TASK_BLOCKED 时才唤醒；如果信号正好落在“置 BLOCKED 之前”，
+       它不会醒我们。这里补一次 self-unblock（on_cpu 时只会置 wake_pending），
+       然后照常走 sched_schedule 让状态收敛，不要手改 state —— 那会和并发
+       唤醒留下的 wake_pending 打架。
+    */
+    if (task_signal_pending_effective(cur))
+        task_unblock(cur);
 
     net_core_unlock();
     sched_schedule();
     net_core_lock();
 
     sk->blocked_task = NULL;
+    return task_signal_pending_effective(cur);
 }
 
 static void ksock_notify_epoll(int si, uint32_t events)
@@ -587,7 +600,10 @@ int ksock_accept(int si, uint32_t *out_addr, uint16_t *out_port, int flags)
             ret = -11; /* EAGAIN */
             goto out;
         }
-        ksock_wait(sk);
+        if (ksock_wait(sk)) {
+            ret = -4; /* EINTR */
+            goto out;
+        }
     }
 
     int new_si = sk->accept_queue[sk->accept_head];
@@ -639,8 +655,12 @@ int ksock_connect(int si, uint32_t addr, uint16_t port)
             goto out;
         }
 
-        while (sk->state == KSOCK_CONNECTING && !sk->last_err)
-            ksock_wait(sk);
+        while (sk->state == KSOCK_CONNECTING && !sk->last_err) {
+            if (ksock_wait(sk)) {
+                ret = -4; /* EINTR */
+                goto out;
+            }
+        }
 
         ret = sk->last_err ? sk->last_err : 0;
     } else if (sk->proto == KSOCK_RAW) {
@@ -709,7 +729,10 @@ static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
                     ret = sent > 0 ? (int)sent : -11; /* EAGAIN */
                     goto out;
                 }
-                ksock_wait(sk);
+                if (ksock_wait(sk)) {
+                    ret = sent > 0 ? (int)sent : -4; /* EINTR */
+                    goto out;
+                }
                 continue;
             }
 
@@ -770,7 +793,10 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
                 ret = -11; /* EAGAIN */
                 goto out;
             }
-            ksock_wait(sk);
+            if (ksock_wait(sk)) {
+                ret = -4; /* EINTR */
+                goto out;
+            }
         }
 
         uint16_t avail = sk->recv_head->tot_len - sk->recv_offset;
@@ -897,7 +923,10 @@ static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint3
                 ret = -11; /* EAGAIN */
                 goto out;
             }
-            ksock_wait(sk);
+            if (ksock_wait(sk)) {
+                ret = -4; /* EINTR */
+                goto out;
+            }
         }
 
         struct pbuf *p = sk->raw_q[sk->raw_q_head];
@@ -927,7 +956,10 @@ static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint3
             ret = -11; /* EAGAIN */
             goto out;
         }
-        ksock_wait(sk);
+        if (ksock_wait(sk)) {
+            ret = -4; /* EINTR */
+            goto out;
+        }
     }
 
     struct pbuf *p = sk->recv_head;

@@ -1675,7 +1675,7 @@ void nanosleep_handler(uint64_t regs[6])
 
 ## kernel/linux/core/signal.c — 内核信号子系统(投递 + 三个 syscall 处理器)
 
-`kernel/linux/core/signal.c` · 12 个函数 · 10 个有说明 · 525 行
+`kernel/linux/core/signal.c` · 12 个函数 · 10 个有说明 · 528 行
 
 从 kernel/linux/syscall.c 抽出。包含：
 - deliver_pending_signals(): syscall 返回用户态前选取并投递一个信号
@@ -2020,14 +2020,17 @@ void task_send_signal(task_t *t, int sig)
 
 **第 456 行**
 
-> nanosleep 的睡眠点在 task_block() 里，只有信号能让它提前醒。
-> 默认动作通常是终止，不唤醒就永远看不到这个信号。
+> 睡眠点（nanosleep / socket 阻塞 / 管道）都在 task_block()/sched_schedule
+> 里，只有信号能让它们提前醒。默认动作通常是终止，不唤醒就永远看不到
+> 这个信号 —— 典型现象是 Ctrl+C 停不掉阻塞在 recvfrom 的 ping。
+> 只醒&quot;会被真正投递&quot;的信号（SIG_IGN/SIGCHLD 等不算），与
+> task_signal_pending_effective() 的判据保持一致。
 
 </details>
 
 **位置**：`kernel/linux/core/signal.c:450`
 
-<a id="fn-kernel-linux-core-signal.c-471"></a>
+<a id="fn-kernel-linux-core-signal.c-474"></a>
 
 ### `task_signal_pending_effective`
 
@@ -2044,15 +2047,15 @@ SIG_IGN、以及 SIG_DFL 本身就是忽略的几个信号(SIGCHLD 等)不算。
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 478 行（行尾）**
+**第 481 行（行尾）**
 
 > 最低置位
 
 </details>
 
-**位置**：`kernel/linux/core/signal.c:471`
+**位置**：`kernel/linux/core/signal.c:474`
 
-<a id="fn-kernel-linux-core-signal.c-512"></a>
+<a id="fn-kernel-linux-core-signal.c-515"></a>
 
 ### `task_send_signal_to_pgid`
 
@@ -2062,7 +2065,7 @@ int task_send_signal_to_pgid(uint32_t pgid, int sig)
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/core/signal.c:512`
+**位置**：`kernel/linux/core/signal.c:515`
 
 <a id="mod-kernel-linux-core-signal_struct.c"></a>
 
@@ -5499,7 +5502,7 @@ void getrandom_handler(uint64_t regs[6])
 
 ## kernel/linux/net/ksocket.c — kernel socket layer over lwIP raw API
 
-`kernel/linux/net/ksocket.c` · 34 个函数 · 30 个有说明 · 1216 行
+`kernel/linux/net/ksocket.c` · 34 个函数 · 30 个有说明 · 1248 行
 
 Provides blocking socket semantics.
 
@@ -5516,7 +5519,7 @@ net_core_unlock()，sched_schedule() 醒来后再拿回来。
 sched_unblock 看到 state 还不是 BLOCKED 就直接返回，唤醒丢失，
 任务永久睡死。SMP=4 下 SSH 卡在 EXT_INFO 之后就是这个。
 
-<a id="fn-kernel-linux-net-ksocket.c-105"></a>
+<a id="fn-kernel-linux-net-ksocket.c-106"></a>
 
 ### `ksock_ref`
 
@@ -5528,9 +5531,9 @@ void ksock_ref(int si)
 
 校验索引与状态后增加套接字引用计数。
 
-**位置**：`kernel/linux/net/ksocket.c:105`
+**位置**：`kernel/linux/net/ksocket.c:106`
 
-<a id="fn-kernel-linux-net-ksocket.c-111"></a>
+<a id="fn-kernel-linux-net-ksocket.c-112"></a>
 
 ### `ksock_alloc`
 
@@ -5542,9 +5545,9 @@ static int ksock_alloc(void)
 
 线性扫描套接字池，返回空闲槽索引，无空闲返回 -1。
 
-**位置**：`kernel/linux/net/ksocket.c:111`
+**位置**：`kernel/linux/net/ksocket.c:112`
 
-<a id="fn-kernel-linux-net-ksocket.c-120"></a>
+<a id="fn-kernel-linux-net-ksocket.c-121"></a>
 
 ### `ksock_get`
 
@@ -5556,9 +5559,9 @@ static ksock_t *ksock_get(int si)
 
 校验索引且非空闲状态，返回套接字指针，否则返回 NULL。
 
-**位置**：`kernel/linux/net/ksocket.c:120`
+**位置**：`kernel/linux/net/ksocket.c:121`
 
-<a id="fn-kernel-linux-net-ksocket.c-129"></a>
+<a id="fn-kernel-linux-net-ksocket.c-130"></a>
 
 ### `ksock_unblock`
 
@@ -5573,20 +5576,20 @@ static void ksock_unblock(ksock_t *sk)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 131 行**
+**第 132 行**
 
 > 调用者必须持有 net_core_lock()：回调都在 net_poll 里跑。
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:129`
+**位置**：`kernel/linux/net/ksocket.c:130`
 
-<a id="fn-kernel-linux-net-ksocket.c-147"></a>
+<a id="fn-kernel-linux-net-ksocket.c-148"></a>
 
 ### `ksock_wait`
 
 ```c
-static void ksock_wait(ksock_t *sk)
+static bool ksock_wait(ksock_t *sk)
 ```
 
 ksock_wait - 在 ksock 条件上睡眠（调用者持有 net_core_lock）
@@ -5596,9 +5599,23 @@ ksock_wait - 在 ksock 条件上睡眠（调用者持有 net_core_lock）
 sched_unblock() 一定能看到 BLOCKED/on_cpu 并补 wake_pending。
 这一点是旧代码丢唤醒的根因：旧顺序正好相反。
 
-**位置**：`kernel/linux/net/ksocket.c:147`
+<details>
+<summary>函数内备注（1 条）</summary>
 
-<a id="fn-kernel-linux-net-ksocket.c-163"></a>
+**第 157 行**
+
+> 信号（Ctrl+C 的 SIGINT、busybox ping 每秒重发用的 SIGALRM）必须能把
+> 阻塞的 recv/send/accept 打断成 EINTR。task_send_signal() 只在看到
+> state==TASK_BLOCKED 时才唤醒；如果信号正好落在“置 BLOCKED 之前”，
+> 它不会醒我们。这里补一次 self-unblock（on_cpu 时只会置 wake_pending），
+> 然后照常走 sched_schedule 让状态收敛，不要手改 state —— 那会和并发
+> 唤醒留下的 wake_pending 打架。
+
+</details>
+
+**位置**：`kernel/linux/net/ksocket.c:148`
+
+<a id="fn-kernel-linux-net-ksocket.c-176"></a>
 
 ### `ksock_notify_epoll`
 
@@ -5610,9 +5627,9 @@ static void ksock_notify_epoll(int si, uint32_t events)
 
 遍历 fd 池，对匹配该套接字的文件通知 epoll 等待者事件。
 
-**位置**：`kernel/linux/net/ksocket.c:163`
+**位置**：`kernel/linux/net/ksocket.c:176`
 
-<a id="fn-kernel-linux-net-ksocket.c-187"></a>
+<a id="fn-kernel-linux-net-ksocket.c-200"></a>
 
 ### `ksock_tcp_recv_cb`
 
@@ -5627,15 +5644,15 @@ static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, 
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 197 行（行尾）**
+**第 210 行（行尾）**
 
 > EIO
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:187`
+**位置**：`kernel/linux/net/ksocket.c:200`
 
-<a id="fn-kernel-linux-net-ksocket.c-232"></a>
+<a id="fn-kernel-linux-net-ksocket.c-245"></a>
 
 ### `ksock_tcp_accept_cb`
 
@@ -5647,9 +5664,9 @@ static err_t ksock_tcp_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
 
 队列或槽位不足时 abort 新连接，否则初始化新套接字、设回调并入 accept 队列后唤醒。
 
-**位置**：`kernel/linux/net/ksocket.c:232`
+**位置**：`kernel/linux/net/ksocket.c:245`
 
-<a id="fn-kernel-linux-net-ksocket.c-273"></a>
+<a id="fn-kernel-linux-net-ksocket.c-286"></a>
 
 ### `ksock_tcp_connected_cb`
 
@@ -5664,15 +5681,15 @@ static err_t ksock_tcp_connected_cb(void *arg, struct tcp_pcb *tpcb, err_t err)
 <details>
 <summary>函数内备注（1 条）</summary>
 
-**第 285 行（行尾）**
+**第 298 行（行尾）**
 
 > ECONNREFUSED
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:273`
+**位置**：`kernel/linux/net/ksocket.c:286`
 
-<a id="fn-kernel-linux-net-ksocket.c-292"></a>
+<a id="fn-kernel-linux-net-ksocket.c-305"></a>
 
 ### `ksock_tcp_err_cb`
 
@@ -5687,23 +5704,23 @@ static void ksock_tcp_err_cb(void *arg, err_t err)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 302 行（行尾）**
+**第 315 行（行尾）**
 
 > ECONNRESET
 
-**第 305 行（行尾）**
+**第 318 行（行尾）**
 
 > ECONNABORTED
 
-**第 308 行（行尾）**
+**第 321 行（行尾）**
 
 > EIO
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:292`
+**位置**：`kernel/linux/net/ksocket.c:305`
 
-<a id="fn-kernel-linux-net-ksocket.c-315"></a>
+<a id="fn-kernel-linux-net-ksocket.c-328"></a>
 
 ### `ksock_tcp_sent_cb`
 
@@ -5715,9 +5732,9 @@ static err_t ksock_tcp_sent_cb(void *arg, struct tcp_pcb *tpcb, u16_t len)
 
 发送完成后唤醒阻塞任务并通知 EPOLLOUT，返回 ERR_OK。
 
-**位置**：`kernel/linux/net/ksocket.c:315`
+**位置**：`kernel/linux/net/ksocket.c:328`
 
-<a id="fn-kernel-linux-net-ksocket.c-329"></a>
+<a id="fn-kernel-linux-net-ksocket.c-342"></a>
 
 ### `ksock_udp_recv_cb`
 
@@ -5729,9 +5746,9 @@ static void ksock_udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p, co
 
 队列未满时记录来源地址端口，把 pbuf 链入接收队列，唤醒等待者并通知 EPOLLIN。
 
-**位置**：`kernel/linux/net/ksocket.c:329`
+**位置**：`kernel/linux/net/ksocket.c:342`
 
-<a id="fn-kernel-linux-net-ksocket.c-364"></a>
+<a id="fn-kernel-linux-net-ksocket.c-377"></a>
 
 ### `ksock_raw_recv_cb`
 
@@ -5746,27 +5763,27 @@ ping。raw_input 在 ip4_input 剥 IP 头之前调用，所以 p->payload 指向
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 381 行（行尾）**
+**第 394 行（行尾）**
 
 > echo request / ICMP 错误留给 lwIP
 
-**第 384 行（行尾）**
+**第 397 行（行尾）**
 
 > 队列满：不吃，lwIP 会丢掉
 
-**第 386 行**
+**第 399 行**
 
 > 拍平：raw 包本身可能是链，队列按&quot;一包一个 pbuf&quot;管理
 
-**第 400 行（行尾）**
+**第 413 行（行尾）**
 
 > 吃掉：raw recv 返回 1 时由回调负责释放
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:364`
+**位置**：`kernel/linux/net/ksocket.c:377`
 
-<a id="fn-kernel-linux-net-ksocket.c-408"></a>
+<a id="fn-kernel-linux-net-ksocket.c-421"></a>
 
 ### `ksock_create`
 
@@ -5781,48 +5798,48 @@ int ksock_create(int domain, int type, int protocol)
 <details>
 <summary>函数内备注（9 条）</summary>
 
-**第 412 行（行尾）**
+**第 425 行（行尾）**
 
 > AF_INET
 
-**第 413 行（行尾）**
+**第 426 行（行尾）**
 
 > EAFNOSUPPORT
 
-**第 419 行（行尾）**
+**第 432 行（行尾）**
 
 > EMFILE
 
-**第 428 行（行尾）**
+**第 441 行（行尾）**
 
 > SOCK_STREAM
 
-**第 433 行（行尾）**
+**第 446 行（行尾）**
 
 > ENOBUFS
 
-**第 440 行（行尾）**
+**第 453 行（行尾）**
 
 > SOCK_DGRAM
 
-**第 450 行**
+**第 463 行**
 
 > raw socket：目前只支持 ICMP（ping 用）。限定协议也避免 SOCK_RAW +
 > IPPROTO_TCP/UDP 绕过 tcp/udp 的 pcb 管理。
 
-**第 455 行（行尾）**
+**第 468 行（行尾）**
 
 > EPROTONOSUPPORT
 
-**第 467 行（行尾）**
+**第 480 行（行尾）**
 
 > ENOTSUP
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:408`
+**位置**：`kernel/linux/net/ksocket.c:421`
 
-<a id="fn-kernel-linux-net-ksocket.c-479"></a>
+<a id="fn-kernel-linux-net-ksocket.c-492"></a>
 
 ### `ksock_bind`
 
@@ -5837,23 +5854,23 @@ int ksock_bind(int si, uint32_t addr, uint16_t port)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 487 行（行尾）**
+**第 500 行（行尾）**
 
 > EBADF
 
-**第 504 行（行尾）**
+**第 517 行（行尾）**
 
 > EADDRINUSE
 
-**第 509 行（行尾）**
+**第 522 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:479`
+**位置**：`kernel/linux/net/ksocket.c:492`
 
-<a id="fn-kernel-linux-net-ksocket.c-522"></a>
+<a id="fn-kernel-linux-net-ksocket.c-535"></a>
 
 ### `ksock_listen`
 
@@ -5868,27 +5885,27 @@ int ksock_listen(int si, int backlog)
 <details>
 <summary>函数内备注（4 条）</summary>
 
-**第 537 行（行尾）**
+**第 550 行（行尾）**
 
 > EINVAL
 
-**第 550 行（行尾）**
+**第 563 行（行尾）**
 
 > EADDRINUSE
 
-**第 552 行（行尾）**
+**第 565 行（行尾）**
 
 > ENOBUFS
 
-**第 554 行（行尾）**
+**第 567 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:522`
+**位置**：`kernel/linux/net/ksocket.c:535`
 
-<a id="fn-kernel-linux-net-ksocket.c-568"></a>
+<a id="fn-kernel-linux-net-ksocket.c-581"></a>
 
 ### `ksock_accept`
 
@@ -5901,17 +5918,21 @@ int ksock_accept(int si, uint32_t *out_addr, uint16_t *out_port, int flags)
 队列空时按非阻塞返回 EAGAIN 或阻塞等待，取出新套接字、回填对端地址端口后返回其索引。
 
 <details>
-<summary>函数内备注（1 条）</summary>
+<summary>函数内备注（2 条）</summary>
 
-**第 587 行（行尾）**
+**第 600 行（行尾）**
 
 > EAGAIN
 
+**第 604 行（行尾）**
+
+> EINTR
+
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:568`
+**位置**：`kernel/linux/net/ksocket.c:581`
 
-<a id="fn-kernel-linux-net-ksocket.c-620"></a>
+<a id="fn-kernel-linux-net-ksocket.c-636"></a>
 
 ### `ksock_connect`
 
@@ -5924,17 +5945,21 @@ int ksock_connect(int si, uint32_t addr, uint16_t port)
 TCP 发起连接并阻塞等待回调唤醒，失败返回错误码；UDP 仅设置对端并标记已连接。
 
 <details>
-<summary>函数内备注（1 条）</summary>
+<summary>函数内备注（2 条）</summary>
 
-**第 638 行（行尾）**
+**第 654 行（行尾）**
 
 > ENETUNREACH
 
+**第 660 行（行尾）**
+
+> EINTR
+
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:620`
+**位置**：`kernel/linux/net/ksocket.c:636`
 
-<a id="fn-kernel-linux-net-ksocket.c-669"></a>
+<a id="fn-kernel-linux-net-ksocket.c-689"></a>
 
 ### `ksock_send_locked`
 
@@ -5945,36 +5970,40 @@ static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（5 条）</summary>
+<summary>函数内备注（6 条）</summary>
 
-**第 681 行（行尾）**
+**第 701 行（行尾）**
 
 > ENOTCONN
 
-**第 698 行**
+**第 718 行**
 
 > 对端已经关闭（FIN/RST 都算）：继续等发送窗口只会永久睡死。
 > dropbear 的 pre-auth 子进程正是在这里给一个已经断开的连接
 > 写 banner，然后永远卡住 —— 每个这样的僵尸子进程占一个
 > TASK_MAX 槽 + 一个 ksock/fd，几十次重连后 SSH 就进不来了。
 
-**第 705 行（行尾）**
+**第 725 行（行尾）**
 
 > EPIPE
 
-**第 709 行（行尾）**
+**第 729 行（行尾）**
 
 > EAGAIN
 
-**第 729 行（行尾）**
+**第 733 行（行尾）**
+
+> EINTR
+
+**第 752 行（行尾）**
 
 > ENOTCONN
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:669`
+**位置**：`kernel/linux/net/ksocket.c:689`
 
-<a id="fn-kernel-linux-net-ksocket.c-741"></a>
+<a id="fn-kernel-linux-net-ksocket.c-764"></a>
 
 ### `ksock_send`
 
@@ -5986,9 +6015,9 @@ int ksock_send(int si, const void *buf, size_t len, int flags)
 
 TCP 在发送缓冲剩余空间内循环 tcp_write 并 output，空间不足时非阻塞 EAGAIN 或阻塞；UDP 转 sendto。
 
-**位置**：`kernel/linux/net/ksocket.c:741`
+**位置**：`kernel/linux/net/ksocket.c:764`
 
-<a id="fn-kernel-linux-net-ksocket.c-749"></a>
+<a id="fn-kernel-linux-net-ksocket.c-772"></a>
 
 ### `ksock_recv_locked`
 
@@ -5999,21 +6028,25 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（2 条）</summary>
+<summary>函数内备注（3 条）</summary>
 
-**第 770 行（行尾）**
+**第 793 行（行尾）**
 
 > EAGAIN
 
-**第 781 行**
+**第 797 行（行尾）**
+
+> EINTR
+
+**第 807 行**
 
 > DEBUG: 显示读取的字节 (仅对1字节读取打印前32次)
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:749`
+**位置**：`kernel/linux/net/ksocket.c:772`
 
-<a id="fn-kernel-linux-net-ksocket.c-811"></a>
+<a id="fn-kernel-linux-net-ksocket.c-837"></a>
 
 ### `ksock_recv`
 
@@ -6025,9 +6058,9 @@ int ksock_recv(int si, void *buf, size_t len, int flags)
 
 TCP 无数据时按 EOF、错误、非阻塞、阻塞分别处理，用 pbuf 拷贝数据并推进偏移，读尽释放；UDP 转 recvfrom。
 
-**位置**：`kernel/linux/net/ksocket.c:811`
+**位置**：`kernel/linux/net/ksocket.c:837`
 
-<a id="fn-kernel-linux-net-ksocket.c-819"></a>
+<a id="fn-kernel-linux-net-ksocket.c-845"></a>
 
 ### `ksock_sendto_locked`
 
@@ -6037,9 +6070,9 @@ static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, u
 
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
-**位置**：`kernel/linux/net/ksocket.c:819`
+**位置**：`kernel/linux/net/ksocket.c:845`
 
-<a id="fn-kernel-linux-net-ksocket.c-871"></a>
+<a id="fn-kernel-linux-net-ksocket.c-897"></a>
 
 ### `ksock_sendto`
 
@@ -6051,9 +6084,9 @@ int ksock_sendto(int si, const void *buf, size_t len, int flags, uint32_t addr, 
 
 TCP 转 send，UDP 分配 pbuf 拷贝数据后 udp_sendto，成功返回长度，失败返回 -ENOBUFS。
 
-**位置**：`kernel/linux/net/ksocket.c:871`
+**位置**：`kernel/linux/net/ksocket.c:897`
 
-<a id="fn-kernel-linux-net-ksocket.c-879"></a>
+<a id="fn-kernel-linux-net-ksocket.c-905"></a>
 
 ### `ksock_recvfrom_locked`
 
@@ -6064,21 +6097,29 @@ static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint3
 > ⚠️ 尚无文档注释。请按 [注释规范](README.md) 在函数上方补充。
 
 <details>
-<summary>函数内备注（2 条）</summary>
+<summary>函数内备注（4 条）</summary>
 
-**第 897 行（行尾）**
+**第 923 行（行尾）**
 
 > EAGAIN
 
 **第 927 行（行尾）**
 
+> EINTR
+
+**第 956 行（行尾）**
+
 > EAGAIN
+
+**第 960 行（行尾）**
+
+> EINTR
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:879`
+**位置**：`kernel/linux/net/ksocket.c:905`
 
-<a id="fn-kernel-linux-net-ksocket.c-954"></a>
+<a id="fn-kernel-linux-net-ksocket.c-986"></a>
 
 ### `ksock_recvfrom`
 
@@ -6090,9 +6131,9 @@ int ksock_recvfrom(int si, void *buf, size_t len, int flags, uint32_t *out_addr,
 
 TCP 转 recv，UDP 无数据时阻塞或 EAGAIN，拷出队首 pbuf 数据并出队释放，回填来源地址端口。
 
-**位置**：`kernel/linux/net/ksocket.c:954`
+**位置**：`kernel/linux/net/ksocket.c:986`
 
-<a id="fn-kernel-linux-net-ksocket.c-962"></a>
+<a id="fn-kernel-linux-net-ksocket.c-994"></a>
 
 ### `ksock_close`
 
@@ -6107,23 +6148,23 @@ int ksock_close(int si)
 <details>
 <summary>函数内备注（3 条）</summary>
 
-**第 977 行**
+**第 1009 行**
 
 > close pre-allocated sockets in accept queue
 
-**第 1000 行**
+**第 1032 行**
 
 > free raw packet queue
 
-**第 1008 行**
+**第 1040 行**
 
 > free recv queue
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:962`
+**位置**：`kernel/linux/net/ksocket.c:994`
 
-<a id="fn-kernel-linux-net-ksocket.c-1025"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1057"></a>
 
 ### `ksock_shutdown`
 
@@ -6135,9 +6176,9 @@ int ksock_shutdown(int si, int how)
 
 对已连接的 TCP 按 how 调用 tcp_shutdown 关闭接收或发送方向，始终返回 0。
 
-**位置**：`kernel/linux/net/ksocket.c:1025`
+**位置**：`kernel/linux/net/ksocket.c:1057`
 
-<a id="fn-kernel-linux-net-ksocket.c-1047"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1079"></a>
 
 ### `ksock_setsockopt`
 
@@ -6152,19 +6193,19 @@ int ksock_setsockopt(int si, int level, int optname, const void *optval, uint32_
 <details>
 <summary>函数内备注（2 条）</summary>
 
-**第 1059 行（行尾）**
+**第 1091 行（行尾）**
 
 > EINVAL
 
-**第 1077 行（行尾）**
+**第 1109 行（行尾）**
 
 > EINVAL
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:1047`
+**位置**：`kernel/linux/net/ksocket.c:1079`
 
-<a id="fn-kernel-linux-net-ksocket.c-1097"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1129"></a>
 
 ### `ksock_getsockopt`
 
@@ -6179,45 +6220,45 @@ int ksock_getsockopt(int si, int level, int optname, void *optval, uint32_t *opt
 <details>
 <summary>函数内备注（8 条）</summary>
 
-**第 1110 行（行尾）**
+**第 1142 行（行尾）**
 
 > SOL_SOCKET
 
-**第 1110 行（行尾）**
+**第 1142 行（行尾）**
 
 > SO_TYPE
 
-**第 1111 行**
+**第 1143 行**
 
 > Python ssl.py 用 getsockopt(SO_TYPE) 判断是不是流式 socket；
 > 原来这里一律返回 last_err=0，ssl 就报
 > &quot;only stream sockets are supported&quot;，pip 的 HTTPS 全挂。
 
-**第 1114 行（行尾）**
+**第 1146 行（行尾）**
 
 > SOCK_DGRAM
 
-**第 1115 行（行尾）**
+**第 1147 行（行尾）**
 
 > SOCK_RAW
 
-**第 1116 行（行尾）**
+**第 1148 行（行尾）**
 
 > SOCK_STREAM
 
-**第 1117 行（行尾）**
+**第 1149 行（行尾）**
 
 > SOL_SOCKET
 
-**第 1117 行（行尾）**
+**第 1149 行（行尾）**
 
 > SO_ERROR
 
 </details>
 
-**位置**：`kernel/linux/net/ksocket.c:1097`
+**位置**：`kernel/linux/net/ksocket.c:1129`
 
-<a id="fn-kernel-linux-net-ksocket.c-1134"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1166"></a>
 
 ### `ksock_getsockname`
 
@@ -6229,9 +6270,9 @@ int ksock_getsockname(int si, uint32_t *addr, uint16_t *port)
 
 取套接字后输出本地地址与端口，套接字无效返回 EBADF。
 
-**位置**：`kernel/linux/net/ksocket.c:1134`
+**位置**：`kernel/linux/net/ksocket.c:1166`
 
-<a id="fn-kernel-linux-net-ksocket.c-1154"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1186"></a>
 
 ### `ksock_getpeername`
 
@@ -6243,9 +6284,9 @@ int ksock_getpeername(int si, uint32_t *addr, uint16_t *port)
 
 非已连接状态返回 ENOTCONN，否则输出对端地址与端口。
 
-**位置**：`kernel/linux/net/ksocket.c:1154`
+**位置**：`kernel/linux/net/ksocket.c:1186`
 
-<a id="fn-kernel-linux-net-ksocket.c-1178"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1210"></a>
 
 ### `ksock_poll_readable`
 
@@ -6257,9 +6298,9 @@ bool ksock_poll_readable(int si)
 
 监听态返回 accept 队列是否有连接，否则返回是否有接收数据或已到 EOF。
 
-**位置**：`kernel/linux/net/ksocket.c:1178`
+**位置**：`kernel/linux/net/ksocket.c:1210`
 
-<a id="fn-kernel-linux-net-ksocket.c-1199"></a>
+<a id="fn-kernel-linux-net-ksocket.c-1231"></a>
 
 ### `ksock_poll_writable`
 
@@ -6271,7 +6312,7 @@ bool ksock_poll_writable(int si)
 
 TCP 有控制块时返回发送缓冲是否大于 0，其他协议总是可写。
 
-**位置**：`kernel/linux/net/ksocket.c:1199`
+**位置**：`kernel/linux/net/ksocket.c:1231`
 
 <a id="mod-kernel-linux-net-sock_syscall.c"></a>
 

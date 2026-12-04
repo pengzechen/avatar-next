@@ -46,6 +46,9 @@ SMP=4 下修过的几个丢唤醒/丢 SIGCHLD 问题见
   `ksocket` 用 lwIP raw API 实现：只放行 ICMP；收到的 packet 里
   **echo request 仍交回 lwIP**（所以别人 ping 内核照常回），只把 echo reply
   交给 socket。`recvfrom` 返回 **IP 头 + ICMP**，与 Linux raw socket 语义一致。
+  阻塞的 `recvfrom` 会被 **SIGINT/SIGALRM 打断成 EINTR**（`task_send_signal`
+  唤醒 TASK_BLOCKED；socket 等待点返回 `-EINTR`），所以 Ctrl+C 能停、busybox
+  ping 每秒发下一包的 SIGALRM 也能生效。
 - ⚠️ **外部地址能不能 ping 通还取决于宿主**。QEMU user-net（slirp）转发
   ICMP echo 需要宿主允许非特权 ping socket（sysctl
   `net.ipv4.ping_group_range` 覆盖 QEMU 进程的 gid），或者 QEMU 有
