@@ -28,8 +28,18 @@ python3 /root/daemonize.py /tmp/gunicorn.log /usr/bin/gunicorn \
 ```
 
 gunicorn 监听 `0.0.0.0:8000`，宿主机 `18000 -> 8000`，响应头会变成
-`Server: gunicorn`。uWSGI 目前未跑通：它需要 Python 开发头文件，而且
-源码构建在本 guest 上失败；优先用 gunicorn。
+`Server: gunicorn`。
+
+uWSGI 目前**未跑通**，已尝试两条路：
+
+1. `pip install uwsgi`（2.0.31 源码构建）：补了 Python 头文件和
+   `python3-config` 后仍然在 uWSGI core 编译阶段失败；
+2. Alpine v3.20 预编译 `uwsgi 2.0.25.1 + uwsgi-python3`：从 APK
+   提取 binary/plugin/lib 后，`uwsgi --version` 直接 `Segmentation fault`
+   （exit 139）。
+
+因此当前推荐 gunicorn。uWSGI 若要继续，需要单独调它的 musl/内核兼容性，
+不能只靠 pip 安装。
 
 宿主机访问：
 
