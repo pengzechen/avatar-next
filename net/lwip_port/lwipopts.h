@@ -64,6 +64,23 @@
 #define LWIP_NETIF_LINK_CALLBACK   1
 #define LWIP_NETIF_HOSTNAME        0
 
+/*
+   回环接口（lo / 127.0.0.1）。
+
+   lwIP 的 loopif 把发往 127.0.0.0/8 的包放进 netif->loop_first 队列，
+   由 netif_poll() 再送回 ip_input()。NO_SYS=1 没有 tcpip 线程，所以
+   唤醒/回收都靠应用主循环主动调用 —— net_poll_once() 里调了
+   netif_poll_all()，别删。
+
+   LWIP_HAVE_LOOPIF 一定要显式定义为 1：它默认是
+   (LWIP_NETIF_LOOPBACK && !LWIP_SINGLE_NETIF)，虽然当前
+   LWIP_SINGLE_NETIF=0 能算出 1，但显式写出来才能防止以后有人打开
+   SINGLE_NETIF 时 lo 静默消失（症状是 127.0.0.1 的 connect/bind
+   全部超时，而不是报错）。
+*/
+#define LWIP_NETIF_LOOPBACK 1
+#define LWIP_HAVE_LOOPIF    1
+
 #define CHECKSUM_GEN_IP     1
 #define CHECKSUM_GEN_UDP    1
 #define CHECKSUM_GEN_TCP    1

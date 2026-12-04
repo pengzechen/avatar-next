@@ -33,6 +33,7 @@
 #include "klog.h"
 #include "string.h"
 #include "fs/vfs.h"
+#include "mm/kmalloc.h"
 
 #include "lwip/tcp.h"
 #include "lwip/udp.h"
@@ -101,6 +102,25 @@ typedef struct ksock {
 
     /* error from lwIP callback */
     int last_err;
+
+    /*
+       ── AF_UNIX socketpair（KSOCK_UNIX）────────────────────────────
+       unix_peer 是 peer 在 g_ksocks[] 里的下标，-1 表示对端已经关闭。
+       unix_buf 是**本端接收方向**的环形缓冲：peer 往这里写，本端从这里读。
+       unix_rwait/unix_wwait 分别是"阻塞在本缓冲上的读者"和"阻塞在本缓冲
+       上的写者（也就是 peer 的发送方）"。
+    */
+    int unix_peer;
+    uint8_t *unix_buf;
+    uint32_t unix_cap;
+    uint32_t unix_head;
+    uint32_t unix_tail;
+    uint32_t unix_count;
+    bool unix_dgram;
+    bool unix_shut_rd;
+    bool unix_shut_wr;
+    struct task *unix_rwait;
+    struct task *unix_wwait;
 
     int refcount;
 } ksock_t;
@@ -183,6 +203,339 @@ static void ksock_notify_epoll(int si, uint32_t events)
         if (vfs_file_matches_socket(fd_obj_file(&g_fd_pool[i]), si))
             fd_notify_waiters(i, events);
     }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   AF_UNIX socketpair
+
+   数据模型：每个 ksock 有一条**接收**环形缓冲。A 写 B 就是往
+   B->unix_buf 里放字节，B 读自己这条；反方向同理。所有操作都在
+   net_core_lock() 下做（socketpair 的流量很小，跟 lwIP 共用一把锁
+   换来的是不用再引入一套锁序）。
+
+   阻塞：等待点必须先把 state 置 TASK_BLOCKED、把等待者发布到
+   (peer) 的槽位里，**再**放 net_core_lock，否则对端在同锁下写入 +
+   唤醒时看不到槽位。这与 ksock_wait() 的顺序一致。
+   ═══════════════════════════════════════════════════════════════════ */
+
+#define KSOCK_UNIX_HDR 4U
+
+static uint32_t unix_space(const ksock_t *sk)
+{
+    return sk->unix_cap - sk->unix_count;
+}
+
+static void unix_buf_put(ksock_t *sk, const uint8_t *src, uint32_t n)
+{
+    uint32_t tail = sk->unix_tail;
+    uint32_t first = sk->unix_cap - tail;
+    if (first > n)
+        first = n;
+    memcpy(sk->unix_buf + tail, src, first);
+    if (n > first)
+        memcpy(sk->unix_buf, src + first, n - first);
+    sk->unix_tail = (tail + n) % sk->unix_cap;
+    sk->unix_count += n;
+}
+
+static void unix_buf_peek(const ksock_t *sk, uint8_t *dst, uint32_t n)
+{
+    uint32_t head = sk->unix_head;
+    uint32_t first = sk->unix_cap - head;
+    if (first > n)
+        first = n;
+    memcpy(dst, sk->unix_buf + head, first);
+    if (n > first)
+        memcpy(dst + first, sk->unix_buf, n - first);
+}
+
+static void unix_buf_drop(ksock_t *sk, uint32_t n)
+{
+    sk->unix_head = (sk->unix_head + n) % sk->unix_cap;
+    sk->unix_count -= n;
+}
+
+static void unix_wake_reader(ksock_t *sk)
+{
+    if (sk->unix_rwait) {
+        task_t *t = sk->unix_rwait;
+        sk->unix_rwait = NULL;
+        task_unblock(t);
+    }
+}
+
+static void unix_wake_writer(ksock_t *sk)
+{
+    if (sk->unix_wwait) {
+        task_t *t = sk->unix_wwait;
+        sk->unix_wwait = NULL;
+        task_unblock(t);
+    }
+}
+
+static ksock_t *unix_peer_of(ksock_t *sk)
+{
+    if (sk->unix_peer < 0 || sk->unix_peer >= KSOCK_MAX)
+        return NULL;
+    ksock_t *peer = ksock_get(sk->unix_peer);
+    if (!peer || peer->proto != KSOCK_UNIX) {
+        sk->unix_peer = -1;
+        return NULL;
+    }
+    return peer;
+}
+
+/*
+   wait_si 是"槽位所属"的 ksock 下标：读自己的接收缓冲用 si，写对端
+   缓冲用 peer 的 si。回来后按 g_ksocks[wait_si] 重取（数组本身常驻，
+   即使槽位已被 close + 新 socketpair 复用，也只是比较失败，不会写坏
+   新对象的等待槽）。
+*/
+static bool unix_wait(int wait_si, bool for_write)
+{
+    task_t *cur = task_current();
+    if (!cur)
+        return false;
+    if (wait_si < 0 || wait_si >= KSOCK_MAX)
+        return false;
+
+    ksock_t *w = &g_ksocks[wait_si];
+    cur->state = TASK_BLOCKED;
+    if (for_write)
+        w->unix_wwait = cur;
+    else
+        w->unix_rwait = cur;
+
+    if (task_signal_pending_effective(cur))
+        task_unblock(cur);
+
+    net_core_unlock();
+    sched_schedule();
+    net_core_lock();
+
+    w = &g_ksocks[wait_si];
+    if (for_write) {
+        if (w->unix_wwait == cur)
+            w->unix_wwait = NULL;
+    } else {
+        if (w->unix_rwait == cur)
+            w->unix_rwait = NULL;
+    }
+
+    return task_signal_pending_effective(cur);
+}
+
+static int unix_send_locked(ksock_t *sk, const void *buf, size_t len, int flags)
+{
+    if (!sk)
+        return -9; /* EBADF */
+    if (sk->unix_shut_wr) {
+        /* SOCK_DGRAM 的 socketpair 在 Linux 上不会因为对端关闭而发
+           SIGPIPE，返回 ECONNREFUSED；SOCK_STREAM 才是 EPIPE + SIGPIPE。 */
+        if (!sk->unix_dgram) {
+            task_send_signal(task_current(), SIGPIPE);
+            return -32; /* EPIPE */
+        }
+        return -111; /* ECONNREFUSED */
+    }
+
+    int nonblock = (flags & KSOCK_MSG_DONTWAIT) != 0;
+    const uint8_t *src = (const uint8_t *)buf;
+    size_t sent = 0;
+
+    if (sk->unix_dgram) {
+        if (len + KSOCK_UNIX_HDR > KSOCK_UNIX_BUF_SIZE)
+            return -90; /* EMSGSIZE */
+    }
+
+    for (;;) {
+        ksock_t *peer = unix_peer_of(sk);
+        if (!peer) {
+            if (sent > 0)
+                return (int)sent;
+            if (!sk->unix_dgram) {
+                task_send_signal(task_current(), SIGPIPE);
+                return -32;
+            }
+            return -111; /* ECONNREFUSED */
+        }
+        if (peer->unix_shut_rd) {
+            /* 对端不再读：继续写只会把缓冲塞满。stream 是 EPIPE，
+               dgram 是 ECONNREFUSED（与 Linux AF_UNIX 一致）。 */
+            if (sent > 0)
+                return (int)sent;
+            if (!sk->unix_dgram) {
+                task_send_signal(task_current(), SIGPIPE);
+                return -32;
+            }
+            return -111;
+        }
+
+        if (sk->unix_dgram) {
+            uint32_t need = (uint32_t)len + KSOCK_UNIX_HDR;
+            if (unix_space(peer) >= need) {
+                uint32_t mlen = (uint32_t)len;
+                unix_buf_put(peer, (const uint8_t *)&mlen, KSOCK_UNIX_HDR);
+                unix_buf_put(peer, src, mlen);
+                unix_wake_reader(peer);
+                ksock_notify_epoll(sk->unix_peer, EPOLLIN);
+                return (int)len;
+            }
+        } else {
+            while (sent < len) {
+                uint32_t space = unix_space(peer);
+                if (space == 0)
+                    break;
+                uint32_t n = (uint32_t)(len - sent);
+                if (n > space)
+                    n = space;
+                unix_buf_put(peer, src + sent, n);
+                sent += n;
+            }
+            if (sent > 0) {
+                unix_wake_reader(peer);
+                ksock_notify_epoll(sk->unix_peer, EPOLLIN);
+            }
+            if (sent == len)
+                return (int)sent;
+        }
+
+        if (nonblock)
+            return sent > 0 ? (int)sent : -11;
+        if (task_signal_pending_effective(task_current()))
+            return sent > 0 ? (int)sent : -4;
+
+        int peer_si = sk->unix_peer;
+        if (peer_si < 0)
+            return sent > 0 ? (int)sent : -32;
+        if (unix_wait(peer_si, true))
+            return sent > 0 ? (int)sent : -4;
+    }
+}
+
+static int unix_recv_locked(int si, ksock_t *sk, void *buf, size_t len, int flags)
+{
+    if (!sk)
+        return -9; /* EBADF */
+
+    int nonblock = (flags & KSOCK_MSG_DONTWAIT) != 0;
+
+    for (;;) {
+        if (sk->unix_count > 0) {
+            if (sk->unix_dgram) {
+                uint32_t mlen = 0;
+                if (sk->unix_count < KSOCK_UNIX_HDR) {
+                    unix_buf_drop(sk, sk->unix_count);
+                    return -104; /* ECONNRESET */
+                }
+                unix_buf_peek(sk, (uint8_t *)&mlen, KSOCK_UNIX_HDR);
+                uint32_t avail = sk->unix_count - KSOCK_UNIX_HDR;
+                if (mlen > avail) {
+                    /* 环形缓冲被破坏（不应该发生）：丢掉整条，避免死循环。 */
+                    unix_buf_drop(sk, sk->unix_count);
+                    return -104; /* ECONNRESET */
+                }
+                unix_buf_drop(sk, KSOCK_UNIX_HDR);
+                uint32_t n = (uint32_t)(len < mlen ? len : mlen);
+                if (n > 0)
+                    unix_buf_peek(sk, (uint8_t *)buf, n);
+                /* 与 Linux 一致：截断时多余部分丢弃，但返回实际拷贝的字节数。 */
+                unix_buf_drop(sk, mlen);
+                unix_wake_writer(sk);
+                ksock_notify_epoll(si, EPOLLOUT);
+                return (int)n;
+            }
+
+            uint32_t n = (uint32_t)(len < sk->unix_count ? len : sk->unix_count);
+            unix_buf_peek(sk, (uint8_t *)buf, n);
+            unix_buf_drop(sk, n);
+            unix_wake_writer(sk);
+            ksock_notify_epoll(si, EPOLLOUT);
+            return (int)n;
+        }
+
+        if (len == 0)
+            return 0;
+        if (sk->unix_shut_rd)
+            return 0;
+
+        ksock_t *peer = unix_peer_of(sk);
+        if (!peer || peer->unix_shut_wr)
+            return 0; /* EOF */
+
+        if (nonblock)
+            return -11; /* EAGAIN */
+        if (task_signal_pending_effective(task_current()))
+            return -4; /* EINTR */
+        /* 单读者模型：第二个并发读者拿 EAGAIN，避免互相顶掉槽位。 */
+        if (sk->unix_rwait)
+            return -11;
+        if (unix_wait(si, false))
+            return -4;
+    }
+}
+
+int ksock_pair(int type, int protocol, int si_out[2])
+{
+    int sock_type = type & 0xFF;
+
+    if (!si_out)
+        return -22;
+    if (protocol != 0)
+        return -93; /* EPROTONOSUPPORT */
+    if (sock_type != 1 /* SOCK_STREAM */ && sock_type != 2 /* SOCK_DGRAM */)
+        return -94; /* ESOCKTNOSUPPORT */
+
+    net_core_lock();
+
+    int a = ksock_alloc();
+    if (a < 0) {
+        net_core_unlock();
+        return -24; /* EMFILE */
+    }
+    /* 先占住 a，否则第二次 alloc 还会拿到它。 */
+    g_ksocks[a].state = KSOCK_CREATED;
+    int b = ksock_alloc();
+    if (b < 0) {
+        memset(&g_ksocks[a], 0, sizeof(g_ksocks[a]));
+        net_core_unlock();
+        return -24;
+    }
+
+    ksock_t *sa = &g_ksocks[a];
+    ksock_t *sb = &g_ksocks[b];
+    memset(sa, 0, sizeof(*sa));
+    memset(sb, 0, sizeof(*sb));
+
+    sa->unix_buf = (uint8_t *)kmalloc(KSOCK_UNIX_BUF_SIZE);
+    sb->unix_buf = (uint8_t *)kmalloc(KSOCK_UNIX_BUF_SIZE);
+    if (!sa->unix_buf || !sb->unix_buf) {
+        if (sa->unix_buf)
+            kfree(sa->unix_buf);
+        if (sb->unix_buf)
+            kfree(sb->unix_buf);
+        memset(sa, 0, sizeof(*sa));
+        memset(sb, 0, sizeof(*sb));
+        net_core_unlock();
+        return -105; /* ENOBUFS */
+    }
+
+    for (int i = 0; i < 2; i++) {
+        ksock_t *s = (i == 0) ? sa : sb;
+        s->proto = KSOCK_UNIX;
+        s->state = KSOCK_CONNECTED;
+        s->refcount = 1;
+        s->unix_peer = (i == 0) ? b : a;
+        s->unix_cap = KSOCK_UNIX_BUF_SIZE;
+        s->unix_dgram = (sock_type == 2);
+    }
+
+    si_out[0] = a;
+    si_out[1] = b;
+    KLOG_SYSCALL("[ksock] socketpair: %d <-> %d type=%d\n", a, b, sock_type);
+
+    net_core_unlock();
+    return 0;
 }
 
 /* ── lwIP TCP callbacks ──────────────────────────────────────── */
@@ -726,6 +1079,11 @@ static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
     if (!sk)
         goto out;
 
+    if (sk->proto == KSOCK_UNIX) {
+        ret = unix_send_locked(sk, buf, len, flags);
+        goto out;
+    }
+
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
     if (sk->proto == KSOCK_NETLINK) {
@@ -813,6 +1171,11 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
     ksock_t *sk = ksock_get(si);
     if (!sk)
         goto out;
+
+    if (sk->proto == KSOCK_UNIX) {
+        ret = unix_recv_locked(si, sk, buf, len, flags);
+        goto out;
+    }
 
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
@@ -905,6 +1268,13 @@ static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, u
     if (!sk)
         goto out;
 
+    if (sk->proto == KSOCK_UNIX) {
+        /* socketpair 的 sendto 目标地址被忽略（Linux 对已连接的
+           AF_UNIX 流也是如此）。 */
+        ret = unix_send_locked(sk, buf, len, flags);
+        goto out;
+    }
+
     if (sk->proto == KSOCK_NETLINK) {
         ret = netlink_send(&sk->nl, buf, len);
         goto out;
@@ -968,6 +1338,15 @@ static int ksock_recvfrom_locked(int si, void *buf, size_t len, int flags, uint3
     ksock_t *sk = ksock_get(si);
     if (!sk)
         goto out;
+
+    if (sk->proto == KSOCK_UNIX) {
+        ret = unix_recv_locked(si, sk, buf, len, flags);
+        if (out_addr)
+            *out_addr = 0;
+        if (out_port)
+            *out_port = 0;
+        goto out;
+    }
 
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
@@ -1074,6 +1453,39 @@ int ksock_close(int si)
         goto out;
     }
 
+    if (sk->proto == KSOCK_UNIX) {
+        int peer_si = sk->unix_peer;
+
+        sk->unix_peer = -1;
+        /* 本缓冲上的读者（读不到数据了）和写者（对端已经关了） */
+        unix_wake_reader(sk);
+        unix_wake_writer(sk);
+        ksock_notify_epoll(si, EPOLLIN | EPOLLHUP);
+
+        /*
+           对端还在：把它的 unix_peer 置 -1。它会看到 EOF/EPIPE，
+           但缓冲里已经排队的字节仍然可以读完 —— 与 Linux 的
+           "close 一端后另一端还能读残留数据"一致。
+        */
+        if (peer_si >= 0) {
+            ksock_t *peer = ksock_get(peer_si);
+            if (peer && peer->proto == KSOCK_UNIX) {
+                peer->unix_peer = -1;
+                unix_wake_reader(peer);
+                unix_wake_writer(peer);
+                ksock_notify_epoll(peer_si, EPOLLIN | EPOLLHUP);
+            }
+        }
+
+        if (sk->unix_buf) {
+            kfree(sk->unix_buf);
+            sk->unix_buf = NULL;
+        }
+        memset(sk, 0, sizeof(*sk));
+        ret = 0;
+        goto out;
+    }
+
     /* close pre-allocated sockets in accept queue */
     if (sk->state == KSOCK_LISTENING) {
         while (sk->accept_count > 0) {
@@ -1146,6 +1558,31 @@ int ksock_shutdown(int si, int how)
     ksock_t *sk = ksock_get(si);
     if (!sk)
         goto out;
+
+    if (sk->proto == KSOCK_UNIX) {
+        int shut_rx = (how == 0 || how == 2) ? 1 : 0;
+        int shut_tx = (how == 1 || how == 2) ? 1 : 0;
+
+        if (shut_rx) {
+            sk->unix_shut_rd = true;
+            unix_wake_reader(sk);
+            /* 对端继续往这条缓冲写已经没人读了：唤醒它返回 EPIPE。 */
+            unix_wake_writer(sk);
+        }
+        if (shut_tx) {
+            sk->unix_shut_wr = true;
+            ksock_t *peer = unix_peer_of(sk);
+            if (peer) {
+                unix_wake_reader(peer);
+                /* 阻塞在"从 sk 写到 peer"的发送方也要醒（它会看到
+                   sk->unix_shut_wr 并返回 EPIPE）。 */
+                unix_wake_writer(peer);
+                ksock_notify_epoll(sk->unix_peer, EPOLLIN | EPOLLHUP);
+            }
+        }
+        ret = 0;
+        goto out;
+    }
 
     if (sk->proto == KSOCK_TCP && sk->tcp_pcb) {
         int shut_rx = (how == 0 || how == 2) ? 1 : 0;
@@ -1253,9 +1690,10 @@ int ksock_getsockopt(int si, int level, int optname, void *optval, uint32_t *opt
             /* Python ssl.py 用 getsockopt(SO_TYPE) 判断是不是流式 socket；
                原来这里一律返回 last_err=0，ssl 就报
                "only stream sockets are supported"，pip 的 HTTPS 全挂。 */
-            value = (sk->proto == KSOCK_UDP)   ? 2 /* SOCK_DGRAM */
-                    : (sk->proto == KSOCK_RAW) ? 3 /* SOCK_RAW */
-                                               : 1 /* SOCK_STREAM */;
+            value = (sk->proto == KSOCK_UDP)                      ? 2 /* SOCK_DGRAM */
+                    : (sk->proto == KSOCK_RAW)                    ? 3 /* SOCK_RAW */
+                    : (sk->proto == KSOCK_UNIX && sk->unix_dgram) ? 2 /* SOCK_DGRAM */
+                                                                  : 1 /* SOCK_STREAM */;
         } else if (level == 1 /* SOL_SOCKET */ && optname == 4 /* SO_ERROR */) {
             value = sk->last_err ? -sk->last_err : 0;
             sk->last_err = 0;
@@ -1326,7 +1764,16 @@ bool ksock_poll_readable(int si)
     ksock_t *sk = ksock_get(si);
     if (!sk)
         goto out;
-    if (sk->state == KSOCK_LISTENING)
+    if (sk->proto == KSOCK_UNIX) {
+        if (sk->unix_count > 0 || sk->unix_shut_rd) {
+            ret = true;
+        } else {
+            ksock_t *peer = unix_peer_of(sk);
+            /* 对端关闭或 shutdown(SHUT_WR) 之后 read 会立刻返回 0，
+               所以即使缓冲里没有数据也算"可读"。 */
+            ret = (!peer || peer->unix_shut_wr);
+        }
+    } else if (sk->state == KSOCK_LISTENING)
         ret = sk->accept_count > 0;
     else if (sk->proto == KSOCK_NETLINK)
         ret = netlink_readable(&sk->nl);
@@ -1349,7 +1796,19 @@ bool ksock_poll_writable(int si)
     ksock_t *sk = ksock_get(si);
     if (!sk)
         goto out;
-    if (sk->proto == KSOCK_TCP && sk->tcp_pcb)
+    if (sk->proto == KSOCK_UNIX) {
+        if (sk->unix_shut_wr) {
+            ret = false;
+        } else {
+            ksock_t *peer = unix_peer_of(sk);
+            if (!peer || peer->unix_shut_rd) {
+                ret = false;
+            } else {
+                uint32_t need = sk->unix_dgram ? KSOCK_UNIX_HDR : 1;
+                ret = unix_space(peer) >= need;
+            }
+        }
+    } else if (sk->proto == KSOCK_TCP && sk->tcp_pcb)
         ret = tcp_sndbuf(sk->tcp_pcb) > 0;
     else
         ret = true;

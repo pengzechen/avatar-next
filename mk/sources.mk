@@ -151,6 +151,7 @@ KERNEL_LWEXT4_SRCS := \
     $(KERNEL_DIR)/linux/io/poll.c \
     $(KERNEL_DIR)/linux/io/select.c \
     $(KERNEL_DIR)/linux/io/epoll.c \
+    $(KERNEL_DIR)/linux/io/eventfd.c \
     $(KERNEL_DIR)/linux/mm/mmap.c
 
 # loader/guest_loader.c 只给「已实现 Linux guest 启动」的架构编译

@@ -15,6 +15,10 @@ QEMU 平台（aarch64 / riscv64 / x86_64）。
   ```
   addr=192.168.7.1/24   gw=192.168.7.2（QEMU user-net 宿主）   MAC=52:54:00:12:34:56
   ```
+- 回环接口 `lo`：`127.0.0.1/8`，由 lwIP 的 `LWIP_HAVE_LOOPIF` 提供
+  （`net/lwip_port/lwipopts.h`）。**NO_SYS=1 下必须由应用主循环调
+  `netif_poll_all()` 排空 lo 的发送队列** —— `net/net.c` 的
+  `net_poll_once()` 已经调了；漏掉时 127.0.0.1 的 connect 会一直重传。
 - 内核内建服务：
   | 端口 | 服务 | 备注 |
   |---|---|---|
@@ -53,8 +57,62 @@ ip neigh        # 空表（没有导出 lwIP ARP 表）
 ```
 
 **只读**：`ip addr add/del`、`ip route add`、`ip link set` 等配置类请求没有
-实现，会返回 `Operation not supported`。Avatar 目前只有一个静态 `av0`，
-改地址仍然走 `net/net.c` 的 `net_init()`。
+实现，会返回 `Operation not supported`。Avatar 目前有一个静态 `av0` 和一个
+回环 `lo`，改地址仍然走 `net/net.c` 的 `net_init()`。
+
+`ip addr` 现在同时 dump 两个接口（顺序与 Linux 一致，`lo` 是 ifindex 1）：
+
+```text
+1: lo: <LOOPBACK,UP> mtu 65536 state UP qlen 1000
+    link/loopback
+    inet 127.0.0.1/8 scope host lo
+2: av0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP qlen 1000
+    link/ether 52:54:00:12:34:56
+    inet 192.168.7.1/24 brd 192.168.7.255 scope global av0
+```
+
+`ip route` 会多出一条内核路由：
+
+```text
+default via 192.168.7.2 dev av0  src 192.168.7.1
+192.168.7.0/24 dev av0 scope link  src 192.168.7.1
+127.0.0.0/8 dev lo scope host
+```
+
+### 回环接口 lo（2026-12）
+
+`lo` 的用途是让同一台 Avatar 上的进程互相通信，不再被迫绕 QEMU 宿主：
+
+- 服务监听 `0.0.0.0:PORT`（nginx 的 `listen 80`）或 `127.0.0.1:PORT`
+  都能被本机客户端连上；
+- 127.0.0.1 的 TCP 包走 lwIP 的 loopif，**不出 virtio-net 队列**，
+  因此不依赖 QEMU user-net / 宿主防火墙；
+- `SO_REUSEADDR`、`accept4(O_NONBLOCK)` 等原有 socket 语义不变。
+
+验证（guest 内）：
+
+```sh
+ip addr                     # 能看到 lo 和 av0
+ip route                    # 127.0.0.0/8 dev lo scope host
+# 用 busybox 的 nc 起一个服务，再从回环地址连过去：
+nc -l -p 18080 &
+echo hello | nc 127.0.0.1 18080
+```
+
+C 程序里可以按常规写法使用：
+
+```c
+int fd = socket(AF_INET, SOCK_STREAM, 0);
+struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons(8080),
+                          .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+bind(fd, (struct sockaddr *)&sa, sizeof(sa));
+```
+
+本次改动验证覆盖了 `bind(0.0.0.0)` + `connect(127.0.0.1)` 和
+`bind(127.0.0.1)` 两种形态（SMP=1 与 SMP=4 各跑一遍），以及 eventfd
+阻塞唤醒、socketpair 的 stream/dgram、sendmsg/recvmsg、shutdown/EPIPE、
+200 KiB 阻塞收发。
+
 
 内核实现见 `kernel/linux/net/netlink.c`；`ifconfig` / `route` 仍然依赖
 `SIOCGIF*` / `/proc/net/dev`，未实现。

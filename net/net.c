@@ -79,6 +79,19 @@ void net_init(void)
     g_net_ready = 1;
 
     /*
+       lo 由 lwip_init() -> netif_init() 在 av0 之前加进 netif_list，
+       地址是 lwIP 写死的 127.0.0.1/8，并且已经 set_up/link_up。
+       这里只确认一下它真的在：没在的话 127.0.0.1 的 bind/connect 会
+       超时，症状很像 lwIP 没初始化，实际是 LWIP_HAVE_LOOPIF 没开。
+    */
+    struct netif *lo = netif_find("lo0");
+    if (lo) {
+        KLOG_INFO("[net] loopback lo 127.0.0.1/8 up\n");
+    } else {
+        KLOG_WARN("[net] loopback interface missing (LWIP_HAVE_LOOPIF?)\n");
+    }
+
+    /*
        收包中断不唤醒任何任务(原因见下面"收包唤醒链路(暂缓)")：
        驱动在 ISR 里只调 netdev_rx_wakeup() 置一个"有新帧"的标志, net-poll
        用 netdev_rx_pending() 读它来挡掉空轮询。net-poll 本身走协作式让出,
@@ -99,6 +112,26 @@ void net_init(void)
 #endif
 }
 
+static void fill_net_info(struct netif *n, net_info_t *out, const char *name, bool loop)
+{
+    memset(out, 0, sizeof(*out));
+    for (int i = 0; name[i] && i < (int)sizeof(out->name) - 1; i++)
+        out->name[i] = name[i];
+    out->name[sizeof(out->name) - 1] = '\0';
+    if (!loop)
+        memcpy(out->mac, n->hwaddr, 6);
+    out->ip = ip4_addr_get_u32(netif_ip4_addr(n));
+    out->netmask = ip4_addr_get_u32(netif_ip4_netmask(n));
+    out->gw = ip4_addr_get_u32(netif_ip4_gw(n));
+    /* lwIP 的 loopif 故意把 mtu 设成 0（表示不做分片）。用户空间看到
+       0 会很奇怪，按 Linux 的惯例报 65536。 */
+    out->mtu = loop ? 65536U : n->mtu;
+    out->up = netif_is_up(n) != 0;
+    out->link_up = netif_is_link_up(n) != 0;
+    out->index = netif_get_index(n);
+    out->loop = loop;
+}
+
 int net_get_info(net_info_t *out)
 {
     struct netif *n = netif_default;
@@ -106,18 +139,25 @@ int net_get_info(net_info_t *out)
     if (!out || !g_net_ready || !n)
         return -1;
 
-    memset(out, 0, sizeof(*out));
-    out->name[0] = n->name[0];
-    out->name[1] = n->name[1];
-    out->name[2] = (char)('0' + (n->num % 10));
-    out->name[3] = '\0';
-    memcpy(out->mac, n->hwaddr, 6);
-    out->ip = ip4_addr_get_u32(netif_ip4_addr(n));
-    out->netmask = ip4_addr_get_u32(netif_ip4_netmask(n));
-    out->gw = ip4_addr_get_u32(netif_ip4_gw(n));
-    out->mtu = n->mtu;
-    out->up = netif_is_up(n) != 0;
-    out->link_up = netif_is_link_up(n) != 0;
+    /*
+       名字固定成 "av0"，不从 n->num 拼：加入 lo 之后 lwIP 给 av0 的
+       num 变成 1，拼出来会是 "av1"。av0 这个名字是 rootfs/文档/测试里
+       已经用熟的稳定名字，而网卡本身始终是唯一的物理 netif。
+    */
+    fill_net_info(n, out, "av0", false);
+    return 0;
+}
+
+int net_get_loop_info(net_info_t *out)
+{
+    if (!out || !g_net_ready)
+        return -1;
+
+    struct netif *n = netif_find("lo0");
+    if (!n)
+        return -1;
+
+    fill_net_info(n, out, "lo", true);
     return 0;
 }
 
@@ -128,6 +168,13 @@ void net_poll_once(void)
 
     net_core_lock();
     avatar_lwip_poll_rx(&g_lwip_netif);
+    /*
+       NO_SYS=1 下 lo 的发送队列只能由应用主循环排空：netif_loop_output()
+       只是把包挂到 netif->loop_first，真正送回 ip_input() 的是
+       netif_poll()。漏掉这一句的症状是 TCP 三次握手包留在队列里，
+       127.0.0.1 的 connect 一直重传直到超时。
+    */
+    netif_poll_all();
     sys_check_timeouts();
     bwtest_poll();
     net_core_unlock();

@@ -15,6 +15,7 @@
 #include "linux/fs/char/pipe.h"
 #include "linux/fs/char/pty.h"
 #include "linux/io/epoll.h"
+#include "linux/io/eventfd.h"
 #include "linux/net/ksocket.h"
 #include "linux/syscall_internal.h"
 #include "mm/kmalloc.h"
@@ -508,6 +509,44 @@ static uint32_t pipe_file_poll(vfs_file_t *file, int pool_idx)
     return revents;
 }
 
+/* ── eventfd ─────────────────────────────────────────────────────── */
+
+static int eventfd_file_read(vfs_file_t *file, void *buf, size_t len)
+{
+    return eventfd_read(file->u.eventfd.eventfd_idx, buf, len, (file->flags & O_NONBLOCK_AVATAR) != 0);
+}
+
+static int eventfd_file_write(vfs_file_t *file, const void *buf, size_t len)
+{
+    return eventfd_write(file->u.eventfd.eventfd_idx, buf, len, (file->flags & O_NONBLOCK_AVATAR) != 0);
+}
+
+static uint32_t eventfd_file_poll(vfs_file_t *file, int pool_idx)
+{
+    (void)pool_idx;
+    return eventfd_poll(file->u.eventfd.eventfd_idx);
+}
+
+/*
+   eventfd 是 anon inode：Linux 上 fstat 返回 S_IFREG | 0600、size 0。
+   没有这个 op 时 fstat(eventfd) 会走 vfs_stat_file 的 -EBADF。
+*/
+static int eventfd_file_stat(vfs_file_t *file, struct kernel_stat *st)
+{
+    memset(st, 0, sizeof(*st));
+    st->st_mode = 0100600; /* S_IFREG | 0600 */
+    st->st_nlink = 1;
+    st->st_ino = 0x200U + (uint32_t)file->u.eventfd.eventfd_idx;
+    st->st_blksize = 4096;
+    return 0;
+}
+
+static int eventfd_file_close(vfs_file_t *file)
+{
+    eventfd_release(file->u.eventfd.eventfd_idx);
+    return 0;
+}
+
 static int pty_file_read(vfs_file_t *file, void *buf, size_t len)
 {
     bool nonblock = (file->flags & 04000) != 0;
@@ -629,6 +668,14 @@ static const vfs_file_ops_t pipe_ops = {
     .write = pipe_file_write,
     .poll = pipe_file_poll,
     .close = pipe_file_close,
+};
+
+static const vfs_file_ops_t eventfd_ops = {
+    .read = eventfd_file_read,
+    .write = eventfd_file_write,
+    .stat = eventfd_file_stat,
+    .poll = eventfd_file_poll,
+    .close = eventfd_file_close,
 };
 
 static const vfs_file_ops_t pty_ops = {
@@ -808,6 +855,22 @@ int vfs_create_socket_file(int sock_idx, int flags, vfs_file_t **out)
     return 0;
 }
 
+int vfs_create_eventfd_file(int eventfd_idx, int flags, vfs_file_t **out)
+{
+    if (!out)
+        return -VFS_EINVAL;
+    *out = NULL;
+    vfs_file_t *file = vfs_alloc_file();
+    if (!file)
+        return -VFS_EMFILE;
+    file->kind = VFS_FILE_EVENTFD;
+    file->flags = flags;
+    file->ops = &eventfd_ops;
+    file->u.eventfd.eventfd_idx = (int16_t)eventfd_idx;
+    *out = file;
+    return 0;
+}
+
 /*
    refcnt 必须原子：fork / dup 之后同一个 vfs_file_t 会被多个任务同时持有,
    两边的 ref++ / ref-- 撞在一起就是丢更新 —— 计数偏小的一方会提前 kfree,
@@ -946,6 +1009,11 @@ bool vfs_file_matches_pty(vfs_file_t *file, int pty_idx, bool is_master)
     return file && file->kind == VFS_FILE_PTY && file->u.pty.pty_idx == pty_idx && file->u.pty.is_master == is_master;
 }
 
+bool vfs_file_matches_eventfd(vfs_file_t *file, int eventfd_idx)
+{
+    return file && file->kind == VFS_FILE_EVENTFD && file->u.eventfd.eventfd_idx == eventfd_idx;
+}
+
 int vfs_proc_fd_target(vfs_file_t *file, char *buf, size_t bufsz)
 {
     if (!file || !buf)
@@ -981,6 +1049,8 @@ int vfs_proc_fd_target(vfs_file_t *file, char *buf, size_t bufsz)
         target = "pipe:[0]";
     } else if (file->kind == VFS_FILE_SOCKET) {
         target = "socket:[0]";
+    } else if (file->kind == VFS_FILE_EVENTFD) {
+        target = "anon_inode:[eventfd]";
     } else if (file->path[0]) {
         target = file->path;
     }

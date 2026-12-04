@@ -38,8 +38,10 @@ uWSGI 目前**未跑通**，已尝试两条路：
    提取 binary/plugin/lib 后，`uwsgi --version` 直接 `Segmentation fault`
    （exit 139）。
 
-因此当前推荐 gunicorn。uWSGI 若要继续，需要单独调它的 musl/内核兼容性，
-不能只靠 pip 安装。
+因此当前推荐 gunicorn。内核侧原本缺的 AF_UNIX `socketpair()` 和
+`eventfd2` 已在 2026-12 补齐（`ENOSYS` 不再是阻塞点），但 uWSGI 仍然在
+`--version` 阶段 SIGSEGV，属于它自身的 musl/内核兼容性问题，不能只靠
+pip 安装；要继续需要单独调这个二进制。
 
 宿主机访问：
 

@@ -81,15 +81,18 @@
 #define RTPROT_KERNEL     2
 #define RT_SCOPE_UNIVERSE 0
 #define RT_SCOPE_LINK     253
+#define RT_SCOPE_HOST     254
 #define RTN_UNICAST       1
 
 /* ifinfomsg.ifi_type / flags */
-#define ARPHRD_ETHER  1
-#define IFF_UP        0x1
-#define IFF_BROADCAST 0x2
-#define IFF_RUNNING   0x40
-#define IFF_MULTICAST 0x1000
-#define IFF_LOWER_UP  0x10000
+#define ARPHRD_ETHER    1
+#define ARPHRD_LOOPBACK 772
+#define IFF_UP          0x1
+#define IFF_BROADCAST   0x2
+#define IFF_LOOPBACK    0x8
+#define IFF_RUNNING     0x40
+#define IFF_MULTICAST   0x1000
+#define IFF_LOWER_UP    0x10000
 
 #define NLMSG_ALIGNTO     4U
 #define NLMSG_ALIGN(len)  (((len) + NLMSG_ALIGNTO - 1) & ~(NLMSG_ALIGNTO - 1))

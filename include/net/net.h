@@ -40,9 +40,25 @@ typedef struct {
     uint32_t mtu;
     bool up;
     bool link_up;
+    /*
+       lwIP 的接口序号（num+1），rtnetlink 的 ifi_index/ifa_index/
+       RTA_OIF 用它。lo 是 1、av0 是 2 —— lo 由 lwip_init() 里的
+       netif_init() 先加，av0 后加，这是 lwIP 的分配顺序。
+    */
+    uint8_t index;
+    /* lo 用 ARPHRD_LOOPBACK + IFF_LOOPBACK，并且没有 MAC/广播地址。 */
+    bool loop;
 } net_info_t;
 
 /* 返回 0 成功；-1 = 网络还没初始化 / 没有默认 netif */
 int net_get_info(net_info_t *out);
+
+/*
+   回环接口快照（127.0.0.1/8）。rtnetlink 用它把 lo 一起 dump 出来，
+   这样 `ip addr` / `ip link` / `ip route` 与 Linux 观感一致。
+
+   返回 0 成功；-1 = 网络还没初始化 / 没找到 lo0。
+*/
+int net_get_loop_info(net_info_t *out);
 
 #endif /* NET_NET_H */

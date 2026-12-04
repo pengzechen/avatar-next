@@ -8,11 +8,12 @@
 - 已验证：`/bin/nginx` 启动后宿主机 `curl` 返回
   `<html><body><h1>Avatar nginx</h1></body></html>`
 
-> **为什么默认单进程**：内核还没有 AF_UNIX `socketpair()`、`sendmsg()/recvmsg()`
-> 的 SCM_RIGHTS fd 传递，以及 `rt_sigsuspend()`；这三样是 nginx
-> master/worker 模式（`ngx_channel`、master 空闲循环）需要的。单进程模式
-> 不需要它们，HTTP 服务功能完整。等这些 syscall 补齐后再把
-> `master_process off` 去掉。
+> **为什么默认单进程**：AF_UNIX `socketpair()` 和 `eventfd2` 已在
+> 2026-12 补齐，但 nginx master/worker 模式还需要 `sendmsg()/recvmsg()`
+> 的 **SCM_RIGHTS** fd 传递（`ngx_channel` 用它把监听 socket 交给
+> worker）和 `rt_sigsuspend()`（master 空闲循环）。这两样仍然没有，
+> 所以 `master_process off` 先保留；单进程模式不需要它们，HTTP 服务
+> 功能完整。
 
 ---
 
@@ -128,16 +129,23 @@ riscv64 / x86_64 只是把 `PLATFORM`、`NET_SSH_PORT`、hostfwd 的端口换掉
 
 ## 四、已知限制
 
-- **master/worker 模式不可用**：默认配置已经改成 `master_process off`。
-  如果手动改回 `master_process on`，会依次遇到：
-  - `socketpair() failed ... Function not implemented`（AF_UNIX socketpair）；
-  - 即使补上 socketpair，`ngx_channel` 还需要 `sendmsg()/recvmsg()` 的
-    `SCM_RIGHTS` fd 传递；
-  - master 空闲循环还会用到 `rt_sigsuspend()`。
-  这些都不在本次改动范围内。
+- **master/worker 模式仍不可用**：默认配置是 `master_process off`。
+  `socketpair()` 的 `ENOSYS` 已经修掉（AF_UNIX SOCK_STREAM，read/write 与
+  sendmsg/recvmsg 都通），但手动改回 `master_process on` 仍会卡在：
+  - `ngx_channel` 需要 `sendmsg()/recvmsg()` 的 `SCM_RIGHTS` fd 传递
+    （当前 `msg_control` 被忽略，监听 fd 传不过去）；
+  - master 空闲循环需要 `rt_sigsuspend()`（仍未实现）。
+  所以本次只保证单进程模式。
+- **eventfd**：内核现在有 `eventfd2`（含 `EFD_SEMAPHORE`/`EFD_NONBLOCK`），
+  但 `tools/build_nginx.sh` 仍然删掉 `NGX_HAVE_EVENTFD`（nginx 自带的旧号
+  `SYS_eventfd = 323` 在三个架构上都不对）。要启用 epoll 的 eventfd 通知，
+  需要同时修 nginx 的号映射，不能只改内核。
 - `--without-http_*` 的模块集合与旧文档一致：没有 rewrite/gzip/proxy/
   fastcgi 等；静态文件、index、access、headers 等基础模块可用。
 - `/etc/nginx/nginx.conf` 是 rootfs 生成的固定配置；要改配置，直接改
   guest 里的 `/etc/nginx/nginx.conf` 后 `/bin/nginx -s reload`（单进程
   模式 reload 的语义也依赖信号，当前建议直接 kill 后重启）。
+- **本机互通已经可用**：内核现在有 `lo`（127.0.0.1/8），nginx 的
+  `listen 127.0.0.1:PORT`、`listen 0.0.0.0:PORT` 都能被同一台 Avatar 上的
+  客户端（或反向代理到本机后端）连上，不再需要绕 QEMU hostfwd。
 - 旧文档里的 `192.168.100.x` 是历史配置，当前是 `192.168.7.0/24`。

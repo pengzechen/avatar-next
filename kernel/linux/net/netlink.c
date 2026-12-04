@@ -15,8 +15,9 @@
        RTM_GETROUTE  → RTM_NEWROUTE  (rtmsg + RTA_*)
 
    不实现配置类请求（RTM_NEWADDR/DELADDR、RTM_NEWROUTE、RTM_NEWLINK set），
-   也不实现 netlink 组播/事件。地址来源是 net_get_info()（lwIP 的 av0）；
-   Avatar 只有一个静态 IPv4 接口和一条默认路由。
+   也不实现 netlink 组播/事件。地址来源是 net_get_info()（lwIP 的 av0）
+   和 net_get_loop_info()（lo）；Avatar 只有一个静态 IPv4 接口、一个回环
+   接口和对应的路由。
 
    响应一次生成到 netlink_sock_t.buf，带 NLM_F_MULTI，最后一条是
    NLMSG_DONE —— 这正是 busybox libnetlink 的 rtnl_dump_filter() 期望的形状。
@@ -111,12 +112,12 @@ static bool build_link(struct nl_builder *b, const net_info_t *ni)
     struct ifinfomsg *ifi = (struct ifinfomsg *)NLMSG_DATA(h);
     memset(ifi, 0, sizeof(*ifi));
     ifi->ifi_family = 0; /* AF_UNSPEC */
-    ifi->ifi_type = ARPHRD_ETHER;
-    ifi->ifi_index = 1;
-    ifi->ifi_flags = IFF_BROADCAST | IFF_MULTICAST;
-    if (ni->up)
+    ifi->ifi_type = ni->loop ? ARPHRD_LOOPBACK : ARPHRD_ETHER;
+    ifi->ifi_index = (int32_t)ni->index;
+    ifi->ifi_flags = ni->loop ? (IFF_LOOPBACK | IFF_UP | IFF_RUNNING) : (IFF_BROADCAST | IFF_MULTICAST);
+    if (!ni->loop && ni->up)
         ifi->ifi_flags |= IFF_UP | IFF_RUNNING;
-    if (ni->link_up)
+    if (!ni->loop && ni->link_up)
         ifi->ifi_flags |= IFF_LOWER_UP;
     ifi->ifi_change = 0;
 
@@ -125,7 +126,7 @@ static bool build_link(struct nl_builder *b, const net_info_t *ni)
 
     if (!b_attr(b, h, IFLA_IFNAME, ni->name, (uint32_t)strlen(ni->name) + 1))
         return false;
-    if (!b_attr(b, h, IFLA_ADDRESS, ni->mac, sizeof(ni->mac)))
+    if (!ni->loop && !b_attr(b, h, IFLA_ADDRESS, ni->mac, sizeof(ni->mac)))
         return false;
     if (!b_attr(b, h, IFLA_MTU, &mtu, sizeof(mtu)))
         return false;
@@ -145,8 +146,8 @@ static bool build_addr(struct nl_builder *b, const net_info_t *ni)
     ifa->ifa_family = AF_INET;
     ifa->ifa_prefixlen = (uint8_t)mask_prefix(ni->netmask);
     ifa->ifa_flags = IFA_F_PERMANENT;
-    ifa->ifa_scope = RT_SCOPE_UNIVERSE;
-    ifa->ifa_index = 1;
+    ifa->ifa_scope = ni->loop ? RT_SCOPE_HOST : RT_SCOPE_UNIVERSE;
+    ifa->ifa_index = ni->index;
 
     uint32_t ip = ni->ip;
     uint32_t mask = ni->netmask;
@@ -156,7 +157,8 @@ static bool build_addr(struct nl_builder *b, const net_info_t *ni)
         return false;
     if (!b_attr(b, h, IFA_ADDRESS, &ip, sizeof(ip)))
         return false;
-    if (!b_attr(b, h, IFA_BROADCAST, &bcast, sizeof(bcast)))
+    /* 回环地址没有广播地址，Linux 也不给 lo 导出 IFA_BROADCAST。 */
+    if (!ni->loop && !b_attr(b, h, IFA_BROADCAST, &bcast, sizeof(bcast)))
         return false;
     if (!b_attr(b, h, IFA_LABEL, ni->name, (uint32_t)strlen(ni->name) + 1))
         return false;
@@ -177,7 +179,7 @@ static bool build_route(struct nl_builder *b, const net_info_t *ni)
     uint32_t mask_be = ni->netmask;
     uint32_t net_be = nl_bswap32(nl_bswap32(ip_be) & nl_bswap32(mask_be));
     uint32_t gw_be = ni->gw;
-    uint32_t oif = 1;
+    uint32_t oif = ni->index;
 
     if (gw_be != 0) {
         struct nlmsghdr *h = b_msg(b, RTM_NEWROUTE, NLM_F_MULTI, sizeof(struct rtmsg));
@@ -219,6 +221,32 @@ static bool build_route(struct nl_builder *b, const net_info_t *ni)
     return true;
 }
 
+static bool build_loop_route(struct nl_builder *b, const net_info_t *lo)
+{
+    /* 127.0.0.0/8 dev lo scope host。Linux 把这条放在 local 表，但 busybox
+       `ip route` 只看 main 表；我们只有一张合成表，直接导出更直观。 */
+    uint32_t net_be = nl_bswap32(nl_bswap32(lo->ip) & nl_bswap32(lo->netmask));
+    uint32_t oif = lo->index;
+
+    struct nlmsghdr *h = b_msg(b, RTM_NEWROUTE, NLM_F_MULTI, sizeof(struct rtmsg));
+    if (!h)
+        return false;
+
+    struct rtmsg *rtm = (struct rtmsg *)NLMSG_DATA(h);
+    memset(rtm, 0, sizeof(*rtm));
+    rtm->rtm_family = AF_INET;
+    rtm->rtm_dst_len = (uint8_t)mask_prefix(lo->netmask);
+    rtm->rtm_table = RT_TABLE_MAIN;
+    rtm->rtm_protocol = RTPROT_KERNEL;
+    rtm->rtm_scope = RT_SCOPE_HOST;
+    rtm->rtm_type = RTN_UNICAST;
+    if (!b_attr(b, h, RTA_DST, &net_be, sizeof(net_be)))
+        return false;
+    if (!b_attr(b, h, RTA_OIF, &oif, sizeof(oif)))
+        return false;
+    return true;
+}
+
 static void nl_free_buf(netlink_sock_t *nl)
 {
     if (nl->buf)
@@ -253,17 +281,23 @@ int netlink_send(netlink_sock_t *nl, const void *buf, size_t len)
 
     struct nl_builder b = { .buf = nl->buf, .cap = NL_BUF_SIZE, .off = 0, .seq = req.nlmsg_seq };
     net_info_t ni;
+    net_info_t lo;
+    bool has_lo = (net_get_loop_info(&lo) == 0);
     bool ok = true;
 
     switch (req.nlmsg_type) {
     case RTM_GETLINK:
-        ok = (net_get_info(&ni) == 0) && build_link(&b, &ni);
+        /* 顺序与 Linux 一致：lo 在前（index 1），物理口在后（index 2）。
+           lo 万一不存在也不影响 av0 的 dump。 */
+        ok = (net_get_info(&ni) == 0) && (!has_lo || build_link(&b, &lo)) && build_link(&b, &ni);
         break;
     case RTM_GETADDR:
-        ok = (net_get_info(&ni) == 0) && build_addr(&b, &ni);
+        ok = (net_get_info(&ni) == 0) && (!has_lo || build_addr(&b, &lo)) && build_addr(&b, &ni);
         break;
     case RTM_GETROUTE:
         ok = (net_get_info(&ni) == 0) && build_route(&b, &ni);
+        if (ok && has_lo)
+            ok = build_loop_route(&b, &lo);
         break;
     case RTM_GETNEIGH:
         /* 没有 ARP 表导出；返回空 dump，`ip neigh` 显示为空而不是报错 */

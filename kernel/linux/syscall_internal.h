@@ -146,6 +146,18 @@ typedef struct task task_t;
 #define LINUX_SYS_EPOLL_CTL     21
 #define LINUX_SYS_EPOLL_PWAIT   22
 
+/*
+   eventfd2 (AArch64 / RISC-V 号，asm-generic 只定义了 19)。
+   旧号 eventfd 只在 x86_64 上存在（284），由 x86_translate_syscall()
+   翻译成 eventfd2；asm-generic 的 434 是 pidfd_open，不能拿来复用。
+*/
+#define LINUX_SYS_EVENTFD2 19
+
+/* eventfd2 flags（值与 Linux uapi 一致） */
+#define EFD_SEMAPHORE 0x00001
+#define EFD_NONBLOCK  0x00800
+#define EFD_CLOEXEC   0x80000
+
 /* x86_64 专属或翻译后的伪号(使用顶部空段避免与 Linux 号冲突) */
 #define X86_SYS_ARCH_PRCTL 0x7FFFFFFDULL
 #define X86_SYS_RSEQ       0x7FFFFFFCULL
@@ -376,6 +388,7 @@ void select_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current);
 void epoll_create1_handler(uint64_t regs[6], task_t *current);
 void epoll_ctl_handler(uint64_t regs[6], task_t *current);
 void epoll_pwait_handler(uint64_t regs[6], task_t *current);
+void eventfd2_handler(uint64_t regs[6], task_t *current);
 void getrandom_handler(uint64_t regs[6]);
 #if ARCH_X86_64
 void arch_prctl_handler(uint64_t regs[6], task_t *current);
@@ -479,6 +492,7 @@ void ioctl_handler(uint64_t regs[6], task_t *current);
 
 /* 网络 socket(net/sock_syscall.c) */
 void socket_handler(uint64_t regs[6], task_t *current);
+void socketpair_handler(uint64_t regs[6], task_t *current);
 void bind_handler(uint64_t regs[6], task_t *current);
 void listen_handler(uint64_t regs[6], task_t *current);
 void accept_handler(uint64_t regs[6], task_t *current);

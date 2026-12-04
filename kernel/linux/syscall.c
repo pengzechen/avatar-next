@@ -602,6 +602,19 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 228:
         *nr = LINUX_SYS_CLOCK_GETTIME;
         break; /* clock_gettime */
+    /*
+       eventfd(2)：x86_64 是 284（只有 count，没有 flags），
+       eventfd2 是 290（count, flags）。内部统一用 asm-generic 的 19。
+       284 必须显式把 flags 清零，否则 rsi 里的用户残留值会被
+       eventfd2_handler 当成非法 flag 返回 EINVAL。
+    */
+    case 284:
+        regs[1] = 0;
+        *nr = LINUX_SYS_EVENTFD2;
+        break; /* eventfd */
+    case 290:
+        *nr = LINUX_SYS_EVENTFD2;
+        break; /* eventfd2 */
     case 231:
         *nr = LINUX_SYS_EXIT_GROUP;
         break; /* exit_group */
@@ -1154,6 +1167,10 @@ void syscall_handler(trap_frame_t *frame)
         epoll_pwait_handler(regs, current);
         break;
 
+    case LINUX_SYS_EVENTFD2:
+        eventfd2_handler(regs, current);
+        break;
+
     /* --- 信号系统(实现位于 kernel/linux/signal.c)--- */
     case LINUX_SYS_RT_SIGACTION:
         sigaction_handler(regs, current);
@@ -1459,7 +1476,7 @@ void syscall_handler(trap_frame_t *frame)
         break;
 
     case LINUX_SYS_SOCKETPAIR:
-        regs[0] = (uint64_t)(int64_t)-ENOSYS;
+        socketpair_handler(regs, current);
         break;
 
     case LINUX_SYS_GETRANDOM:

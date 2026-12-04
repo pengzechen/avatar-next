@@ -145,9 +145,9 @@ if [ -n "${NGINX_BIN:-}" ] && [ -f "$NGINX_BIN" ]; then
         '    }' \
         '}' >"$ROOTFS_STAGE/etc/nginx/nginx.conf"
     printf '%s\n' '<html><body><h1>Avatar nginx</h1></body></html>' >"$ROOTFS_STAGE/www/index.html"
-    # master_process off：内核还没有 AF_UNIX socketpair（master/worker 的
-    # ngx_channel 需要它），也没有 rt_sigsuspend（master 空闲循环）。
-    # 单进程模式能正常 daemon 化并 serve；等 socketpair 补上再切回默认。
+    # master_process off：AF_UNIX socketpair 已经有了，但 ngx_channel 还需要
+    # sendmsg/recvmsg 的 SCM_RIGHTS 传监听 fd，master 空闲循环还需要
+    # rt_sigsuspend —— 这两样仍缺。单进程模式不需要它们，能正常 serve。
     echo "  [nginx installed → /bin/nginx (master_process off)]"
 fi
 

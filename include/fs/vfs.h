@@ -30,6 +30,7 @@ typedef enum {
     VFS_FILE_PIPE,
     VFS_FILE_PTY,
     VFS_FILE_SOCKET,
+    VFS_FILE_EVENTFD,
 } vfs_file_kind_t;
 
 struct vfs_file;
@@ -77,6 +78,9 @@ typedef struct vfs_file {
         struct {
             int16_t sock_idx;
         } sock;
+        struct {
+            int16_t eventfd_idx;
+        } eventfd;
     } u;
 } vfs_file_t;
 
@@ -84,6 +88,7 @@ int vfs_open(const char *path, int flags, int mode, vfs_file_t **out);
 int vfs_create_pipe_file(int pipe_idx, bool is_write_end, int flags, vfs_file_t **out);
 int vfs_create_pty_file(int pty_idx, bool is_master, int flags, const char *path, vfs_file_t **out);
 int vfs_create_socket_file(int sock_idx, int flags, vfs_file_t **out);
+int vfs_create_eventfd_file(int eventfd_idx, int flags, vfs_file_t **out);
 int vfs_close(vfs_file_t *file);
 void vfs_discard_unopened(vfs_file_t *file);
 void vfs_ref(vfs_file_t *file);
@@ -106,6 +111,7 @@ int vfs_register_fat_mount(const char *path);
 int vfs_socket_index(vfs_file_t *file);
 bool vfs_file_matches_socket(vfs_file_t *file, int sock_idx);
 bool vfs_file_matches_pty(vfs_file_t *file, int pty_idx, bool is_master);
+bool vfs_file_matches_eventfd(vfs_file_t *file, int eventfd_idx);
 int vfs_proc_fd_target(vfs_file_t *file, char *buf, size_t bufsz);
 int vfs_read_to_phys(vfs_file_t *file, uint64_t offset, void *buf, size_t len);
 int vfs_stat_path(const char *path, struct kernel_stat *st);

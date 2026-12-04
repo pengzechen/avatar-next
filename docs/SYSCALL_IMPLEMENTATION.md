@@ -1,9 +1,9 @@
 # 系统调用实现现状
 
-**统计日期**: 2026-11-10
-**统计口径**: `kernel/linux/syscall.c` 主 `switch` 里的 106 个具名
+**统计日期**: 2026-12-05
+**统计口径**: `kernel/linux/syscall.c` 主 `switch` 里的 107 个具名
 `LINUX_SYS_*` 入口。裸号兼容项（statfs / setitimer / affinity 等）和历史的
-`SYS_*` 自定义 ABI 单独统计，不与这 106 个混在一起。
+`SYS_*` 自定义 ABI 单独统计，不与这 107 个混在一起。
 
 > **“完整”是相对本项目定位而言**：核心路径可用、常见参数和错误路径基本正确、
 > 有 LTP 或 busybox 实际使用验证；**不等于**与 Linux 逐条语义一致。
@@ -13,13 +13,16 @@
 
 | 状态 | 数量 | 占比 |
 |------|------|------|
-| ✅ 相对完整 | **38** | 36% |
-| ⚠️ 不完整（能用，但缺选项/边界/错误语义） | **65** | 61% |
-| ❌ 桩（ENOSYS 或静默返回成功） | **3** | 3% |
-| **合计** | **106** | 100% |
+| ✅ 相对完整 | **39** | 36% |
+| ⚠️ 不完整（能用，但缺选项/边界/错误语义） | **66** | 62% |
+| ❌ 桩（ENOSYS 或静默返回成功） | **2** | 2% |
+| **合计** | **107** | 100% |
 
-3 个桩里 2 个明确返回 `ENOSYS`（`waitid`、`socketpair`）；只剩 `madvise`
-一个是**静默成功型桩**，调用方会以为操作生效了。`sendmsg/recvmsg` 已在
+2026-12 补上了 `eventfd2`（含 `EFD_SEMAPHORE`/`EFD_NONBLOCK`/`EFD_CLOEXEC`）
+和 AF_UNIX `socketpair`（`SOCK_STREAM`/`SOCK_DGRAM`，read/write、
+sendmsg/recvmsg、poll/epoll、shutdown 都可用），nginx/uWSGI 的相关
+`ENOSYS` 已消失。剩余 2 个桩：`waitid` 明确返回 `ENOSYS`，`madvise`
+仍是**静默成功型桩**，调用方会以为操作生效了。`sendmsg/recvmsg` 已在
 2026-12 补上（iovec 聚合/散开 + 用户指针拷贝），musl 的 DNS 解析因此可用。2026-11 的第四轮已经把原先 10 个静默桩（`mprotect`、
 `nanosleep`、`getrlimit`/`setrlimit`/`prlimit64`、`umask`、`prctl`、
 `set_robust_list`、`getgroups`/`setgroups`）改成真实实现。
@@ -31,9 +34,9 @@
 | 进程 / 身份 | 30 | 18 | 11 | 1 |
 | 文件 / I/O | 30 | 6 | 24 | 0 |
 | 内存 | 5 | 1 | 3 | 1 |
-| 信号 / 事件 | 9 | 4 | 5 | 0 |
+| 信号 / 事件 | 10 | 5 | 5 | 0 |
 | 系统信息 / 时间 | 16 | 9 | 7 | 0 |
-| 网络 | 16 | 0 | 13 | 3 |
+| 网络 | 16 | 0 | 16 | 0 |
 
 文件 I/O 没有桩，但 24/30 不完整：主路径都能用，缺的是错误语义和边界
 （目录读写、重复 close、`O_CLOEXEC`、dirfd 校验等）。网络同理：
@@ -41,7 +44,7 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 
 ## 三、明细
 
-### ✅ 相对完整（38）
+### ✅ 相对完整（39）
 
 - **进程 / 身份**：`exit`, `execve`, `wait4`, `gettid`, `getpid`, `getppid`,
   `getuid`, `geteuid`, `getgid`, `getegid`, `getresuid`, `getresgid`,
@@ -49,11 +52,11 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 - **文件 / I/O**：`pread64`, `pwrite64`, `lseek`, `dup`, `fstat`, `getcwd`
 - **内存**：`brk`
 - **信号 / 事件**：`rt_sigprocmask`, `rt_sigpending`, `rt_sigreturn`,
-  `epoll_create1`
+  `epoll_create1`, `eventfd2`（阻塞/非阻塞、EFD_SEMAPHORE、poll/epoll 均已验证）
 - **系统信息 / 时间**：`getcpu`, `getrlimit`, `setrlimit`, `prlimit64`,
   `umask`, `set_robust_list`, `nanosleep`, `times`, `personality`
 
-### ⚠️ 不完整（61）
+### ⚠️ 不完整（66）
 
 **进程 / 身份（11）**
 
@@ -96,8 +99,7 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 
 **信号 / 事件（5）**：`rt_sigaction`（无 siginfo / `SA_SIGINFO`，且 struct 直接
 裸写用户指针）、`ppoll`/`pselect6`（sigmask 忽略、事件位有限）、
-`epoll_ctl`（重复 ADD/非法 fd 错误码不全）、`epoll_pwait`（同上，且依赖 socketpair
-的用例跑不了）。
+`epoll_ctl`（重复 ADD/非法 fd 错误码不全）、`epoll_pwait`（同上）。
 
 **系统信息 / 时间（7）**：`clock_gettime`（忽略 clockid，全部返回 realtime）、
 `getrusage`（who 参数已校验、utime/stime 实时；但只填自身）、
@@ -106,23 +108,26 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 `futex`（仅 `FUTEX_WAIT`/`FUTEX_WAKE`）、
 `prctl`（PDEATHSIG/DUMPABLE/NAME/NO_NEW_PRIVS 已实现；未实现选项返回 EINVAL）。
 
-**网络（15）**：`socket`, `bind`, `listen`, `accept`, `accept4`, `connect`,
-`getsockname`, `getpeername`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg`,
-`setsockopt`, `getsockopt`, `shutdown`。支持 AF_INET 和只读的 AF_NETLINK（NETLINK_ROUTE）；`SOCK_STREAM`/`SOCK_DGRAM`
+**网络（16）**：`socket`, `socketpair`, `bind`, `listen`, `accept`, `accept4`,
+`connect`, `getsockname`, `getpeername`, `sendto`, `recvfrom`, `sendmsg`,
+`recvmsg`, `setsockopt`, `getsockopt`, `shutdown`。支持 AF_INET 和只读的 AF_NETLINK（NETLINK_ROUTE）；`SOCK_STREAM`/`SOCK_DGRAM`
 之外新增 `SOCK_RAW + IPPROTO_ICMP`（ping）。`sendmsg/recvmsg` 支持 iovec 聚合/
 散开（≤16 个 iovec、单次 ≤256 KiB），`setsockopt/getsockopt` 的 optval 已改为
 先拷进内核再处理；`bind/getsockname/getpeername` 的 sockaddr 仍是裸用户指针；
 `socket()` 不处理 `SOCK_CLOEXEC`；`accept4()` 只处理 `SOCK_NONBLOCK`。
+`socketpair()` 已不再是桩，但仍属“不完整”：只支持 `socketpair()` 本身，
+没有 `socket(AF_UNIX)` + bind/connect 的路径名 socket；AF_UNIX 两端各用
+64 KiB 环形缓冲，`sendmsg/recvmsg` 也还不支持 `SCM_RIGHTS` fd 传递；
+`getsockname/getpeername` 对 socketpair 仍按 `sockaddr_in` 返回 0.0.0.0:0。
 
-### ❌ 桩（3）
+### ❌ 桩（2）
 
 | syscall | 当前行为 |
 |---|---|
 | `waitid` | `ENOSYS` |
-| `socketpair` | `ENOSYS` |
 | `madvise` | 直接返回 0（建议不生效） |
 
-## 四、裸号兼容项（不计入上面的 106）
+## 四、裸号兼容项（不计入上面的 107）
 
 为了兼容 musl/busybox，`syscall.c` 还直接处理了一批原始 syscall 号。
 按逻辑 syscall 计约 20 个（`times`、`personality` 第四轮已提升为正式入口，
@@ -185,8 +190,10 @@ Linux 用户程序不走这里，仅保留给早期裸机测试：
    `sendfile` 的 offset/文件位置逐条对齐 —— 都是 LTP 现成能测的。
 4. **时间**：`clock_gettime` 支持 MONOTONIC；`nanosleep` 已真睡眠但精度
    受 100Hz tick 限制。
-5. **网络**：`sendmsg/recvmsg` 已补；再往上做要先补 `socketpair`，并把
-   `bind/getsockname/getpeername` 的 sockaddr 改成经 `copy_*_user_bytes` 访问。
+5. **网络**：`sendmsg/recvmsg` 和 `socketpair` 已补；下一步是
+   `SCM_RIGHTS`（nginx master/worker 传监听 fd）、`AF_UNIX` 路径名 socket，
+   并把 `bind/getsockname/getpeername` 的 sockaddr 改成经
+   `copy_*_user_bytes` 访问。
 
 ---
-**更新时间**: 2026-12-04
+**更新时间**: 2026-12-05

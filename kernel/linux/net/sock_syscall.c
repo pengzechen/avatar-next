@@ -32,6 +32,7 @@ struct kernel_sockaddr_in {
 #define SOCK_STREAM   1
 #define SOCK_DGRAM    2
 #define SOCK_NONBLOCK 04000
+#define SOCK_CLOEXEC  02000000
 #define O_NONBLOCK    04000
 
 static uint16_t ntohs_val(uint16_t x)
@@ -90,6 +91,117 @@ static int get_sock_idx(task_t *current, int fd)
     if (!obj)
         return -1;
     return vfs_socket_index(fd_obj_file(obj));
+}
+
+/*
+   socketpair(domain, type, protocol, sv[2])
+
+   只支持 AF_UNIX + SOCK_STREAM/SOCK_DGRAM —— 这正是 nginx 的
+   ngx_channel 和 uWSGI 内部通道用的组合。两个 fd 走普通 socket fd 的
+   路径（VFS_FILE_SOCKET -> ksock），所以 read/write 与
+   send/recv/sendmsg/recvmsg 都自动可用。
+
+   仍不支持 SCM_RIGHTS（sendmsg 的 msg_control 被丢弃）：nginx 的
+   master/worker 模式除了 socketpair 还要用它传监听 fd，本次不在范围内。
+*/
+void socketpair_handler(uint64_t regs[6], task_t *current)
+{
+    int domain = (int)regs[0];
+    int type = (int)regs[1];
+    int protocol = (int)regs[2];
+    void *usv = (void *)regs[3];
+
+    if (domain != 1 /* AF_UNIX */) {
+        regs[0] = (uint64_t)(int64_t)-EAFNOSUPPORT;
+        return;
+    }
+    if (!usv) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    int si[2];
+    int rc = ksock_pair(type, protocol, si);
+    if (rc < 0) {
+        regs[0] = (uint64_t)(int64_t)rc;
+        return;
+    }
+
+    int fd_flags = (type & SOCK_NONBLOCK) ? O_NONBLOCK : 0;
+
+    int pool0 = fd_pool_alloc();
+    if (pool0 < 0) {
+        ksock_close(si[0]);
+        ksock_close(si[1]);
+        regs[0] = (uint64_t)(int64_t)-EMFILE;
+        return;
+    }
+    int pool1 = fd_pool_alloc();
+    if (pool1 < 0) {
+        fd_pool_free(pool0);
+        ksock_close(si[0]);
+        ksock_close(si[1]);
+        regs[0] = (uint64_t)(int64_t)-EMFILE;
+        return;
+    }
+
+    vfs_file_t *vf0 = NULL;
+    vfs_file_t *vf1 = NULL;
+    if (vfs_create_socket_file(si[0], fd_flags, &vf0) != 0 || vfs_create_socket_file(si[1], fd_flags, &vf1) != 0) {
+        if (vf0)
+            vfs_discard_unopened(vf0);
+        if (vf1)
+            vfs_discard_unopened(vf1);
+        fd_pool_free(pool0);
+        fd_pool_free(pool1);
+        ksock_close(si[0]);
+        ksock_close(si[1]);
+        regs[0] = (uint64_t)(int64_t)-EMFILE;
+        return;
+    }
+    fd_obj_attach_vfs(pool0, vf0);
+    fd_obj_attach_vfs(pool1, vf1);
+
+    int fd0 = task_alloc_fd(current, pool0);
+    if (fd0 < 0) {
+        vfs_close(vf0);
+        vfs_close(vf1);
+        fd_pool_free(pool0);
+        fd_pool_free(pool1);
+        regs[0] = (uint64_t)(int64_t)-EMFILE;
+        return;
+    }
+    int fd1 = task_alloc_fd(current, pool1);
+    if (fd1 < 0) {
+        current->files->fd_table[fd0] = -1;
+        vfs_close(vf0);
+        vfs_close(vf1);
+        fd_pool_free(pool0);
+        fd_pool_free(pool1);
+        regs[0] = (uint64_t)(int64_t)-EMFILE;
+        return;
+    }
+
+    int sv[2] = { fd0, fd1 };
+    if (copy_to_user_bytes(sv, usv, sizeof(sv)) < 0) {
+        current->files->fd_table[fd0] = -1;
+        current->files->fd_table[fd1] = -1;
+        vfs_close(vf0);
+        vfs_close(vf1);
+        fd_pool_free(pool0);
+        fd_pool_free(pool1);
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    if (type & SOCK_CLOEXEC) {
+        current->files->fd_cloexec[fd0 / 8] |= (uint8_t)(1U << (fd0 % 8));
+        current->files->fd_cloexec[fd1 / 8] |= (uint8_t)(1U << (fd1 % 8));
+    }
+
+    KLOG_SYSCALL("[ksock] socketpair: pid=%u fds=%d,%d si=%d,%d type=0x%x\n", current->id, fd0, fd1, si[0], si[1],
+                 type);
+    regs[0] = 0;
 }
 
 /*
