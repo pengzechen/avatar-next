@@ -74,6 +74,7 @@ def _checked(q, cmd: str, timeout: float) -> None:
     q.wait_for(LIST_OK, timeout, since=since, desc=f"命令 {cmd!r}")
 
 
+
 def _rootfs_stale(arch, bins: pathlib.Path, ctx: TestContext) -> bool:
     rootfs = platforms.rootfs_path(ctx.artifacts, arch, "normal", ctx.smp)
     if not rootfs.is_file():
@@ -108,21 +109,13 @@ def run(ctx: TestContext, report: Report, arches, subset_name: str = "smoke") ->
             try:
                 q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
                 if subset:
-                    # 不要把子集拼成一条长命令：宿主的串口控制台会按终端宽度
-                    # 折行，实测会把 `LTP_TESTS="..."` 拆成两行，变量根本没
-                    # 生效（结果跑成全量）。改成写一个小文件，每条命令都
-                    # 等一个执行后的哨兵再发下一条 —— 连续 send 也会丢字节。
-                    # 只用 shell 内建：不依赖 cat/tr/chmod 这些 applet，也不
-                    # 用 `VAR="$(...)" cmd` 这种前缀赋值 —— 实测这个 busybox
-                    # 在"前缀赋值 + 命令替换"组合下会把 cat 输出漏到终端且
-                    # 变量没传进去，结果跑成全量。逐条追加、再 export 最稳。
-                    _checked(q, 'LTP_TESTS=""', ctx.timeout(15))
+                    # 用 /tmp/ltp.list 传子集：每条只有
+                    # `echo <name> >> /tmp/ltp.list`，比超长的
+                    # LTP_TESTS="..." 抗串口丢字节；run_ltp.sh 本来就支持
+                    # 这个文件（LTP_TESTS 为空时读取）。
+                    _checked(q, 'rm -f /tmp/ltp.list', ctx.timeout(15))
                     for name in subset:
-                        _checked(
-                            q,
-                            f'LTP_TESTS="$LTP_TESTS {name}"',
-                            ctx.timeout(15),
-                        )
+                        _checked(q, f'echo {name} >> /tmp/ltp.list', ctx.timeout(15))
                     # **source** 而不是 exec：宿主当前的 execve 没有把导出的
                     # 环境变量传给子进程（实测 `export X=...; sh -c 'echo $X'`
                     # 打印空）。source 在同一个 shell 里执行，变量可见。
