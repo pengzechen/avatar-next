@@ -948,99 +948,82 @@ void wait_handler(uint64_t regs[6], task_t *me)
     KLOG_SYSCALL("[wait] enter: pid=%u wait_pid=%d wstatus=0x%llx options=0x%x rusage=0x%llx\n", me->id, wait_pid,
                  regs[1], options, regs[3]);
 
-    /* 先判断是否存在匹配的子进程 */
-    bool has_matching_child = false;
-    for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_slot_occupied[i])
-            continue;
-        task_t *t = &g_task_pool[i];
-        if (task_is_thread(t))
-            continue;
-        if (t->parent_id != me->id)
-            continue;
-        if (wait_pid > 0 && (int)t->id != wait_pid)
-            continue;
-        has_matching_child = true;
-        break;
-    }
-
-    if (!has_matching_child) {
-        KLOG_SYSCALL("[wait] pid=%u no matching child for wait_pid=%d\n", me->id, wait_pid);
-        regs[0] = (uint64_t)(int64_t)-ECHILD;
-        return;
-    }
-
-    /* 查找已退出的子进程 */
-    task_t *found = NULL;
-    for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_slot_occupied[i])
-            continue;
-        task_t *t = &g_task_pool[i];
-        if (task_is_thread(t))
-            continue;
-        if (t->parent_id != me->id)
-            continue;
-        if (wait_pid > 0 && (int)t->id != wait_pid)
-            continue;
-        if (t->state == TASK_DEAD) {
-            found = t;
+    /*
+       wait4 必须循环：task_block() 并不保证只在目标子进程退出时返回。
+       定时器/调度器/信号都可能让它提前醒一次；以前醒后只扫一遍就
+       ECHILD，LTP 的 tst_test 因此大面积 BROK（子进程还没退出，父进程
+       已经报 waitpid(pid)=ECHILD 并 exit）。
+    */
+    for (;;) {
+        /* 先判断是否存在匹配的子进程 */
+        bool has_matching_child = false;
+        for (uint32_t i = 0; i < TASK_MAX; i++) {
+            if (!g_slot_occupied[i])
+                continue;
+            task_t *t = &g_task_pool[i];
+            if (task_is_thread(t))
+                continue;
+            if (t->parent_id != me->id)
+                continue;
+            if (wait_pid > 0 && (int)t->id != wait_pid)
+                continue;
+            has_matching_child = true;
             break;
         }
-    }
 
-    if (found) {
-        KLOG_SYSCALL("[wait] pid=%u reap immediately child=%u status=%d signal=%d\n", me->id, found->id,
-                     found->exit_status, found->exit_signal);
-        if (!wait_write_result(regs[1], regs[3], found)) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
+        if (!has_matching_child) {
+            KLOG_SYSCALL("[wait] pid=%u no matching child for wait_pid=%d\n", me->id, wait_pid);
+            regs[0] = (uint64_t)(int64_t)-ECHILD;
             return;
         }
-        regs[0] = (uint64_t)found->id;
-        task_reap_dead(found);
-        return;
-    }
 
-    /* 无已退出的子进程 */
-    if (options & WNOHANG) {
-        KLOG_SYSCALL("[wait] pid=%u WNOHANG no exited child\n", me->id);
-        regs[0] = 0;
-        return;
-    }
-
-    /* 阻塞等待 */
-    KLOG_SYSCALL("[wait] pid=%u block wait_pid=%d\n", me->id, wait_pid);
-    me->is_waiting = true;
-    me->wait_pid = (wait_pid > 0) ? (uint32_t)wait_pid : (uint32_t)-1;
-    task_block(NULL);
-    me->is_waiting = false;
-    KLOG_SYSCALL("[wait] pid=%u resumed wait_pid=%d\n", me->id, wait_pid);
-
-    for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_slot_occupied[i])
-            continue;
-        task_t *t = &g_task_pool[i];
-        if (task_is_thread(t))
-            continue;
-        if (t->parent_id != me->id)
-            continue;
-        if (wait_pid > 0 && (int)t->id != wait_pid)
-            continue;
-        if (t->state == TASK_DEAD) {
-            found = t;
-            break;
+        /* 查找已退出的子进程 */
+        task_t *found = NULL;
+        for (uint32_t i = 0; i < TASK_MAX; i++) {
+            if (!g_slot_occupied[i])
+                continue;
+            task_t *t = &g_task_pool[i];
+            if (task_is_thread(t))
+                continue;
+            if (t->parent_id != me->id)
+                continue;
+            if (wait_pid > 0 && (int)t->id != wait_pid)
+                continue;
+            if (t->state == TASK_DEAD) {
+                found = t;
+                break;
+            }
         }
-    }
-    if (found) {
-        KLOG_SYSCALL("[wait] pid=%u reap after wake child=%u status=%d signal=%d\n", me->id, found->id,
-                     found->exit_status, found->exit_signal);
-        if (!wait_write_result(regs[1], regs[3], found)) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
+
+        if (found) {
+            KLOG_SYSCALL("[wait] pid=%u reap child=%u status=%d signal=%d\n", me->id, found->id, found->exit_status,
+                         found->exit_signal);
+            if (!wait_write_result(regs[1], regs[3], found)) {
+                regs[0] = (uint64_t)(int64_t)-EFAULT;
+                return;
+            }
+            regs[0] = (uint64_t)found->id;
+            task_reap_dead(found);
             return;
         }
-        regs[0] = (uint64_t)found->id;
-        task_reap_dead(found);
-    } else {
-        KLOG_SYSCALL("[wait] pid=%u resumed but no dead child for wait_pid=%d\n", me->id, wait_pid);
-        regs[0] = (uint64_t)(int64_t)-ECHILD;
+
+        /* 无已退出的子进程 */
+        if (options & WNOHANG) {
+            KLOG_SYSCALL("[wait] pid=%u WNOHANG no exited child\n", me->id);
+            regs[0] = 0;
+            return;
+        }
+
+        KLOG_SYSCALL("[wait] pid=%u block wait_pid=%d\n", me->id, wait_pid);
+        me->is_waiting = true;
+        me->wait_pid = (wait_pid > 0) ? (uint32_t)wait_pid : (uint32_t)-1;
+        task_block(NULL);
+        me->is_waiting = false;
+
+        /*
+           这里不直接返回 -EINTR：LTP 的 heartbeat 用 SIGUSR1，signal()
+           在 Linux 上是 SA_RESTART 语义，wait4 应当继续睡。终止类信号
+           由调度/退出路径处理；这里只处理“醒来后重新检查孩子”。
+        */
     }
 }

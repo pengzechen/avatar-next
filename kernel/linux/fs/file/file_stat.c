@@ -57,7 +57,20 @@ void fstat_handler(uint64_t regs[6], task_t *current)
                      (obj && fd_obj_file(obj)) ? (int)fd_obj_file(obj)->kind : -1);
     }
     struct kernel_stat kst;
-    if (fd == 0 || fd == 1 || fd == 2 || (obj && !fd_obj_file(obj))) {
+    /*
+       fd 0/1/2 只有在「仍是隐式控制台」时才是字符设备。被显式 close
+       后又被 open/dup 复用的 fd（例如 LTP fcntl01 关掉 fd 0 再 open
+       目录拿回 0）必须走真实 vfs_file；否则 fstat 会错误返回 char
+       device，fdopendir 报 ENOTDIR。
+    */
+    bool console_fd = false;
+    if (obj) {
+        if (!fd_obj_file(obj))
+            console_fd = true; /* dup 出来的控制台对象 */
+    } else if (fd >= 0 && fd <= 2) {
+        console_fd = !(current->files->fd_console_closed & (uint8_t)(1U << fd));
+    }
+    if (console_fd) {
         memset(&kst, 0, sizeof(kst));
         kst.st_mode = 0020666; /* character device */
         kst.st_rdev = (5 << 8) | (fd == 0 ? 0 : 1);
