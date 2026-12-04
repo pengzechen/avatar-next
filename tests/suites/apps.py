@@ -15,9 +15,10 @@ rootfs** + 测试框架构建的当前内核。
 from __future__ import annotations
 
 import pathlib
+import time
 
 from framework.context import SkipTest, TestContext
-from framework.qemu import strip_ansi
+from framework.qemu import QemuTimeout, strip_ansi
 from framework.report import Report
 
 SUITE = "apps"
@@ -54,6 +55,28 @@ def _check_fail_lines(text: bytes, program: str) -> None:
     assert passes, f"{program} 没有解析到任何 [PASS] 行（程序没跑起来？）"
 
 
+def _run_command(q, cmd: str, timeout: float, desc: str) -> None:
+    """发命令并等 === Done ===；串口丢字节时 Ctrl-C 后重发。"""
+    last = None
+    for _ in range(4):
+        since = q.mark()
+        q.send_slow(cmd.encode() + b"\n", chunk=1, delay=0.01)
+        try:
+            q.wait_for(
+                rb"=== Done ===",
+                timeout,
+                since=since,
+                forbidden=FORBIDDEN,
+                desc=desc,
+            )
+            return
+        except QemuTimeout as exc:
+            last = exc
+            q.send(b"\x03\n")
+            time.sleep(0.2)
+    raise last
+
+
 def _run_prebuilt(ctx, report, arch, name: str, cmd: str) -> None:
     def one(arch=arch):
         rootfs = _prebuilt_rootfs(arch)
@@ -69,15 +92,7 @@ def _run_prebuilt(ctx, report, arch, name: str, cmd: str) -> None:
         log = ctx.log_path(SUITE, arch, name)
         try:
             q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
-            since = q.mark()
-            q.send_line(cmd)
-            q.wait_for(
-                rb"=== Done ===",
-                ctx.timeout(),
-                since=since,
-                forbidden=FORBIDDEN,
-                desc=f"{arch.name} {cmd}",
-            )
+            _run_command(q, cmd, ctx.timeout(), f"{arch.name} {cmd}")
         finally:
             q.stop()
         _check_fail_lines(log.read_bytes(), cmd)
@@ -103,15 +118,7 @@ def _run_builtin(ctx, report, arch, name: str, cmd: str) -> None:
         log = ctx.log_path(SUITE, arch, name)
         try:
             q.wait_shell(ctx.timeout(), desc=f"{arch.name} 宿主 shell")
-            since = q.mark()
-            q.send_slow(cmd.encode() + b"\n")
-            q.wait_for(
-                rb"=== Done ===",
-                ctx.timeout(),
-                since=since,
-                forbidden=FORBIDDEN,
-                desc=f"{arch.name} {cmd}",
-            )
+            _run_command(q, cmd, ctx.timeout(), f"{arch.name} {cmd}")
         finally:
             q.stop()
         _check_fail_lines(log.read_bytes(), cmd)
