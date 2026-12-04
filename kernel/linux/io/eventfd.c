@@ -64,7 +64,8 @@ static eventfd_t *eventfd_get(int idx)
 */
 static void eventfd_notify(int idx, uint32_t events)
 {
-    for (int i = 0; i < FD_POOL_SIZE; i++) {
+    int cap = fd_pool_capacity();
+    for (int i = 0; i < cap; i++) {
         vfs_file_t *f = fd_obj_file(&g_fd_pool[i]);
         if (vfs_file_matches_eventfd(f, idx))
             fd_notify_waiters(i, events);

@@ -66,6 +66,7 @@ typedef struct task task_t;
 #define LINUX_SYS_SET_TID_ADDR    96
 #define LINUX_SYS_FUTEX           98
 #define LINUX_SYS_SET_ROBUST_LIST 99
+#define LINUX_SYS_GET_ROBUST_LIST 100
 #define LINUX_SYS_NANOSLEEP       101
 #define LINUX_SYS_CLOCK_NANOSLEEP 115
 #define LINUX_SYS_CLOCK_GETTIME   113
@@ -216,6 +217,7 @@ typedef struct task task_t;
 #define EBADF         9
 #define EIO           5
 #define ENXIO         6
+#define E2BIG         7
 #define ENOEXEC       8
 #define EINVAL        22
 #define ENOENT        2
@@ -462,6 +464,7 @@ void syscall_rlimit_handler(uint64_t syscall_num, uint64_t regs[6], task_t *task
 void syscall_umask_handler(uint64_t regs[6], task_t *task);
 void syscall_prctl_handler(uint64_t regs[6], task_t *task);
 void syscall_robust_list_handler(uint64_t regs[6], task_t *task);
+void syscall_get_robust_list_handler(uint64_t regs[6], task_t *task);
 void syscall_times_handler(uint64_t regs[6], task_t *task);
 void syscall_personality_handler(uint64_t regs[6], task_t *task);
 

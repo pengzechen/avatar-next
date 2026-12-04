@@ -671,6 +671,9 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 273:
         *nr = LINUX_SYS_SET_ROBUST_LIST;
         break; /* set_robust_list */
+    case 274:
+        *nr = LINUX_SYS_GET_ROBUST_LIST;
+        break; /* get_robust_list */
     case 292:
         *nr = LINUX_SYS_DUP3;
         break; /* dup3 */
@@ -1396,6 +1399,10 @@ void syscall_handler(trap_frame_t *frame)
 
     case LINUX_SYS_SET_ROBUST_LIST:
         syscall_robust_list_handler(regs, current);
+        break;
+
+    case LINUX_SYS_GET_ROBUST_LIST:
+        syscall_get_robust_list_handler(regs, current);
         break;
 
     case LINUX_SYS_TIMES:

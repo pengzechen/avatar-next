@@ -30,18 +30,34 @@ python3 /root/daemonize.py /tmp/gunicorn.log /usr/bin/gunicorn \
 gunicorn 监听 `0.0.0.0:8000`，宿主机 `18000 -> 8000`，响应头会变成
 `Server: gunicorn`。
 
-uWSGI 目前**未跑通**，已尝试两条路：
+2026-12 起 `pip install uwsgi` **可以跑通**（2.0.31 源码构建）。
+之前失败的原因不在 uWSGI，而在内核和 rootfs：
 
-1. `pip install uwsgi`（2.0.31 源码构建）：补了 Python 头文件和
-   `python3-config` 后仍然在 uWSGI core 编译阶段失败；
-2. Alpine v3.20 预编译 `uwsgi 2.0.25.1 + uwsgi-python3`：从 APK
-   提取 binary/plugin/lib 后，`uwsgi --version` 直接 `Segmentation fault`
-   （exit 139）。
+- `execve` 把单条 argv 静默截断到 255 字节，`/bin/sh -c "gcc ..."`
+  传给 gcc 的命令行不完整，报 `gcc: fatal error: no input files`；
+- 全局 fd 池只有 128，`ld` 链接约 150 个 `.o` 时报
+  `No file descriptors available`；
+- GCC overlay 缺 `linux-headers`，Python overlay 缺 `python3-dev`；
+- uWSGI 的 robust mutex 探测遇到 `FUTEX_LOCK_PI`/`get_robust_list`
+  返回 ENOSYS 后直接 `exit(1)`。
 
-因此当前推荐 gunicorn。内核侧原本缺的 AF_UNIX `socketpair()` 和
-`eventfd2` 已在 2026-12 补齐（`ENOSYS` 不再是阻塞点），但 uWSGI 仍然在
-`--version` 阶段 SIGSEGV，属于它自身的 musl/内核兼容性问题，不能只靠
-pip 安装；要继续需要单独调这个二进制。
+修复后：
+
+```sh
+pip install uwsgi
+cat >/tmp/wsgi.py <<'PY'
+def application(environ, start_response):
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    return [b"hello-uwsgi\n"]
+PY
+uwsgi --http-socket 127.0.0.1:18091 --wsgi-file /tmp/wsgi.py \
+      --master --processes 1
+# 访问 127.0.0.1:18091 返回 hello-uwsgi
+```
+
+`--http`（uWSGI 自带的独立 http 路由进程）仍会超时，当前请用
+`--http-socket`；nginx 若要 `uwsgi_pass` 还需要重新构建带
+`http_uwsgi_module` 的 nginx。gunicorn 仍是可用的备选方案。
 
 宿主机访问：
 

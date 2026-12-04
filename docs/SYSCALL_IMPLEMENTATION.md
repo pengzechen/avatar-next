@@ -1,9 +1,9 @@
 # 系统调用实现现状
 
 **统计日期**: 2026-12-05
-**统计口径**: `kernel/linux/syscall.c` 主 `switch` 里的 107 个具名
+**统计口径**: `kernel/linux/syscall.c` 主 `switch` 里的 108 个具名
 `LINUX_SYS_*` 入口。裸号兼容项（statfs / setitimer / affinity 等）和历史的
-`SYS_*` 自定义 ABI 单独统计，不与这 107 个混在一起。
+`SYS_*` 自定义 ABI 单独统计，不与这 108 个混在一起。
 
 > **“完整”是相对本项目定位而言**：核心路径可用、常见参数和错误路径基本正确、
 > 有 LTP 或 busybox 实际使用验证；**不等于**与 Linux 逐条语义一致。
@@ -14,9 +14,9 @@
 | 状态 | 数量 | 占比 |
 |------|------|------|
 | ✅ 相对完整 | **39** | 36% |
-| ⚠️ 不完整（能用，但缺选项/边界/错误语义） | **66** | 62% |
+| ⚠️ 不完整（能用，但缺选项/边界/错误语义） | **67** | 62% |
 | ❌ 桩（ENOSYS 或静默返回成功） | **2** | 2% |
-| **合计** | **107** | 100% |
+| **合计** | **108** | 100% |
 
 2026-12 补上了 `eventfd2`（含 `EFD_SEMAPHORE`/`EFD_NONBLOCK`/`EFD_CLOEXEC`）
 和 AF_UNIX `socketpair`（`SOCK_STREAM`/`SOCK_DGRAM`，read/write、
@@ -31,7 +31,7 @@ sendmsg/recvmsg、poll/epoll、shutdown 都可用），nginx/uWSGI 的相关
 
 | 子系统 | 总数 | 完整 | 不完整 | 桩 |
 |--------|------|------|--------|----|
-| 进程 / 身份 | 30 | 18 | 11 | 1 |
+| 进程 / 身份 | 31 | 18 | 12 | 1 |
 | 文件 / I/O | 30 | 6 | 24 | 0 |
 | 内存 | 5 | 1 | 3 | 1 |
 | 信号 / 事件 | 10 | 5 | 5 | 0 |
@@ -56,7 +56,7 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 - **系统信息 / 时间**：`getcpu`, `getrlimit`, `setrlimit`, `prlimit64`,
   `umask`, `set_robust_list`, `nanosleep`, `times`, `personality`
 
-### ⚠️ 不完整（66）
+### ⚠️ 不完整（67）
 
 **进程 / 身份（11）**
 
@@ -65,6 +65,7 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 | `clone` | fork 和 pthread 线程可用；vfork 退化成 fork，未实现的 flag 被忽略 |
 | `exit_group` | 通过 `sched_kill_task()` 在目标核 `rq_lock` 下置 DEAD 并摘链；不等待兄弟线程真正下 CPU 就返回 |
 | `set_tid_addr` | 清 CTID 时裸写用户指针，坏地址可导致内核 #PF |
+| `get_robust_list` | 返回 `task_t.robust_list`，让 musl 认为 robust mutex 可用；还没有 owner-died 链表遍历，`get_robust_list(pid!=self)` 只看当前任务 |
 | `setuid` / `setgid` / `setresuid` / `setresgid` | 直接改 ID；无权限检查、无 saved-set 语义 |
 | `setpgid` | 不校验 pgid 是否存在/同会话（`setpgid02` 失败） |
 | `kill` / `tkill` / `tgkill` | 无权限检查；`kill(-1)` 只广播当前 pgid；信号队列满不返回 EAGAIN（`tgkill02` 失败） |
@@ -105,7 +106,7 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 `getrusage`（who 参数已校验、utime/stime 实时；但只填自身）、
 `uname`（坏地址已返回 EFAULT，`uname02` 通过）、
 `sysinfo`（多数字段为 0/估算）、`getrandom`（LCG，忽略 flags 与阻塞语义）、
-`futex`（仅 `FUTEX_WAIT`/`FUTEX_WAKE`）、
+`futex`（仅 `FUTEX_WAIT`/`FUTEX_WAKE`；`FUTEX_LOCK_PI` 等显式返回 `ENOTSUP`，让 musl/uWSGI 走非 PI 的 robust mutex）、
 `prctl`（PDEATHSIG/DUMPABLE/NAME/NO_NEW_PRIVS 已实现；未实现选项返回 EINVAL）。
 
 **网络（16）**：`socket`, `socketpair`, `bind`, `listen`, `accept`, `accept4`,
@@ -127,7 +128,7 @@ AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 | `waitid` | `ENOSYS` |
 | `madvise` | 直接返回 0（建议不生效） |
 
-## 四、裸号兼容项（不计入上面的 107）
+## 四、裸号兼容项（不计入上面的 108）
 
 为了兼容 musl/busybox，`syscall.c` 还直接处理了一批原始 syscall 号。
 按逻辑 syscall 计约 20 个（`times`、`personality` 第四轮已提升为正式入口，

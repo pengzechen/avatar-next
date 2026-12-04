@@ -37,6 +37,11 @@ static spinlock_t g_fd_pool_lock = SPINLOCK_INIT;
 /* 池数组本体：mm/mmap.c 等其它模块通过 extern 在 fd_pool.h 中可见。 */
 fd_obj_t g_fd_pool[FD_POOL_SIZE];
 
+int fd_pool_capacity(void)
+{
+    return FD_POOL_SIZE;
+}
+
 int fd_pool_alloc(void)
 {
     uint64_t flags = arch_irq_save();

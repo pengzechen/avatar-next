@@ -130,23 +130,27 @@ glibc；Python 包本身就是 musl 原生二进制。
 ## 五、已知限制
 
 - 没有 venv/`ensurepip` 入口；pip 本身已预装，纯 Python wheel 可安装。
-- 没有 GCC/G++、`python3-dev`（见上面的镜像说明）；编译 Python C 扩展
-  需要另装 GCC/headers。
+- 默认 `PYTHON_DEV=1` 的 overlay 只含 Python；编译 C 扩展/sdist 需要同时
+  开 `GCC_DEV=1`（含 `linux-headers`）。2026-12 起 Python overlay 也装了
+  `python3-dev`（`Python.h` + `python3-config`），GCC overlay 装了
+  `linux-headers`，`pip install uwsgi` 这类源码包可以直接构建。
 - **`pip install` 依赖 VFS rename 覆盖修复**：lwext4 原实现遇到目标已存在
   会返回 `EEXIST`，pip 的 `os.replace(INSTALLER.tmp, INSTALLER)` 会失败。
   `fs/vfs/vfs.c` 现在补了“目标存在时先 unlink/rmdir 再 rename”的 POSIX
   语义；旧内核上 pip 会报 `FileExistsError` / `OSError`。
-- **Python `subprocess` + `PIPE` 目前会 EBADF**（内核/`_posixsubprocess`
-  的 fd 问题，待查）。因此 `pip` 的 musllinux 标签探测已在 overlay 里
-  改成固定 `musl 1.2`；依赖 `subprocess.PIPE` 的包/`pip` 构建 sdist 可能
-  失败。纯 wheel 安装不受影响。
+- **Python `subprocess` + `PIPE`**：历史上有过 EBADF（pipe fd 的 fstat
+  返回 EBADF，见 `docs/bugfix/PIP_BUILD_ISOLATION_FIXES.md`）。2026-12
+  已验证 pip 的 build isolation + sdist 构建链路可用（`pip install uwsgi`
+  成功）；如果再遇到，先按那份文档查 `pipe_ops.stat`。
+- **长命令行**：`execve` 以前把单条 argv 截到 255 字节、全局 fd 池只有
+  128，`gcc`/`ld` 的编译和链接命令会因此失败。详见
+  `docs/bugfix/PIP_UWSGI_BUILD_FIXES.md`。
 - `/etc/hosts` 里仍写死镜像 IP：清华 `101.6.15.130`、PyPI/Fastly
   `151.101.0.223`。DNS 已经可用（`/etc/resolv.conf` → `192.168.7.3`），
   这些条目只是不依赖外部 DNS 的兜底；镜像站换 IP 时仍需同步更新。
 - 墙上时钟来自 rootfs 镜像的 ext4 `write_time`，不是真实 RTC。镜像构建
   很久以后再启动，时间会停在构建时刻；证书过期后 HTTPS 会失败。
-- `pip install` 下载纯 wheel 没问题；需要本地编译的 sdist / 依赖
-  `subprocess.PIPE` 的构建流程仍可能失败（见上一条），要编译 C 扩展还需
-  GCC/`python3-dev`。
+- `pip install` 纯 wheel 和源码 sdist 都已可用；本地编译需要
+  `GCC_DEV=1 PYTHON_DEV=1` 的 rootfs。
 - 动态链接 musl；把 Python 拷到别的 rootfs 时记得同时带
   `/lib/ld-musl-<arch>.so.1` 和 `/usr/lib/python3.12`。

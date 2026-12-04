@@ -62,6 +62,7 @@ if [ -f "apps/busybox-$ARCH" ]; then
                   vi sed awk head tail sort uniq tr cut date sleep touch \
                   chmod chown mount umount df du free uptime dmesg less more \
                   env printenv mktemp tar gzip gunzip md5sum sha256sum base64 \
+                  dirname basename readlink realpath which \
                   tty stty clear busybox; do
         ln "$ROOTFS_STAGE/busybox" "$ROOTFS_STAGE/bin/$applet"
     done

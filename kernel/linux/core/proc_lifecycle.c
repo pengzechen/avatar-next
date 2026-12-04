@@ -26,12 +26,12 @@
 #include "linux/exec/elf_loader.h"
 #include "task/task.h"
 #include "linux/signal.h"
-#include "task/cpu.h" /* get_current_cpu_id / AVATAR_MAX_CPUS(execve argv 副本按 CPU 分行) */
 #include "task/sched.h"
 #include "task/switch.h"
 #include "mm/user_layout.h"
 #include "mm/mm_vm.h"
 #include "mm/pmm.h"
+#include "mm/kmalloc.h"
 #include "mm/vm_user.h"
 #include "string.h"
 #include "klog.h"
@@ -123,31 +123,94 @@ extern bool g_slot_occupied[TASK_MAX];
 extern uint8_t g_task_stacks[TASK_MAX][TASK_STACK_SIZE];
 extern uint32_t g_task_id_cnt;
 
-#define EXEC_MAX_ARGC   128
-#define EXEC_MAX_ARGLEN 256
-#define EXEC_MAX_ENVC   128
-#define EXEC_MAX_ENVLEN 256
+/*
+    execve 的 argv/envp 拷贝缓冲。
+
+    以前是 per-CPU 静态数组（char [CPU][ARGC][256]），同时带来两个问题：
+      1. 每条参数被静默截断到 255 字节 —— `/bin/sh -c "gcc ..."` 的整条
+         命令行是一个参数，uWSGI 的编译命令约 6 KiB，截断后 gcc 只看到
+         半条 "-DUWSGI_..." 参数，报 "no input files"；
+      2. 缓冲被同一个 CPU 上先后两个 execve 共享。A 进程刚把参数拷进来，
+         在 ELF 装载/文件 I/O 期间让出 CPU，B 进程的 execve 把同一块
+         缓冲覆盖掉；A 最终拿到 B 的 argv（表现为 `/bin/gcc --version |
+         /bin/head -1` 里 gcc 收到 argv[0]="head"、argv[1]="-1"）。
+
+    现在改成每次 execve 临时 kmalloc 一块，elf_setup_stack 把字符串写进
+    新用户栈之后立刻释放。不同任务/不同 CPU 之间不再有任何共享。
+*/
+#define EXEC_ARG_BUF_SIZE (64 * 1024)
+#define EXEC_ENV_BUF_SIZE (32 * 1024)
+
+#define EXEC_MAX_ARGC 512
+#define EXEC_MAX_ENVC 128
+
+/* 与 kernel/linux/fs/path/path.c 的 USER_PTR_LIMIT 一致，用于避免
+   copy_string_from_user() 的整段范围检查在字符串贴近用户地址上限时误判。 */
+#define EXEC_USER_LIMIT 0x80000000ULL
 
 /*
-   execve 的 argv 内核副本, 必须按 CPU 分行。
+   把用户空间的 argv/envp 向量拷进本次 execve 私有的连续字符串缓冲。
 
-   曾经是两个全局数组, 后果(busybox 管道场景实测)：SMP 下 shell fork 出
-   两个 wrapper 并发 execve, `ls` 侧刚把 argv 拷进来, `grep` 侧就把同一块
-   全局缓冲覆写成自己的 argv —— 两个新任务拿到同一份参数。/bin/ls 和
-   /bin/grep 是同一个 busybox 的拷贝, applet 由 argv[0] 决定, 于是两个
-   任务跑的是同一个程序：grep 侧(fd1=控制台)跑了 ls → 完整目录列表
-   不经过滤直接上屏；ls 侧往管道里写却没人读 → SIGPIPE → exit(141)。
-   表现为"管道没生效/结果不对", 极易误判成竞态锁问题。
-
-   安全性依据：syscall 路径本核关中断(见 docs/INTERRUPT_CONTROL_COMPARISON.md
-   的分野 —— EL0 任务的内核侧关中断), 同核不会重入；跨核走不同行。
-   缓冲从拷入到消费(elf_setup_stack 把字符串写进新任务栈)全程同步,
-   不跨 task_block。
+   返回 0 成功，负 errno（-EFAULT / -E2BIG）失败。每条字符串不再有独立的
+   长度上限；`store_used` 只受总缓冲大小约束。这样 `/bin/sh -c "gcc ..."`
+   里那条几 KiB 的命令行能完整传下去。
 */
-static char g_exec_arg_store[AVATAR_MAX_CPUS][EXEC_MAX_ARGC][EXEC_MAX_ARGLEN];
-static char *g_exec_argv_ptrs[AVATAR_MAX_CPUS][EXEC_MAX_ARGC + 1];
-static char g_exec_env_store[AVATAR_MAX_CPUS][EXEC_MAX_ENVC][EXEC_MAX_ENVLEN];
-static char *g_exec_envp_ptrs[AVATAR_MAX_CPUS][EXEC_MAX_ENVC + 1];
+static int exec_copy_vector(char **uvec, int maxc, char *store, size_t store_size, char **ptrs, int *out_n)
+{
+    size_t used = 0;
+    int n = 0;
+
+    while (n < maxc) {
+        char *uarg = NULL;
+        if (copy_from_user_bytes(&uvec[n], &uarg, sizeof(uarg)) < 0)
+            return -EFAULT;
+        if (!uarg)
+            break;
+
+        /* 至少留 1 字节字符 + 1 字节 NUL。 */
+        if (store_size < used + 2)
+            return -E2BIG;
+
+        size_t cap = store_size - used;
+        uint64_t uroom = EXEC_USER_LIMIT - (uint64_t)(uintptr_t)uarg;
+        if (uroom < 2)
+            return -EFAULT;
+        if (cap > uroom)
+            cap = (size_t)uroom;
+
+        int len = copy_string_from_user(uarg, store + used, (int)cap);
+        if (len < 0)
+            return -EFAULT;
+
+        /*
+           copy_string_from_user 在 cap-1 处无论"刚好结束"还是"被截断"都
+           返回 cap-1。多读一个字节区分：不是 NUL 就是缓冲不够。
+        */
+        if ((size_t)len == cap - 1) {
+            char c = 0;
+            if (copy_from_user_bytes(uarg + len, &c, 1) < 0)
+                return -EFAULT;
+            if (c != '\0')
+                return -E2BIG;
+        }
+
+        ptrs[n++] = store + used;
+        used += (size_t)len + 1;
+    }
+
+    /* 参数数量超过 maxc：Linux 返回 E2BIG，不能静默丢弃。 */
+    if (n == maxc) {
+        char *extra = NULL;
+        if (copy_from_user_bytes(&uvec[n], &extra, sizeof(extra)) < 0)
+            return -EFAULT;
+        if (extra)
+            return -E2BIG;
+    }
+
+    ptrs[n] = NULL;
+    *out_n = n;
+    return 0;
+}
 
 /* ───────────────────────────────────────────────────────────────
     sys_exit
@@ -267,64 +330,49 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
     KLOG_SYSCALL("[syscall] execve called\n");
 
     task_t *current = task_current();
-
-    /* execve 现在原地替换映像: fd 表保留, 只有 FD_CLOEXEC 项由
-       task_execve 关闭(Linux 语义)。连接 socket、控制台等不受影响。
-    */
-
-    /* 从 userspace 复制 argv(按 CPU 取行, 理由见 g_exec_arg_store 的注释) */
+    char *arg_store = NULL;
+    char *env_store = NULL;
+    char **arg_ptrs = NULL;
+    char **env_ptrs = NULL;
     char **kern_argv = NULL;
+    char **kern_envp = NULL;
+    int rc = 0;
 
+    /*
+       argv/envp 的字符串和指针数组都是本次 execve 私有的（动态分配），
+       不能再用 per-CPU 静态缓冲：同 CPU 上两个 execve 并发时，后者会在
+       前者装载 ELF 让出 CPU 期间覆盖前者已拷好的参数。
+    */
     if (argv) {
-        uint32_t cpu = get_current_cpu_id();
-        if (cpu >= AVATAR_MAX_CPUS)
-            cpu = 0;
-        char *store = &g_exec_arg_store[cpu][0][0];
-        char **ptrs = g_exec_argv_ptrs[cpu];
-
-        char **uav = argv;
-        int n = 0;
-        while (n < EXEC_MAX_ARGC) {
-            char *uarg = NULL;
-            if (copy_from_user_bytes(&uav[n], &uarg, sizeof(uarg)) < 0)
-                return -EFAULT;
-            if (!uarg)
-                break;
-            if (copy_string_from_user(uarg, store + (size_t)n * EXEC_MAX_ARGLEN, EXEC_MAX_ARGLEN) < 0)
-                return -EFAULT;
-            ptrs[n] = store + (size_t)n * EXEC_MAX_ARGLEN;
-            n++;
+        arg_store = kmalloc(EXEC_ARG_BUF_SIZE);
+        arg_ptrs = kmalloc((EXEC_MAX_ARGC + 1) * sizeof(char *));
+        if (!arg_store || !arg_ptrs) {
+            rc = -ENOMEM;
+            goto out;
         }
-        ptrs[n] = NULL;
-        kern_argv = ptrs;
-        if (n == EXEC_MAX_ARGC)
-            KLOG_SYSCALL("[execve] argv truncated path=%s max_argc=%d\n", pathname, EXEC_MAX_ARGC);
-        KLOG_SYSCALL("[execve] path=%s argc=%d argv0=%s\n", pathname, n, n > 0 ? ptrs[0] : "");
+
+        int n = 0;
+        rc = exec_copy_vector(argv, EXEC_MAX_ARGC, arg_store, EXEC_ARG_BUF_SIZE, arg_ptrs, &n);
+        if (rc < 0)
+            goto out;
+        kern_argv = arg_ptrs;
+        KLOG_SYSCALL("[execve] path=%s argc=%d argv0=%s\n", pathname, n, n > 0 ? arg_ptrs[0] : "");
     }
 
     /* envp 也必须从用户空间拷进来；以前直接传 NULL，子进程拿不到任何环境变量 */
-    char **kern_envp = NULL;
     if (envp) {
-        uint32_t cpu = get_current_cpu_id();
-        if (cpu >= AVATAR_MAX_CPUS)
-            cpu = 0;
-        char *store = &g_exec_env_store[cpu][0][0];
-        char **ptrs = g_exec_envp_ptrs[cpu];
+        env_store = kmalloc(EXEC_ENV_BUF_SIZE);
+        env_ptrs = kmalloc((EXEC_MAX_ENVC + 1) * sizeof(char *));
+        if (!env_store || !env_ptrs) {
+            rc = -ENOMEM;
+            goto out;
+        }
 
         int n = 0;
-        while (n < EXEC_MAX_ENVC) {
-            char *uarg = NULL;
-            if (copy_from_user_bytes(&envp[n], &uarg, sizeof(uarg)) < 0)
-                return -EFAULT;
-            if (!uarg)
-                break;
-            if (copy_string_from_user(uarg, store + (size_t)n * EXEC_MAX_ENVLEN, EXEC_MAX_ENVLEN) < 0)
-                return -EFAULT;
-            ptrs[n] = store + (size_t)n * EXEC_MAX_ENVLEN;
-            n++;
-        }
-        ptrs[n] = NULL;
-        kern_envp = ptrs;
+        rc = exec_copy_vector(envp, EXEC_MAX_ENVC, env_store, EXEC_ENV_BUF_SIZE, env_ptrs, &n);
+        if (rc < 0)
+            goto out;
+        kern_envp = env_ptrs;
     }
 
     /* 将相对路径转为绝对路径 */
@@ -336,7 +384,17 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
        调用方的 syscall 返回路径会把控制权交给新入口。
        失败时旧映像不变, 返回负错误码。
     */
-    int rc = elf_loader_load_from_file(abs_path, kern_argv, kern_envp, frame);
+    rc = elf_loader_load_from_file(abs_path, kern_argv, kern_envp, frame);
+
+out:
+    if (arg_store)
+        kfree(arg_store);
+    if (arg_ptrs)
+        kfree(arg_ptrs);
+    if (env_store)
+        kfree(env_store);
+    if (env_ptrs)
+        kfree(env_ptrs);
     return rc;
 }
 

@@ -384,6 +384,41 @@ void syscall_robust_list_handler(uint64_t regs[6], task_t *t)
     regs[0] = 0;
 }
 
+/*
+   get_robust_list(pid, head_ptr, len_ptr)
+
+   musl 的 pthread_mutexattr_setrobust() 用这条 syscall 探测内核是否支持
+   robust mutex：返回 0 才会把 PTHREAD_MUTEX_ROBUST 写进 mutexattr。
+   uWSGI 的 lock engine 在 setrobust 失败时直接 exit(1)，所以不能像
+   以前那样落 default 返回 ENOSYS。
+
+   我们还没有实现 robust list 的 owner-died 遍历，但把线程自己通过
+   set_robust_list() 登记的表头原样返回已经足够让 musl 认为支持；
+   正常（没有持锁线程突然死亡）的 robust mutex 走 FUTEX_WAIT/WAKE，
+   与普通 mutex 相同。
+*/
+void syscall_get_robust_list_handler(uint64_t regs[6], task_t *t)
+{
+    int pid = (int)regs[0];
+    if (pid != 0 && (uint32_t)pid != t->id) {
+        regs[0] = (uint64_t)(int64_t)-ESRCH;
+        return;
+    }
+    if (!regs[1] || !regs[2]) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    uint64_t head = t->robust_list;
+    uint64_t len = ROBUST_LIST_HEAD_SIZE;
+    if (copy_to_user_bytes(&head, (void *)regs[1], sizeof(head)) < 0 ||
+        copy_to_user_bytes(&len, (void *)regs[2], sizeof(len)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+    regs[0] = 0;
+}
+
 /* ── times ──────────────────────────────────────────────────────── */
 
 #define TIMES_TICK_HZ     100ULL /* 与 LAPIC/PIT tick 一致 */

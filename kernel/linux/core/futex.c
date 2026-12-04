@@ -140,8 +140,17 @@ int sys_futex_wait(uint32_t *uaddr, uint32_t val, const void *timeout_user)
 
 /* ────────────────────────────────────────────────────────────
    futex syscall 派发：仅支持 FUTEX_WAIT / FUTEX_WAKE 基本语义
+
+   FUTEX_LOCK_PI / FUTEX_UNLOCK_PI / FUTEX_TRYLOCK_PI 显式返回
+   ENOTSUP（而不是 ENOSYS）：musl 的 pthread_mutexattr_setprotocol()
+   会拿 FUTEX_LOCK_PI 探测内核是否支持 PI，并把探测结果原样返回。
+   uWSGI 只把 ENOTSUP 当成"非致命，继续用普通/robust mutex"，
+   ENOSYS 会走 default 分支 exit(1)。我们不做 PI，就明确告诉它。
    ────────────────────────────────────────────────────────────
 */
+#define FUTEX_LOCK_PI    6
+#define FUTEX_UNLOCK_PI  7
+#define FUTEX_TRYLOCK_PI 8
 void futex_handler(uint64_t regs[6])
 {
     uint32_t *uaddr = (uint32_t *)regs[0];
@@ -152,6 +161,8 @@ void futex_handler(uint64_t regs[6])
         regs[0] = (uint64_t)(int64_t)sys_futex_wait(uaddr, val, (const void *)regs[3]);
     else if (op == FUTEX_WAKE)
         regs[0] = (uint64_t)(int64_t)futex_do_wake((uintptr_t)uaddr, (int)val);
+    else if (op == FUTEX_LOCK_PI || op == FUTEX_UNLOCK_PI || op == FUTEX_TRYLOCK_PI)
+        regs[0] = (uint64_t)(int64_t)-ENOTSUP;
     else
         regs[0] = (uint64_t)(int64_t)-ENOSYS;
 }

@@ -23,8 +23,10 @@ ALPINE_BRANCH=${ALPINE_BRANCH:-v3.20}
 APK_TOOLS_VER=${APK_TOOLS_VER:-2.14.13-r0}
 APK_STATIC=${APK_STATIC:-/tmp/apk.static}
 OUT=${OUT:-$ROOT/build/python-dev-$ARCH}
+PYTHON_PKGS="python3 python3-dev ca-certificates-bundle"
+PKG_STAMP="$OUT/.avatar-pkgs"
 
-if [ -z "${PYTHON_DEV_FORCE:-}" ] && [ -x "$OUT/usr/bin/python3" ]; then
+if [ -z "${PYTHON_DEV_FORCE:-}" ] && [ -x "$OUT/usr/bin/python3" ] && [ -f "$PKG_STAMP" ] && [ "$(cat "$PKG_STAMP")" = "$PYTHON_PKGS" ]; then
     echo "==> reusing existing Python overlay: $OUT"
     echo "    (PYTHON_DEV_FORCE=1 to rebuild)"
     exit 0
@@ -71,7 +73,7 @@ fi
 add_ok=0
 for i in 1 2 3; do
     if "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted --no-scripts \
-        add python3 ca-certificates-bundle >/tmp/python-dev-apk-add-$ARCH.log 2>&1; then
+        add $PYTHON_PKGS >/tmp/python-dev-apk-add-$ARCH.log 2>&1; then
         add_ok=1
         break
     fi
@@ -83,6 +85,7 @@ if [ "$add_ok" != 1 ]; then
     tail -30 /tmp/python-dev-apk-add-$ARCH.log >&2
     exit 1
 fi
+printf '%s\n' "$PYTHON_PKGS" > "$PKG_STAMP"
 
 # Alpine 的 python3 自带 ensurepip 的 pip wheel，但没有预装 pip；
 # 另外 EXTERNALLY-MANAGED 会阻止系统级 pip install。这里直接解包 wheel

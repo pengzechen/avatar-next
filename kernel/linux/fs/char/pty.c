@@ -24,7 +24,8 @@ static pty_pair_t g_ptys[PTY_MAX];
 
 static void pty_notify_epoll(int pty_idx, bool notify_master, uint32_t events)
 {
-    for (int i = 0; i < FD_POOL_SIZE; i++) {
+    int cap = fd_pool_capacity();
+    for (int i = 0; i < cap; i++) {
         fd_obj_t *obj = &g_fd_pool[i];
         if (vfs_file_matches_pty(fd_obj_file(obj), pty_idx, notify_master))
             fd_notify_waiters(i, events);

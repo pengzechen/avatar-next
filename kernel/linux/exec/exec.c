@@ -32,6 +32,7 @@
 #include "task/task.h"
 #include "task/switch.h"
 #include "mm/elf_image.h"
+#include "mm/kmalloc.h"
 #include "linux/exec.h"
 #include "mm/vm_user.h"
 #include "mm/user_layout.h"
@@ -93,6 +94,14 @@ static int elf_setup_stack(void *pgd, uint64_t stack_top, uint64_t entry, const 
 
     uint8_t *page = (uint8_t *)phys_to_virt(top_page_paddr);
     uint8_t *ptr = page + PAGE_SIZE;
+    /*
+       栈是 USER_STACK_SIZE 的连续物理页。argv/envp 字符串以前没有边界
+       检查：单个参数被 execve 截断后，这里又可能把超长字符串写出栈底。
+       留 4 KiB 给 auxv / argv/envp 指针数组。
+    */
+    uint8_t *stack_low = page - (USER_STACK_SIZE - PAGE_SIZE);
+    const uint64_t stack_reserve = 4096;
+#define EXEC_E2BIG 7
 
 #define UADDR(p) (top_page_uvaddr + (uint64_t)((p) - page))
 
@@ -112,23 +121,52 @@ static int elf_setup_stack(void *pgd, uint64_t stack_top, uint64_t entry, const 
     while (ev[envc])
         envc++;
 
-#define MAX_ARGS 128
-    uint64_t av_uaddr[MAX_ARGS];
-    uint64_t ev_uaddr[MAX_ARGS];
+#define MAX_ARGS 512
 
-    if (argc > MAX_ARGS - 1)
-        argc = MAX_ARGS - 1;
-    if (envc > MAX_ARGS - 1)
-        envc = MAX_ARGS - 1;
+    if (argc > MAX_ARGS)
+        argc = MAX_ARGS;
+    if (envc > MAX_ARGS)
+        envc = MAX_ARGS;
+
+    /*
+       指针数组不能再放内核栈上：MAX_ARGS=512 时两份就是 8 KiB，
+       而 TASK_STACK_SIZE 只有 16 KiB，elf_setup_stack 的调用链上还有
+       别的局部变量。按实际 argc/envc 临时分配。
+    */
+    uint64_t *av_uaddr = argc ? (uint64_t *)kmalloc((size_t)argc * sizeof(uint64_t)) : NULL;
+    uint64_t *ev_uaddr = envc ? (uint64_t *)kmalloc((size_t)envc * sizeof(uint64_t)) : NULL;
+    if ((argc && !av_uaddr) || (envc && !ev_uaddr)) {
+        if (av_uaddr)
+            kfree(av_uaddr);
+        if (ev_uaddr)
+            kfree(ev_uaddr);
+        return -12; /* ENOMEM */
+    }
 
     for (int i = envc - 1; i >= 0; i--) {
         uint64_t len = strlen(ev[i]) + 1;
+        if ((uint64_t)(ptr - stack_low) < len + stack_reserve) {
+            KLOG_ERROR("[elf] argv/envp too large for user stack\n");
+            if (av_uaddr)
+                kfree(av_uaddr);
+            if (ev_uaddr)
+                kfree(ev_uaddr);
+            return -EXEC_E2BIG;
+        }
         ptr -= len;
         memcpy(ptr, ev[i], len);
         ev_uaddr[i] = UADDR(ptr);
     }
     for (int i = argc - 1; i >= 0; i--) {
         uint64_t len = strlen(av[i]) + 1;
+        if ((uint64_t)(ptr - stack_low) < len + stack_reserve) {
+            KLOG_ERROR("[elf] argv/envp too large for user stack\n");
+            if (av_uaddr)
+                kfree(av_uaddr);
+            if (ev_uaddr)
+                kfree(ev_uaddr);
+            return -EXEC_E2BIG;
+        }
         ptr -= len;
         memcpy(ptr, av[i], len);
         av_uaddr[i] = UADDR(ptr);
@@ -165,9 +203,8 @@ static int elf_setup_stack(void *pgd, uint64_t stack_top, uint64_t entry, const 
     */
     PUSH64(0);
     PUSH64(26); /* AT_HWCAP2 */
-    PUSH64((1UL << ('i' - 'a')) | (1UL << ('m' - 'a')) | (1UL << ('a' - 'a')) |
-           (1UL << ('f' - 'a')) | (1UL << ('d' - 'a')) | (1UL << ('c' - 'a')) |
-           (1UL << ('v' - 'a')));
+    PUSH64((1UL << ('i' - 'a')) | (1UL << ('m' - 'a')) | (1UL << ('a' - 'a')) | (1UL << ('f' - 'a')) |
+           (1UL << ('d' - 'a')) | (1UL << ('c' - 'a')) | (1UL << ('v' - 'a')));
     PUSH64(16); /* AT_HWCAP */
 #endif
     PUSH64(4096);
@@ -202,6 +239,11 @@ static int elf_setup_stack(void *pgd, uint64_t stack_top, uint64_t entry, const 
 #undef UADDR
 #undef PUSH64
 #undef MAX_ARGS
+#undef EXEC_E2BIG
+    if (av_uaddr)
+        kfree(av_uaddr);
+    if (ev_uaddr)
+        kfree(ev_uaddr);
     return 0;
 }
 
@@ -415,10 +457,11 @@ int task_execve(const char *pathname, uint8_t *file_data, uint64_t file_size, ui
 
     /* 5. 构建 Linux ABI 初始栈 */
     uint64_t user_sp = USER_STACK_TOP;
-    if (elf_setup_stack(pgd, USER_STACK_TOP, info.entry_point, pathname, argv, envp, &user_sp, info.phdr_uaddr,
-                        info.phnum, info.phent, at_base) != 0) {
+    int stack_rc = elf_setup_stack(pgd, USER_STACK_TOP, info.entry_point, pathname, argv, envp, &user_sp,
+                                   info.phdr_uaddr, info.phnum, info.phent, at_base);
+    if (stack_rc != 0) {
         KLOG_ERROR("[exec] Failed to setup initial stack\n");
-        rc = -4;
+        rc = (stack_rc == -7) ? -7 : -4;
         goto fail;
     }
 

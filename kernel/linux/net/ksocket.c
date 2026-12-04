@@ -117,6 +117,7 @@ typedef struct ksock {
     uint32_t unix_tail;
     uint32_t unix_count;
     bool unix_dgram;
+    bool unix_seqpacket;
     bool unix_shut_rd;
     bool unix_shut_wr;
     struct task *unix_rwait;
@@ -199,7 +200,8 @@ static bool ksock_wait(ksock_t *sk)
 
 static void ksock_notify_epoll(int si, uint32_t events)
 {
-    for (int i = 0; i < FD_POOL_SIZE; i++) {
+    int cap = fd_pool_capacity();
+    for (int i = 0; i < cap; i++) {
         if (vfs_file_matches_socket(fd_obj_file(&g_fd_pool[i]), si))
             fd_notify_waiters(i, events);
     }
@@ -332,7 +334,7 @@ static int unix_send_locked(ksock_t *sk, const void *buf, size_t len, int flags)
     if (sk->unix_shut_wr) {
         /* SOCK_DGRAM 的 socketpair 在 Linux 上不会因为对端关闭而发
            SIGPIPE，返回 ECONNREFUSED；SOCK_STREAM 才是 EPIPE + SIGPIPE。 */
-        if (!sk->unix_dgram) {
+        if (!sk->unix_dgram || sk->unix_seqpacket) {
             task_send_signal(task_current(), SIGPIPE);
             return -32; /* EPIPE */
         }
@@ -353,7 +355,7 @@ static int unix_send_locked(ksock_t *sk, const void *buf, size_t len, int flags)
         if (!peer) {
             if (sent > 0)
                 return (int)sent;
-            if (!sk->unix_dgram) {
+            if (!sk->unix_dgram || sk->unix_seqpacket) {
                 task_send_signal(task_current(), SIGPIPE);
                 return -32;
             }
@@ -364,7 +366,7 @@ static int unix_send_locked(ksock_t *sk, const void *buf, size_t len, int flags)
                dgram 是 ECONNREFUSED（与 Linux AF_UNIX 一致）。 */
             if (sent > 0)
                 return (int)sent;
-            if (!sk->unix_dgram) {
+            if (!sk->unix_dgram || sk->unix_seqpacket) {
                 task_send_signal(task_current(), SIGPIPE);
                 return -32;
             }
@@ -483,7 +485,14 @@ int ksock_pair(int type, int protocol, int si_out[2])
         return -22;
     if (protocol != 0)
         return -93; /* EPROTONOSUPPORT */
-    if (sock_type != 1 /* SOCK_STREAM */ && sock_type != 2 /* SOCK_DGRAM */)
+    /*
+       SOCK_SEQPACKET 也要接受：uWSGI 的 gateway 用
+       socketpair(AF_UNIX, SOCK_SEQPACKET) 做内部订阅管道，失败时它不会
+       回退到 DGRAM（core/gateway.c 是 #if 选一个，不是先试后回退），
+       于是 http 路由进程拿不到 worker 的地址，请求会挂到超时。
+       内部实现复用 DGRAM 的"带长度前缀的报文"路径。
+    */
+    if (sock_type != 1 /* SOCK_STREAM */ && sock_type != 2 /* SOCK_DGRAM */ && sock_type != 5 /* SOCK_SEQPACKET */)
         return -94; /* ESOCKTNOSUPPORT */
 
     net_core_lock();
@@ -527,7 +536,8 @@ int ksock_pair(int type, int protocol, int si_out[2])
         s->refcount = 1;
         s->unix_peer = (i == 0) ? b : a;
         s->unix_cap = KSOCK_UNIX_BUF_SIZE;
-        s->unix_dgram = (sock_type == 2);
+        s->unix_dgram = (sock_type == 2 || sock_type == 5);
+        s->unix_seqpacket = (sock_type == 5);
     }
 
     si_out[0] = a;
@@ -908,8 +918,23 @@ int ksock_bind(int si, uint32_t addr, uint16_t port)
         goto out;
     }
 
-    sk->local_addr = addr;
-    sk->local_port = port;
+    /*
+       port=0 时 lwIP 会分配一个临时端口；必须把 pcb 上真正的
+       local_ip/local_port 记回来，否则 getsockname() 返回 0。
+       uWSGI 的 --http 模式就是靠 getsockname() 拿到 worker 的
+       自动端口再通过 gateway 管道告诉 http 路由进程的；返回 0 的
+       症状是 http 路由连 127.0.0.1:0，请求一直超时。
+    */
+    if (sk->proto == KSOCK_TCP && sk->tcp_pcb) {
+        sk->local_addr = ip_addr_get_ip4_u32(&sk->tcp_pcb->local_ip);
+        sk->local_port = sk->tcp_pcb->local_port;
+    } else if (sk->proto == KSOCK_UDP && sk->udp_pcb) {
+        sk->local_addr = ip_addr_get_ip4_u32(&sk->udp_pcb->local_ip);
+        sk->local_port = sk->udp_pcb->local_port;
+    } else {
+        sk->local_addr = addr;
+        sk->local_port = port;
+    }
     sk->state = KSOCK_BOUND;
 
 out:

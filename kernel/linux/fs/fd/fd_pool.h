@@ -22,7 +22,15 @@
 struct task;
 typedef struct task task_t;
 
-#define FD_POOL_SIZE 128
+/*
+   全局 fd 对象池。
+
+   128 时 `ld` 链接 uWSGI（约 150 个输入 .o）会报
+   "No file descriptors available"：per-process 的 TASK_MAX_FD 是 256，
+   但全局池只有 128，链接器同时打开的输入文件就把它耗尽了。512 给
+   单进程上限和并发的编译/链接进程都留出余量。
+*/
+#define FD_POOL_SIZE 512
 
 typedef enum {
     FDT_FREE = 0,
@@ -65,6 +73,16 @@ extern fd_obj_t g_fd_pool[FD_POOL_SIZE];
 
 /* ── fd 池槽位分配 / 释放 ─────────────────────────────────────── */
 int fd_pool_alloc(void);
+/*
+   池的实际容量。给遍历 g_fd_pool 的代码用。
+
+   不要直接用 FD_POOL_SIZE 遍历：这个头改过之后，如果构建没有 clean，
+   fd_pool.c（定义 g_fd_pool[]）可能还是旧尺寸，而别的 .o 已经按新
+   尺寸循环 —— 越界读到 BSS 里的 0xffff... 就是 #PF
+   （vfs_file_matches_socket+0x7 那次崩溃）。走这个函数至少保证循环
+   边界和数组定义来自同一个 .o。
+*/
+int fd_pool_capacity(void);
 void fd_pool_free(int idx);
 int fd_obj_ref(int idx);
 void fd_obj_close(int idx);
