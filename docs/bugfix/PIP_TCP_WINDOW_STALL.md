@@ -83,6 +83,32 @@ pip 默认会在启动时访问 `pypi.org` 做版本自检；rootfs 的 `/etc/ho
 `pypi.org` 固定到 Fastly 的 `151.101.0.223`，该 anycast 地址在某些网络下
 不可达，会让 pip 在真正开始装包前先等 TCP 超时。禁用自检后全部走 TUNA。
 
+## 追加：关闭连接时的 pbuf 链泄漏
+
+下载测试继续往下跑时发现：guest 连续下第 2/3 个 wheel 就会 20s 读超时，
+而 host 上同样的 URL 一直正常。根因在 `ksock_close()` 的收包队列清理：
+
+```c
+while (sk->recv_head) {
+    struct pbuf *p = sk->recv_head;
+    sk->recv_head = p->next;
+    if (p->next)
+        pbuf_ref(p->next);   /* ← 抬高 next 的 ref */
+    pbuf_free(p);
+}
+```
+
+`pbuf_free()` 在遇到 `ref > 1` 时会提前返回，于是 `next` 只减了引用、没有
+释放；每关一个还有未读数据的 HTTPS 连接就漏掉整条 pbuf 链。几十个连接后
+`PBUF_POOL` 耗尽，后续连接能三次握手但收不到数据，pip 重试/回溯最后报
+`ReadTimeoutError`。
+
+修复：直接 `pbuf_free(sk->recv_head)`（它会释放整条链），然后清零
+`recv_head/recv_tail/recv_count/recv_offset`。
+
+验证：guest 连续下载 35 个 requests wheel，每个 0.3–0.6s；修复前第 2/3 个
+就 20s 超时。
+
 ## 结果
 
 x86_64 QEMU/KVM，全新 rootfs：

@@ -1103,13 +1103,15 @@ int ksock_close(int si)
         }
     }
 
-    /* free recv queue */
-    while (sk->recv_head) {
-        struct pbuf *p = sk->recv_head;
-        sk->recv_head = p->next;
-        if (p->next)
-            pbuf_ref(p->next);
-        pbuf_free(p);
+    /* free recv queue：pbuf_free() 会释放整条链，不要再手工 pbuf_ref(next)
+       逐个 free —— 那样 next 的 ref 被抬高，pbuf_free 在 ref>1 时提前返回，
+       每个 pbuf 都漏掉，下载几百 KB 后 pbuf 池就干了。 */
+    if (sk->recv_head) {
+        pbuf_free(sk->recv_head);
+        sk->recv_head = NULL;
+        sk->recv_tail = NULL;
+        sk->recv_count = 0;
+        sk->recv_offset = 0;
     }
 
     memset(sk, 0, sizeof(*sk));
