@@ -152,6 +152,46 @@ if [ -n "${NGINX_BIN:-}" ] && [ -f "$NGINX_BIN" ]; then
     echo "  [nginx installed → /bin/nginx (master_process off)]"
 fi
 
+# 安装 Redis（静态 musl server/cli；tools/build_redis.sh 生成）
+if [ -n "${REDIS_SERVER_BIN:-}" ] && [ -f "$REDIS_SERVER_BIN" ]; then
+    mkdir -p "$ROOTFS_STAGE/bin" "$ROOTFS_STAGE/etc" "$ROOTFS_STAGE/var/lib/redis" "$ROOTFS_STAGE/var/log"
+    cp "$REDIS_SERVER_BIN" "$ROOTFS_STAGE/bin/redis-server"
+    chmod +x "$ROOTFS_STAGE/bin/redis-server"
+    if [ -n "${REDIS_CLI_BIN:-}" ] && [ -f "$REDIS_CLI_BIN" ]; then
+        cp "$REDIS_CLI_BIN" "$ROOTFS_STAGE/bin/redis-cli"
+        chmod +x "$ROOTFS_STAGE/bin/redis-cli"
+    fi
+
+    # 默认按“本机缓存/开发服务”配置：
+    #   - 监听 0.0.0.0:6379，方便 QEMU hostfwd 到宿主；无密码 + protected-mode no
+    #     只适合 hostfwd 绑 127.0.0.1 的本地开发场景。
+    #   - tcp-backlog 32：lwIP 的 TCP_LISTEN_BACKLOG 上限很低，Redis 默认 511
+    #     会让 ksock_listen() 收到 ERR_ARG（日志里 "listen: Address in use"）。
+    #   - save "" / appendonly no：暂时关掉持久化。BGSAVE/daemonize 都会 fork，
+    #     而当前 fork 的 COW 复制对 Redis 这类多线程 + mmap 堆的进程还不稳定
+    #     （bio 线程会 SIGSEGV）。纯内存缓存不受影响。
+    cat >"$ROOTFS_STAGE/etc/redis.conf" <<'REDISCONF'
+bind 0.0.0.0
+protected-mode no
+port 6379
+tcp-backlog 32
+daemonize no
+supervised no
+pidfile /tmp/redis.pid
+logfile ""
+dir /var/lib/redis
+save ""
+appendonly no
+databases 16
+maxmemory 64mb
+maxmemory-policy allkeys-lru
+# BGSAVE/daemonize 会 fork，当前 fork 的 COW 对 Redis bio 线程还不稳定；
+# 默认禁用 BGSAVE，避免误触发。SAVE（同步）仍可用。
+rename-command BGSAVE ""
+REDISCONF
+    echo "  [redis installed → /bin/redis-server /bin/redis-cli, config /etc/redis.conf]"
+fi
+
 # 安装 guest Linux 镜像（AI rootfs 跳过：K3 的 AI 镜像不需要 guest，省 ~21 MiB；
 # VMM=0 也跳过：内核里没有 guest loader / /dev/vmm，装进去纯属死重量）
 if [ "${AI_ROOTFS:-0}" != "1" ] && [ "${VMM:-1}" = "1" ]; then
@@ -261,6 +301,9 @@ cat > "$ROOTFS_STAGE/etc/rcS" <<'EOS'
 #!/bin/sh
 if [ -x /usr/sbin/dropbear ]; then
     /usr/sbin/dropbear -R -B -p 22 >>/var/log/dropbear.log 2>&1
+fi
+if [ -x /bin/redis-server ] && [ -f /etc/redis.conf ]; then
+    /bin/redis-server /etc/redis.conf >>/var/log/redis.log 2>&1 &
 fi
 EOS
 chmod +x "$ROOTFS_STAGE/etc/rcS"

@@ -118,6 +118,9 @@ else
 VMM_RUN_BIN      :=
 endif
 NGINX_BIN        := $(wildcard apps/nginx-$(ARCH))
+# Redis：tools/build_redis.sh 产出的静态 musl server/cli（不进 git）。
+REDIS_SERVER_BIN := $(wildcard apps/redis-server-$(ARCH))
+REDIS_CLI_BIN    := $(wildcard apps/redis-cli-$(ARCH))
 
 # 用户应用程序：汇编为 .bin / .bin.elf，由 rootfs 装载（非内嵌）
 $(BUILD_DIR)/apps_%.o: $(APPS_DIR)/%.S | $(BUILD_DIR)

@@ -10,7 +10,7 @@
 **Avatar OS 是一个 64 位、freestanding、跨三架构（AArch64 / RISC-V 64 / x86_64）的操作系统内核。**
 它想做的不是“再写一个教学内核”，而是一个能同时承载 **Linux 用户态、硬实时控制、虚拟化和 AI 加速器** 的嵌入式内核底座。四条主线同时推进：
 
-- **Linux 兼容**：真的跑 Linux 用户态 —— busybox shell、动态链接 musl、pthread/futex、ext4/FAT、lwIP、dropbear，以及 LTP 回归。不是“实现了几个 syscall 的 demo”。
+- **Linux 兼容**：真的跑 Linux 用户态 —— busybox shell、动态链接 musl、pthread/futex、ext4/FAT、lwIP、dropbear、Redis，以及 LTP 回归。不是“实现了几个 syscall 的 demo”。
 - **实时（RT）**：自己的 RT 调度类（FIFO/RR 1..99）、每核 RT 队列、self-IPI 立即抢占、**嵌套 PI 链**、**RT throttling**、每任务抢占计数；x86_64 用 TSC-deadline 做 1ms hrtimer。cyclictest / oslat / rt_worker / rt_event / rt_mutex 全部在仓库里，跑一条命令就能看数。
 - **虚拟化**：AArch64 EL2/Stage-2、RISC-V H 扩展、x86 VMX/EPT 三套硬件后端；同一个内核里跑**多台 guest Linux**（多 VM、多 vCPU），各自启动到交互式 shell。
 - **AI 加速器一等公民（进行中）**：今天 RK3588 NPU 可以透传给 aarch64 guest Linux，dma-buf/dma-heap、rknpu/DRM 已接入；方向是**异构执行类 + TCM/DMA 一等内存 + AI/RT 混合调度**（K3 X100/A100 设计草案见 [hetero](docs/hetero/HETEROGENEOUS_AI_DESIGN.md)）。
@@ -23,7 +23,7 @@
 
 | 主线 | 今天能做什么 | 从这里进 |
 |---|---|---|
-| **Linux 兼容** | busybox shell、动态 musl 程序、pthread/futex、ext4/FAT、lwIP、dropbear（aarch64）；LTP 测试集 | `run-fs`、`make -C tests apps`、`make -C tests ltp-*`、[syscall 现状](docs/SYSCALL_IMPLEMENTATION.md) |
+| **Linux 兼容** | busybox shell、动态 musl 程序、pthread/futex、ext4/FAT、lwIP、dropbear（aarch64）、Redis 7.4（静态 musl，内存缓存）；LTP 测试集 | `run-fs`、`make -C tests apps`、`make -C tests ltp-*`、[syscall 现状](docs/SYSCALL_IMPLEMENTATION.md) |
 | **实时** | RT 优先级抢占、嵌套 PI、RT throttling、1ms cyclictest；x86 SMP=4 实测 p99 ≈ 6.9µs、max ≈ 15.9µs、0 overrun（QEMU/KVM） | `make -C tests rt-test`、`make -C tests check-rt`、[realtime](docs/realtime/ARCHITECTURE.md) |
 | **虚拟化** | 三架构 guest Linux 到 shell；同内核多 VM、多 vCPU；`/dev/vmm` + `vmm-run` | `test-guest-linux`、`make -C tests vmm-*`、[VMM 控制台](docs/vmm/GUEST_CONSOLE.md) |
 | **AI / 异构** | RK3588 NPU → aarch64 guest Linux；dma-buf/dma-heap；rknpu/DRM；AI 执行类设计草案 | [NPU 透传](docs/vmm/AARCH64_GUEST_NPU.md)、[异构 AI 设计](docs/hetero/HETEROGENEOUS_AI_DESIGN.md) |
@@ -284,7 +284,7 @@ make -C tests help        # 全部目标与变量
 
 ```text
 avatar-next/
-├── apps/          # 用户程序：busybox / dropbear / rknn / vmm-run + C 测试程序
+├── apps/          # 用户程序：busybox / dropbear / Redis / rknn / vmm-run + C 测试程序
 ├── boot/          # 三架构启动、异常/中断入口、页表、链接脚本
 ├── driver/        # UART、定时器、LAPIC/GIC/PLIC、块设备、virtio、NPU...
 ├── fs/            # VFS + ext4（lwext4，first-party）+ FAT（FatFs，first-party）
