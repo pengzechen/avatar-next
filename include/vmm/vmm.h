@@ -293,6 +293,11 @@ typedef struct vcpu {
     int launched;
     uint64_t page_table_base; /* guest CR3 的 GPA(EPT 下的物理地址) */
     struct vm *vm;
+    /*
+       vmx_run.S 在 VMLAUNCH/VMRESUME 前用 vmptrld 重新装载这块 VMCS。
+       放在 vm 之后、offset 0x98：asm 硬编码该偏移，前面字段不动。
+    */
+    uint64_t vmcs_pa;
 
     /*
        ── x86 虚拟 MSR 影子 ─────────────────────────────────────
@@ -389,6 +394,7 @@ typedef struct vcpu {
     */
     completion_t start;
 } vcpu_t;
+_Static_assert(offsetof(vcpu_t, vmcs_pa) == 0x98, "vmx_run.S vmcs_pa @0x98");
 
 /*
    编译期钉死结构体偏移 == vmx_run.S 里硬编码的偏移。

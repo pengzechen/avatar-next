@@ -64,6 +64,14 @@ vmx_enter_guest:
     movl  0x84(%rdi), %r11d     /* r11d = vcpu->launched */
     test  %r11d, %r11d          /* ZF=1 if not launched */
 
+    /*
+       在最靠近 VMLAUNCH 的汇编里重新 VMPTRLD（vmcs_pa@0x98）。C 侧的
+       vmcs_activate 到这条 vmlaunch 之间仍可能被宿主中断抢占；这里在
+       加载 guest GPR 之前做，不能用 %rax 覆盖 guest 的 RAX。
+    */
+    movq  0x98(%rdi), %rax
+    vmptrld (%rax)
+
     /* 5. 从 vcpu->regs 加载 guest GPR（先加载除 rdi/rsi 外的所有寄存器）*/
     movq  0x00(%rdi), %rax
     movq  0x08(%rdi), %rbx

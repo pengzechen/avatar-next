@@ -3149,6 +3149,9 @@ int vmm_arch_enter_guest(vcpu_t *vcpu)
         KLOG_ERROR("[VMX] vmptrld failed before entry (vcpu%d)\n", vcpu->vcpu_id);
         return 0;
     }
+    /* vmx_run.S 会在 VMLAUNCH 前再用这个 PA 做一次 vmptrld，封住
+       C 与汇编之间被抢占的窗口。 */
+    vcpu->vmcs_pa = virt_to_phys((vmcs_t *)g_vmcs_storage[vcpu_slot(vcpu)]);
 
     int ret = vmx_enter_guest(vcpu);
     if (!ret) {
