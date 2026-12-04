@@ -354,6 +354,10 @@ HOSTS
     cat > "$ROOTFS_STAGE/etc/pip.conf" <<'PIPCONF'
 [global]
 index-url = https://pypi.tuna.tsinghua.edu.cn/simple
+# 不走 pypi.org 的版本自检：那条路会连 /etc/hosts 里写死的 Fastly IP，
+# 一旦该 anycast 地址在当前网络不可达，pip 启动就要等 TCP 超时。
+disable-pip-version-check = true
+timeout = 60
 PIPCONF
 
     echo "  [musl Python installed → /usr/bin/python3, /root/hello.py]"

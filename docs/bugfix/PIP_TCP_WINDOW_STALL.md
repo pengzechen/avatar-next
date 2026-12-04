@@ -1,0 +1,99 @@
+# pip install 慢/卡住：TCP 接收窗口记账错误
+
+## 现象（x86_64，QEMU/KVM + user-net）
+
+在 guest 里 `pip install requests` 要几分钟，甚至看起来卡死。`/proc/syscalls`
+里能看到典型的节奏：
+
+```
+read(5, ..., 0x4011) = 8045
+read(5, ..., 0x20a4) = -EAGAIN
+poll(...) = 1
+read(5, ...) = 1440          ← 约 250ms 后
+read(...) = -EAGAIN
+poll(...) = 1
+read(...) = 6916             ← 约 1.2s 后
+```
+
+也就是每个 TLS record 只前进 1~3 个 MSS，中间夹着 250ms / 1.2s 的空档。
+网络本身不慢：从 guest 直接做 TLS GET，60KB 索引页 0.16s 就下完了。
+
+## 根因
+
+两个点叠加：
+
+1. **收包回调里提前 `tcp_recved()`**
+
+   `ksock_tcp_recv_cb()` 收到 pbuf 后立刻：
+
+   ```c
+   tcp_recved(tpcb, p->tot_len);
+   ```
+
+   lwIP 的约定是**应用把数据取走后再 `tcp_recved`**，窗口才会重新打开。
+   提前 ack 等于告诉发送端“我还能收 64KB”，但应用队列 `KSOCK_RECV_QMAX`
+   只有 16 个 pbuf（约 23KB），并不具备 64KB 的缓冲能力。
+
+2. **`TCP_WND` 与队列上限不匹配**
+
+   `net/lwip_port/lwipopts.h`：
+
+   ```c
+   #define TCP_WND       (44 * TCP_MSS)   /* 64240 */
+   #define KSOCK_RECV_QMAX 16             /* ~23360，小于窗口 */
+   ```
+
+   pip/urllib3 走的是**非阻塞 SSL + poll**：TLS 需要按 record 解密，应用读得
+   比线速慢一点，16 个 pbuf 很快被填满。后续段被丢或触发重传，表现为
+   250ms（初始 RTO）到 1.2s（退避）的停顿。裸 TCP 大块 `recv` 因为应用
+   消费快，反而看不出这个问题。
+
+## 修复
+
+`kernel/linux/net/ksocket.c`：
+
+- `ksock_tcp_recv_cb()` **删除** `tcp_recved()`；
+- `ksock_recv_locked()` 在 `pbuf_copy_partial()` 把数据真正 copy 给用户之后，
+  按 `copied` 字节数调用 `tcp_recved()`：
+
+  ```c
+  uint16_t copied = pbuf_copy_partial(...);
+  sk->recv_offset += copied;
+  if (copied && sk->tcp_pcb)
+      tcp_recved(sk->tcp_pcb, copied);
+  ```
+
+- `kernel/linux/net/ksocket.h`：`KSOCK_RECV_QMAX` 16 → 64，覆盖
+  `TCP_WND = 44*MSS` 的满窗口，避免窗口和队列再次错位。
+
+窗口从此跟应用消费速度对齐：应用没读，窗口就关；应用读多少，窗口开多少。
+队列满时 `tcp_recv` 回调返回 `ERR_MEM`，lwIP 会把数据留在 `refused_data`，
+等 `tcp_recved()` 后再投递，不再出现“提前 ack → 队满 → 丢包 → RTO”。
+
+## 额外：pip 配置
+
+`tools/make_rootfs.sh` 生成的 `/etc/pip.conf` 增加：
+
+```ini
+disable-pip-version-check = true
+timeout = 60
+```
+
+pip 默认会在启动时访问 `pypi.org` 做版本自检；rootfs 的 `/etc/hosts` 里
+`pypi.org` 固定到 Fastly 的 `151.101.0.223`，该 anycast 地址在某些网络下
+不可达，会让 pip 在真正开始装包前先等 TCP 超时。禁用自检后全部走 TUNA。
+
+## 结果
+
+x86_64 QEMU/KVM，全新 rootfs：
+
+```bash
+pip install --no-cache-dir requests
+```
+
+- 修复前：>280s 仍未结束，TLS record 之间 250ms / 1.2s 空档；
+- 修复后：**4s**，RC=0，5 个 wheel 约 660KB，正常回到 shell。
+
+三架构 kernel 编译通过。`poll()` / `select()` 目前仍是 `task_yield()` 忙等
+（CPU 100%），不是这次 pip 慢的主因，但后续可以改成带 deadline 的阻塞
+或 fd waitqueue，进一步降低空闲/等待时的 CPU 占用。

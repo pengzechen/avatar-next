@@ -240,7 +240,17 @@ static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, 
         sk->recv_tail = sk->recv_tail->next;
     sk->recv_count++;
 
-    tcp_recved(tpcb, p->tot_len);
+    /*
+       不要把 tcp_recved() 放在这里。
+
+       lwIP 的约定是"应用把数据取走后再 tcp_recved"，窗口才会重新打开。
+       以前在收包回调里立刻 tcp_recved，会让发送端以为 64 KB 窗口一直空着，
+       而应用队列只有 KSOCK_RECV_QMAX 个 pbuf；Python/pip 这种非阻塞
+       SSL + poll 的读法稍慢一点，队列就满了，后续段被丢/重传，表现为
+       每几百 ms 才前进一个 TLS record（实测 pip 下载请求 280s 都跑不完）。
+       现在改为在 ksock_recv_locked() 真正 copy 给用户之后按 copied 字节数
+       tcp_recved()，让窗口和应用消费速度对齐。
+    */
     ksock_unblock(sk);
     ksock_notify_epoll((int)(sk - g_ksocks), EPOLLIN);
     return ERR_OK;
@@ -830,6 +840,8 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
         uint16_t to_copy = (uint16_t)((len < avail) ? len : avail);
         uint16_t copied = pbuf_copy_partial(sk->recv_head, buf, to_copy, sk->recv_offset);
         sk->recv_offset += copied;
+        if (copied && sk->tcp_pcb)
+            tcp_recved(sk->tcp_pcb, copied);
 
         /* DEBUG: 显示读取的字节 (仅对1字节读取打印前32次) */
         {

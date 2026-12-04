@@ -13,7 +13,7 @@ struct task;
 
 #define KSOCK_MAX          32
 #define KSOCK_BACKLOG_MAX  32
-#define KSOCK_RECV_QMAX    16
+#define KSOCK_RECV_QMAX    64
 #define KSOCK_MSG_DONTWAIT 0x40
 
 typedef enum {
