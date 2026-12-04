@@ -11,7 +11,11 @@ run-net: kernel $(ROOTFS_IMG)
 		echo "ERROR: run-net currently supports ARCH=riscv64, ARCH=aarch64 or ARCH=x86_64 only."; \
 		exit 1; \
 	fi
+ifeq ($(ROOTFS),virtio)
+	@echo "Starting QEMU for $(ARCH) with rootfs on virtio-blk and virtio-net..."
+else
 	@echo "Starting QEMU for $(ARCH) with rootfs at $(ROOTFS_PHYS_ADDR) and virtio-net..."
+endif
 	@echo "QEMU_NET_FLAGS=$(QEMU_NET_FLAGS)"
 ifeq ($(origin QEMU_NET_FLAGS),command line)
 	@echo "  (custom QEMU_NET_FLAGS: SSH hostfwd 由你自行配置)"
@@ -32,7 +36,7 @@ endif
 			fi; \
 		fi; \
 	fi
-	$(QEMU) $(if $(QEMU_RUN_NET_FLAGS),$(QEMU_RUN_NET_FLAGS),$(QEMU_FLAGS)) $(QEMU_ROOTFS_FLAGS) $(QEMU_NET_FLAGS)
+	$(QEMU) $(if $(QEMU_RUN_NET_FLAGS),$(QEMU_RUN_NET_FLAGS),$(QEMU_FLAGS)) $(QEMU_NET_FLAGS) $(QEMU_ROOTFS_FLAGS)
 
 test-epoll-perf: epoll-perf kernel $(ROOTFS_IMG)
 	@if [ "$(ARCH)" != "riscv64" ] && [ "$(ARCH)" != "aarch64" ]; then \
@@ -42,7 +46,7 @@ test-epoll-perf: epoll-perf kernel $(ROOTFS_IMG)
 	@echo "Starting QEMU for $(ARCH) with /bin/epoll_perf and virtio-net..."
 	@echo "In QEMU shell: /bin/epoll_perf 10000 1"
 	@echo "QEMU_NET_FLAGS=$(QEMU_NET_FLAGS)"
-	$(QEMU) $(QEMU_FLAGS) $(QEMU_ROOTFS_FLAGS) $(QEMU_NET_FLAGS)
+	$(QEMU) $(QEMU_FLAGS) $(QEMU_NET_FLAGS) $(QEMU_ROOTFS_FLAGS)
 
 
 # ── 便捷测试目标 ─────────────────────────────────────────────────────

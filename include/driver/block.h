@@ -21,7 +21,9 @@ struct ext4_blockdev;
 typedef struct {
     uintptr_t base;    /* ramblk：rootfs 物理基址 */
     uint64_t size;     /* ramblk：rootfs 大小 */
-    uintptr_t sd_base; /* sdblk：SDHCI 基址 */
+    uintptr_t sd_base;   /* sdblk：SDHCI 基址 */
+    uintptr_t mmio_base; /* virtio-blk：MMIO transport 基址 */
+    uint32_t irq;
     uintptr_t top_base;
     uint32_t pwrsw_off;
 } block_cfg_t;

@@ -201,7 +201,12 @@ $(GUEST_GIC_STAMP):
 	@rm -f $(BUILD_DIR)/.guest-gic-*
 	@touch $@
 # ROOTFS_SIZE_MB / ROOTFS_PHYS_ADDR 来自自动生成的 $(PLATFORM_MK)
+ifeq ($(ROOTFS),virtio)
+# virtio-blk：镜像不再预加载到 RAM，由 QEMU 作为块设备挂给 guest。
+QEMU_ROOTFS_FLAGS = -drive file=$(ROOTFS_IMG),if=none,id=rootfs,format=raw -device virtio-blk-device,drive=rootfs
+else
 QEMU_ROOTFS_FLAGS = -device loader,file=$(ROOTFS_IMG),addr=$(ROOTFS_PHYS_ADDR),force-raw=on
+endif
 
 # 创建 ext4 rootfs 镜像（无需 sudo）
 # 依赖：Host 已安装 e2fsprogs（mkfs.ext4 >= 1.43 支持 -d 选项）

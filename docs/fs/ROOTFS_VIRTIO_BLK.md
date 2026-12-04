@@ -1,0 +1,53 @@
+# rootfs 两种模式：ramfs（ramblk）与 virtio-blk
+
+QEMU 下现在可以用同一个 ext4 镜像，选择两种根文件系统后端：
+
+```bash
+# 1) 默认/显式 RAM 盘：镜像由 -device loader 预加载到 RAM
+make PLATFORM=qemu-virt-x86_64 ROOTFS=ramfs kernel rootfs
+make PLATFORM=qemu-virt-x86_64 ROOTFS=ramfs run-net
+
+# 2) virtio-blk：镜像作为 QEMU 块设备挂给 guest
+make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio kernel rootfs
+make PLATFORM=qemu-virt-x86_64 ROOTFS=virtio run-net
+```
+
+未指定 `ROOTFS=` 时沿用 `platform.conf` 的 `block.driver`（QEMU 当前是
+`ramblk`），所以旧命令行为不变。
+
+## QEMU 参数
+
+`ROOTFS=ramfs`：
+
+```
+-device loader,file=rootfs.img,addr=<ROOTFS_PHYS_ADDR>,force-raw=on
+```
+
+`ROOTFS=virtio`：
+
+```
+-drive file=rootfs.img,if=none,id=rootfs,format=raw \
+-device virtio-blk-device,drive=rootfs
+```
+
+**设备顺序很重要**：QEMU 的 virtio-mmio 槽位是从高地址往下分配的，网卡必须
+先出现，才能保持 `eth.base`（x86 `0xfeb02e00`、aarch64 `0x0a003e00`、
+riscv64 `0x10008000`）不变；块设备随后拿到下面一个槽。`run-net` 已经把
+`QEMU_NET_FLAGS` 放在 `QEMU_ROOTFS_FLAGS` 前面。
+
+## 内核实现
+
+- `driver/blk/virtio_blk.c`：MMIO transport、一个 virtqueue、同步
+  `VIRTIO_BLK_T_IN/T_OUT`，一次最多 64 KiB bounce buffer；
+- 驱动在 `DRV_PHASE_STORAGE` probe，注册为根 `ext4_blockdev`；
+- `driver/storage/drivers.mk` 的 `BLOCK=virtio` 选择它；
+- `mk/config.mk` 的 `ROOTFS=virtio` 自动把 `BLOCK` 设为 `virtio`。
+
+## 差异和限制
+
+- **写入行为**：ramblk 的写只改 guest RAM；virtio-blk 的写会真正写回宿主
+  上的 `rootfs-<arch>.img`；
+- 当前 virtio-blk 走 **轮询 used ring**，没有注册中断；
+- 只实现根盘需要的读写，没有 flush/discard/多队列；
+- QEMU `microvm`/`virt` 的 virtio-blk 是 legacy v1 和 modern v2 都支持；
+- `ROOTFS_MBR=1` 的 MBR 镜像目前仍按裸 ext4 挂载，virtio-blk 暂不扫描分区表。

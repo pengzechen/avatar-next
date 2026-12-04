@@ -23,6 +23,20 @@ ifeq ($(filter $(SMP),1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16),)
 $(error Invalid SMP value '$(SMP)'. Use SMP=1..16)
 endif
 
+# ── ROOTFS：根文件系统存放方式 ───────────────────────────────────────────
+#   ROOTFS 未指定：沿用 platform.conf 的 block.driver（现有默认，QEMU 是 ramblk）
+#   ROOTFS=ramfs ：rootfs 预加载到 RAM，走 ramblk（当前默认）
+#   ROOTFS=virtio：rootfs 作为 virtio-blk 磁盘，走 virtio-blk（QEMU 用 -drive）
+# 两者都从同一个 ext4 镜像启动；virtio 模式对镜像的写入会持久化。
+ROOTFS ?=
+ifeq ($(ROOTFS),virtio)
+    BLOCK := virtio
+else ifeq ($(ROOTFS),ramfs)
+    BLOCK := ramblk
+else ifneq ($(ROOTFS),)
+    $(error Invalid ROOTFS value '$(ROOTFS)'. Use: ramfs or virtio)
+endif
+
 # ── VMM：编不编虚拟化子系统（kernel/vmm/）────────────────────────────────────
 #   VMM=1（默认）：编 kernel/vmm/ 全部代码 + fs/pseudofs/vmm_dev.c（/dev/vmm），
 #                  rootfs 装 /bin/vmm-run 与 guest 镜像。

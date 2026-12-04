@@ -175,6 +175,8 @@ def parse_platform_conf(path):
     # block 块：显式指定根块设备；旧配置没有该块时按是否有 sdmmc 推导
     blk = _extract_block(text, 'block')
     conf['DEV_BLOCK_TYPE'] = _find_str(blk, 'driver') or ('sdblk' if sdmmc.strip() else 'ramblk')
+    conf['DEV_BLOCK_BASE'] = _find_num(blk, 'base', '0')
+    conf['DEV_BLOCK_IRQ'] = _find_num(blk, 'irq', '0')
 
     return conf
 
@@ -260,6 +262,8 @@ def write_platform_mk(conf, path):
         f"DEV_NEED_LAPIC      := {need_lapic}\n",
         f"DEV_TIMER_TYPE      := {timer_type}\n",
         f"DEV_BLOCK_TYPE      := {conf.get('DEV_BLOCK_TYPE', 'ramblk')}\n",
+        f"DEV_BLOCK_BASE      := {conf.get('DEV_BLOCK_BASE', '0')}\n",
+        f"DEV_BLOCK_IRQ       := {conf.get('DEV_BLOCK_IRQ', '0')}\n",
         f"DEV_ETH_TYPE        := {conf.get('DEV_ETH_TYPE', '')}\n",
         f"DEV_ETH_BASE        := {conf.get('DEV_ETH_BASE', '0')}\n",
         f"DEV_ETH_IRQ         := {conf.get('DEV_ETH_IRQ', '0')}\n",
@@ -402,9 +406,19 @@ def write_platform_static_c(conf, build_dir):
             'static const block_cfg_t g_block_cfg = {\n',
             f'    .base = (uintptr_t)({conf.get("MEM_ROOTFS_BASE", "0")}),\n',
             f'    .size = (uint64_t)({conf.get("MEM_ROOTFS_SIZE", "0")}),\n',
+            f'    .mmio_base = (uintptr_t)({conf.get("DEV_BLOCK_BASE", "0")}),\n',
+            f'    .irq = (uint32_t)({conf.get("DEV_BLOCK_IRQ", "0")}),\n',
             '};\n',
         ]
         devices.append('    { "ramblk0", DRV_STORAGE, &g_block_cfg },\n')
+    elif block_type == 'virtio':
+        lines += [
+            'static const block_cfg_t g_block_cfg = {\n',
+            f'    .mmio_base = (uintptr_t)({conf.get("DEV_BLOCK_BASE", "0")}),\n',
+            f'    .irq = (uint32_t)({conf.get("DEV_BLOCK_IRQ", "0")}),\n',
+            '};\n',
+        ]
+        devices.append('    { "virtioblk0", DRV_STORAGE, &g_block_cfg },\n')
     elif block_type == 'sdblk':
         lines += [
             'static const block_cfg_t g_block_cfg = {\n',
