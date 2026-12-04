@@ -68,6 +68,22 @@ void fstat_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EBADF;
         return;
     }
+    /*
+       pipe 的 fd 有 vfs_file（kind=VFS_FILE_PIPE），但 pipe_ops 没有 stat
+       回调；直接走 vfs_stat_file 会返回 EBADF。Python 的 io.open(fd) 在
+       subprocess 创建 PIPE 后会先 fstat 这个 fd，于是 pip 的 build
+       isolation 在启动子进程前就失败：
+           OSError: [Errno 9] Bad file descriptor
+       这里按 FIFO 返回一个合法的 stat。
+    */
+    if (fd_obj_file(obj)->kind == VFS_FILE_PIPE) {
+        memset(&kst, 0, sizeof(kst));
+        kst.st_mode = 0010666; /* S_IFIFO | 0666 */
+        kst.st_nlink = 1;
+        kst.st_blksize = 4096;
+        stat_copy_out(&kst, st, regs);
+        return;
+    }
     int rc = vfs_stat_file(fd_obj_file(obj), &kst);
     if (rc < 0) {
         regs[0] = (uint64_t)(int64_t)rc;
@@ -105,7 +121,7 @@ void newfstatat_handler(uint64_t regs[6], task_t *current)
         stat_copy_out(&kst, st, regs);
         return;
     }
-    char abspath[128];
+    char abspath[512];
     int rpa = resolve_path_at(current, dirfd, pathname, abspath, sizeof(abspath));
     if (rpa < 0) {
         if (trace_heavy_task(current)) {
@@ -175,7 +191,7 @@ void readlinkat_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EFAULT;
         return;
     }
-    char abspath[128];
+    char abspath[512];
     /*
        必须接返回值：resolve_path_at() 在 dirfd 非法时返回 -EBADF 且根本不写
        abspath**, 忽略它就等于拿未初始化的栈去 vfs_find_mount()。
@@ -250,7 +266,7 @@ void faccessat_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    char abspath[128];
+    char abspath[512];
     int rpa = resolve_path_at(current, dirfd, pathname, abspath, sizeof(abspath));
     if (rpa < 0) {
         regs[0] = (uint64_t)(int64_t)rpa;

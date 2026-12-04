@@ -83,7 +83,7 @@ bool user_range_accessible(const void *ptr, uint64_t len)
 
 void resolve_path(const char *cwd, const char *path, char *out, int outlen)
 {
-    char tmp[128];
+    char tmp[512];
 
     if (path == NULL || path[0] == '\0') {
         out[0] = '/';
@@ -165,6 +165,20 @@ int resolve_path_at(task_t *task, int dirfd, const char *pathname, char *abspath
     if (!pathname)
         return -ENOENT;
 
+    /*
+       pathname 来自 syscall regs[]，是用户指针。直接逐字节读会踩到
+       “字符串在页尾、下一页没映射”的合法场景；resolve_path 也不做
+       逐页访问检查。先在 copy_string_from_user 里拷进内核（它按页检查），
+       既满足用户指针规则，也避免长路径跨页时静默读失败。
+    */
+    char kpath[512];
+    int n = copy_string_from_user(pathname, kpath, (int)sizeof(kpath));
+    if (n < 0)
+        return -EFAULT;
+    if (n >= (int)sizeof(kpath) - 1)
+        return -ENAMETOOLONG;
+    pathname = kpath;
+
     if (pathname[0] == '/') {
         resolve_path(task->fs->cwd, pathname, abspath, abspath_len);
         return 0;
@@ -201,16 +215,19 @@ static bool path_is_pseudo(const char *path)
 
 void follow_symlinks(char *out, size_t outsz)
 {
-    char cur[128];
+    char cur[512];
     int n = 0;
-    while (out[n] && n < 127) {
+    int limit = (int)sizeof(cur) - 1;
+    if (limit > (int)outsz - 1)
+        limit = (int)outsz - 1;
+    while (out[n] && n < limit) {
         cur[n] = out[n];
         n++;
     }
     cur[n] = '\0';
 
     for (int depth = 0; depth < 8; depth++) {
-        char target[128];
+        char target[512];
         if (path_is_pseudo(cur))
             break;
 
@@ -224,7 +241,7 @@ void follow_symlinks(char *out, size_t outsz)
 
         if (target[0] == '/') {
             n = 0;
-            while (target[n] && n < 127) {
+            while (target[n] && n < (int)sizeof(cur) - 1) {
                 cur[n] = target[n];
                 n++;
             }
@@ -234,9 +251,9 @@ void follow_symlinks(char *out, size_t outsz)
             for (int i = 0; cur[i]; i++)
                 if (cur[i] == '/')
                     slash = i;
-            char parent[128];
+            char parent[512];
             int k;
-            for (k = 0; k <= slash && k < 126; k++)
+            for (k = 0; k <= slash && k < (int)sizeof(parent) - 1; k++)
                 parent[k] = cur[k];
             parent[k] = '\0';
             resolve_path(parent, target, cur, sizeof(cur));

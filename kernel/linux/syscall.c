@@ -403,7 +403,29 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 80:
         *nr = LINUX_SYS_CHDIR;
         break; /* chdir */
-    case 82:   /* rename(old,new) → renameat(AT_FDCWD,old,AT_FDCWD,new) */
+    case 316:  /* x86_64 renameat2 → 归一化 AArch64/RISC-V 号 */
+        *nr = LINUX_SYS_RENAMEAT2;
+        break;
+
+    /* x86_64 xattr（188..199）→ 内部唯一号，主 switch 返回 ENOTSUP。
+       内核没有 xattr 存储；ENOTSUP 让 shutil.copystat 忽略，ENOSYS 会让
+       copytree 直接失败（setuptools 的 *.egg-info.__bkp__）。 */
+    case 188:
+    case 189:
+    case 190:
+    case 191:
+    case 192:
+    case 193:
+    case 194:
+    case 195:
+    case 196:
+    case 197:
+    case 198:
+    case 199:
+        *nr = 0x7FFFFF00ULL;
+        break;
+
+    case 82: /* rename(old,new) → renameat(AT_FDCWD,old,AT_FDCWD,new) */
         regs[3] = regs[1];
         regs[2] = (uint64_t)(int64_t)AT_FDCWD;
         regs[1] = regs[0];
@@ -990,20 +1012,9 @@ void syscall_handler(trap_frame_t *frame)
             break;
         }
 
-        /* 用户指针先落进内核；resolve_path_at 会直接解引用 */
-        char kpath[TASK_CWD_LEN];
-        int n = copy_string_from_user(upath, kpath, (int)sizeof(kpath));
-        if (n < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            break;
-        }
-        if (n >= (int)sizeof(kpath) - 1) {
-            regs[0] = (uint64_t)(int64_t)-ENAMETOOLONG;
-            break;
-        }
-
-        char abs[256];
-        int rpa = resolve_path_at(current, dirfd, kpath, abs, (int)sizeof(abs));
+        /* resolve_path_at() 内部会用 copy_string_from_user 逐页拷贝用户路径 */
+        char abs[512];
+        int rpa = resolve_path_at(current, dirfd, upath, abs, (int)sizeof(abs));
         if (rpa < 0) {
             regs[0] = (uint64_t)(int64_t)rpa;
             break;
@@ -1657,6 +1668,10 @@ void syscall_handler(trap_frame_t *frame)
         regs[0] = len;
         break;
     }
+
+    case 0x7FFFFF00ULL: /* xattr stub：没有 xattr 存储 */
+        regs[0] = (uint64_t)(int64_t)-ENOTSUP;
+        break;
 
     case 88:  /* riscv64/aarch64 __NR_utimensat */
     case 227: /* riscv64/aarch64 __NR_msync */

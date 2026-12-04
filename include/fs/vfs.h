@@ -54,7 +54,7 @@ typedef struct vfs_file {
     int flags;
     uint32_t refcnt;
     uint64_t offset;
-    char path[128];
+    char path[512];
     const vfs_file_ops_t *ops;
     union {
         ext4_file ext4_file;

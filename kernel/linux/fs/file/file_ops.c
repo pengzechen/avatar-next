@@ -90,7 +90,7 @@ void openat_handler(uint64_t regs[6], task_t *current)
     if ((flags & 0100) && current)
         mode &= ~(int)current->umask;
 
-    char abspath[128];
+    char abspath[512];
     int rpa = resolve_path_at(current, dirfd, pathname, abspath, sizeof(abspath));
     if (rpa < 0) {
         if (trace_heavy_task(current)) {

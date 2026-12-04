@@ -175,7 +175,7 @@ void chdir_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    char abspath[128];
+    char abspath[512];
     resolve_path(current->fs->cwd, kpath, abspath, sizeof(abspath));
 
     struct kernel_stat tmpst;
@@ -223,8 +223,8 @@ void renameat_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    char oldabs[128];
-    char newabs[128];
+    char oldabs[512];
+    char newabs[512];
 
     int ro = resolve_path_at(current, olddirfd, oldpath, oldabs, sizeof(oldabs));
     if (ro < 0) {
@@ -263,7 +263,7 @@ void unlinkat_handler(uint64_t regs[6], task_t *current)
         return;
     }
 
-    char abspath[128];
+    char abspath[512];
     int rpa = resolve_path_at(current, dirfd, pathname, abspath, sizeof(abspath));
     if (rpa < 0) {
         regs[0] = (uint64_t)(int64_t)rpa;

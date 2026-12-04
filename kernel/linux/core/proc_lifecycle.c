@@ -328,7 +328,7 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
     }
 
     /* 将相对路径转为绝对路径 */
-    char abs_path[256];
+    char abs_path[512];
     resolve_path(current->fs->cwd, pathname, abs_path, (int)sizeof(abs_path));
 
     /*
@@ -375,7 +375,7 @@ void execveat_handler(uint64_t regs[6], trap_frame_t *frame)
     char **argv = (char **)regs[2];
     char **envp = (char **)regs[3];
     int flags = (int)regs[4];
-    char abs_path[256];
+    char abs_path[512];
 
     if (flags & ~(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW)) {
         regs[0] = (uint64_t)(int64_t)-EINVAL;

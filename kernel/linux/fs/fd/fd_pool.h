@@ -39,7 +39,7 @@ typedef enum {
 typedef struct {
     fd_type_t type;
     int flags;
-    char path[128];
+    char path[512];
     vfs_file_t *vfs_file;
     /* 可选服务 fd（ION / dma-buf）的操作表与私有数据。NULL = 普通 fd。 */
     const fd_ops_t *ops;
