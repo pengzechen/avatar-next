@@ -27,39 +27,39 @@ struct task;
 typedef struct task task_t;
 
 /* ── Linux AArch64 / RISC-V 标准系统调用号 ──────────────────────── */
-#define LINUX_SYS_GETCWD          17
-#define LINUX_SYS_DUP             23
-#define LINUX_SYS_DUP3            24
-#define LINUX_SYS_FCNTL           25
-#define LINUX_SYS_IOCTL           29
-#define LINUX_SYS_MKDIRAT         34
-#define LINUX_SYS_UNLINKAT        35
-#define LINUX_SYS_LINKAT          37
-#define LINUX_SYS_RENAMEAT        38
-#define LINUX_SYS_FTRUNCATE       46
-#define LINUX_SYS_FACCESSAT       48
-#define LINUX_SYS_CHDIR           49
-#define LINUX_SYS_OPENAT          56
-#define LINUX_SYS_CLOSE           57
-#define LINUX_SYS_PIPE2           59
-#define LINUX_SYS_GETDENTS64      61
-#define LINUX_SYS_LSEEK           62
-#define LINUX_SYS_READ            63
-#define LINUX_SYS_WRITE           64
-#define LINUX_SYS_READV           65
-#define LINUX_SYS_WRITEV          66
-#define LINUX_SYS_PREAD64         67
-#define LINUX_SYS_PWRITE64        68
-#define LINUX_SYS_SENDFILE        71 /* AArch64/RISC-V sendfile64 */
-#define LINUX_SYS_PSELECT6        72
-#define LINUX_SYS_PPOLL           73
-#define LINUX_SYS_READLINKAT      78
-#define LINUX_SYS_NEWFSTATAT      79
-#define LINUX_SYS_FSTAT           80
-#define LINUX_SYS_FSYNC           82
-#define LINUX_SYS_FDATASYNC       83
-#define LINUX_SYS_EXIT            93
-#define LINUX_SYS_EXIT_GROUP      94
+#define LINUX_SYS_GETCWD     17
+#define LINUX_SYS_DUP        23
+#define LINUX_SYS_DUP3       24
+#define LINUX_SYS_FCNTL      25
+#define LINUX_SYS_IOCTL      29
+#define LINUX_SYS_MKDIRAT    34
+#define LINUX_SYS_UNLINKAT   35
+#define LINUX_SYS_LINKAT     37
+#define LINUX_SYS_RENAMEAT   38
+#define LINUX_SYS_FTRUNCATE  46
+#define LINUX_SYS_FACCESSAT  48
+#define LINUX_SYS_CHDIR      49
+#define LINUX_SYS_OPENAT     56
+#define LINUX_SYS_CLOSE      57
+#define LINUX_SYS_PIPE2      59
+#define LINUX_SYS_GETDENTS64 61
+#define LINUX_SYS_LSEEK      62
+#define LINUX_SYS_READ       63
+#define LINUX_SYS_WRITE      64
+#define LINUX_SYS_READV      65
+#define LINUX_SYS_WRITEV     66
+#define LINUX_SYS_PREAD64    67
+#define LINUX_SYS_PWRITE64   68
+#define LINUX_SYS_SENDFILE   71 /* AArch64/RISC-V sendfile64 */
+#define LINUX_SYS_PSELECT6   72
+#define LINUX_SYS_PPOLL      73
+#define LINUX_SYS_READLINKAT 78
+#define LINUX_SYS_NEWFSTATAT 79
+#define LINUX_SYS_FSTAT      80
+#define LINUX_SYS_FSYNC      82
+#define LINUX_SYS_FDATASYNC  83
+#define LINUX_SYS_EXIT       93
+#define LINUX_SYS_EXIT_GROUP 94
 /* reboot(2)：aarch64 / riscv64 = 142（x86_64 是 169，走翻译表） */
 #define LINUX_SYS_REBOOT          142
 #define LINUX_SYS_WAITID          95
@@ -67,6 +67,7 @@ typedef struct task task_t;
 #define LINUX_SYS_FUTEX           98
 #define LINUX_SYS_SET_ROBUST_LIST 99
 #define LINUX_SYS_NANOSLEEP       101
+#define LINUX_SYS_CLOCK_NANOSLEEP 115
 #define LINUX_SYS_CLOCK_GETTIME   113
 #define LINUX_SYS_GETCPU          168
 #define LINUX_SYS_SCHED_YIELD     124
@@ -237,10 +238,10 @@ typedef struct task task_t;
 #define EPIPE         32
 
 /* ── *at 系列标志 ────────────────────────────────────────────────── */
-#define AT_FDCWD     -100
-#define AT_REMOVEDIR 0x200
+#define AT_FDCWD            -100
+#define AT_REMOVEDIR        0x200
 #define AT_SYMLINK_NOFOLLOW 0x100
-#define AT_EMPTY_PATH 0x1000
+#define AT_EMPTY_PATH       0x1000
 
 /* ── x86_64 MSR / arch_prctl 常量 ────────────────────────────────── */
 #if ARCH_X86_64
@@ -411,6 +412,7 @@ void proc_ids_handler(uint64_t syscall_num, uint64_t regs[6], task_t *current);
 /* 调度(core/sched.c) */
 void sched_yield_handler(uint64_t regs[6]);
 void nanosleep_handler(uint64_t regs[6]);
+void clock_nanosleep_handler(uint64_t regs[6]);
 
 /* futex 派发(core/futex.c) */
 void futex_handler(uint64_t regs[6]);

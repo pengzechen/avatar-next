@@ -130,6 +130,21 @@ Downloading numpy-2.5.5-...whl (17.1 MB)
 验证：裸 TLS 下载 17.1 MB numpy wheel，4.67s 完成；`pip install
 --no-cache-dir numpy` 17.1 MB / 1.6 MB/s / 22s，RC=0。
 
+## 追加 3：进度条一直停在 0.0 MB
+
+pip 的 rich 进度条在后台线程里刷新，线程用 `time.sleep()`；Python 的
+`time.sleep()` 在 Linux 上走 `clock_nanosleep(CLOCK_MONOTONIC,
+TIMER_ABSTIME, ...)`，而内核之前只实现了 `nanosleep`。没有
+`clock_nanosleep`，`time.sleep()` 返回 `ENOSYS`，刷新线程直接死掉，于是
+下载在走、进度条永远停在 `0.0/17.1 MB`。
+
+修复：`kernel/linux/core/sched.c` 增加 `clock_nanosleep`（x86_64 230 /
+aarch64/riscv64 115），`TIMER_ABSTIME` 用单调时钟换算成相对时长；把
+`nanosleep` 的睡眠核心抽成 `sleep_ns()` 复用。
+
+验证：`python3 -c "time.sleep(0.5)"` 实测 0.5s；`pip install numpy` 的
+进度条能正常推进到 17.1/17.1 MB。
+
 ## 结果
 
 x86_64 QEMU/KVM，全新 rootfs：

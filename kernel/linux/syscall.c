@@ -267,6 +267,9 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 35:
         *nr = LINUX_SYS_NANOSLEEP;
         break; /* nanosleep */
+    case 230:
+        *nr = LINUX_SYS_CLOCK_NANOSLEEP;
+        break; /* clock_nanosleep（x86_64） */
     /*
        getitimer(36) / setitimer(38)：x86_64 原来没有这两条翻译, 于是落到
        default: 返回 ENOSYS —— 主 switch 里那个 case 103 桩对 x86_64 根本
@@ -1306,6 +1309,10 @@ void syscall_handler(trap_frame_t *frame)
 
     case LINUX_SYS_NANOSLEEP:
         nanosleep_handler(regs);
+        break;
+
+    case LINUX_SYS_CLOCK_NANOSLEEP:
+        clock_nanosleep_handler(regs);
         break;
 
     case LINUX_SYS_GETRLIMIT:
