@@ -84,6 +84,18 @@ static inline uint32_t vcpu_slot(const vcpu_t *vcpu)
     return vcpu->vm ? (uint32_t)(vcpu->vm->slot * MAX_VCPUS + vcpu->vcpu_id) : (uint32_t)vcpu->vcpu_id;
 }
 
+/*
+   VMCS 是"每宿主 CPU 当前一块"的硬件状态，不是每 vCPU 自动跟随。
+   vmm_arch_restore_guest_ctx() 会装载本 vCPU 的 VMCS，但之后的 KLOG、
+   task_yield、中断都可能让同一颗宿主 CPU 先跑另一个 vCPU 的 exit handler
+   (它 VMPTRLD 了另一块)，回来时 current VMCS 已经不是自己的了。
+   进入 guest 前、以及 exit handler 里打过日志后，必须重新 VMPTRLD。
+*/
+static inline int vmcs_activate(vcpu_t *vcpu)
+{
+    return vmcs_load_pa(virt_to_phys((vmcs_t *)g_vmcs_storage[vcpu_slot(vcpu)]));
+}
+
 /* VMX capability(init 时从 MSR 读取) */
 static vmx_basic_t g_vmx_basic;
 static vmx_ctrl_msr_t g_pin_rev, g_cpu_rev[2], g_exi_rev, g_ent_rev;
@@ -1988,6 +2000,16 @@ static uint32_t g_exit_count[MAX_VMS * MAX_VCPUS];
 
 static int vmx_exit_handler(vcpu_t *vcpu)
 {
+    /*
+       VM-exit 后、进入 C handler 的第一件事：确认 current VMCS 仍是本
+       vCPU 的。VM-entry 前的 KLOG/中断可能让同核另一颗 vCPU 先
+       VMPTRLD 了自己的表；不先重装就读 EXI_REASON，会把另一块 VMCS
+       的旧值当成本次退出原因(vm2 曾被误判成 triple fault)。
+    */
+    if (vmcs_activate(vcpu) != 0) {
+        KLOG_ERROR("[VMX] vmptrld failed at exit entry (vcpu%d)\n", vcpu->vcpu_id);
+        return EL2_EXIT;
+    }
     uint32_t reason = (uint32_t)(vmcs_read(EXI_REASON) & 0xff);
 
     {
@@ -2007,6 +2029,12 @@ static int vmx_exit_handler(vcpu_t *vcpu)
             KLOG_INFO("[VMX-DBG] vcpu%d exit#%u reason=%u rip=0x%llx intr_info=0x%llx\n", vcpu->vcpu_id, ecount, reason,
                       (unsigned long long)vmcs_read(GUEST_RIP), (unsigned long long)vmcs_read(EXI_INTR_INFO));
         }
+    }
+
+    /* 上面的 KLOG 可能被抢占；重新装载本 vCPU 的 VMCS 再读/写字段。 */
+    if (vmcs_activate(vcpu) != 0) {
+        KLOG_ERROR("[VMX] vmptrld failed in exit handler (vcpu%d)\n", vcpu->vcpu_id);
+        return EL2_EXIT;
     }
 
     uint64_t guest_rip = vmcs_read(GUEST_RIP);
@@ -3111,6 +3139,15 @@ int vmm_arch_enter_guest(vcpu_t *vcpu)
                       (unsigned)vmcs_read(EXI_CONTROLS), (unsigned)vmcs_read(EXC_BITMAP), vmcs_read(EPT_POINTER));
             g_entry_dbg_n[id]++;
         }
+    }
+
+    /*
+       ENTRY-DBG 的 KLOG 也可能被抢占；VMLAUNCH/VMRESUME 永远操作本核
+       current VMCS，所以进 guest 前最后一步必须重新 VMPTRLD 自己的表。
+    */
+    if (vmcs_activate(vcpu) != 0) {
+        KLOG_ERROR("[VMX] vmptrld failed before entry (vcpu%d)\n", vcpu->vcpu_id);
+        return 0;
     }
 
     int ret = vmx_enter_guest(vcpu);
