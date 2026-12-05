@@ -100,7 +100,7 @@ int rtw89_mlme_set_channel(u8 ch)
     return 0;
 }
 
-static int mlme_tx(const u8 *buf, size_t len)
+static int mlme_tx_ex(const u8 *buf, size_t len, enum rtw89_core_tx_type type, u8 qsel)
 {
     struct rtw89_dev *rtwdev = g_mlme_dev;
 
@@ -114,12 +114,14 @@ static int mlme_tx(const u8 *buf, size_t len)
 
     struct rtw89_core_tx_request req = {0};
     req.skb = skb;
-    req.tx_type = RTW89_CORE_TX_TYPE_MGMT;
+    req.tx_type = type;
     req.desc_info.pkt_size = (u16)len;
     req.desc_info.seq = g_seq;
     req.desc_info.is_bmc = false;
     req.desc_info.wd_page = true;
-    req.desc_info.qsel = RTW89_TX_QSEL_B0_MGMT;
+    req.desc_info.qsel = qsel;
+    req.desc_info.mac_id = 0;
+    req.desc_info.sec_en = false;
     req.desc_info.ch_dma = rtw89_core_get_ch_dma(rtwdev, req.desc_info.qsel);
     req.desc_info.port = 0;
     req.desc_info.hw_ssn_sel = RTW89_MGMT_HW_SSN_SEL;
@@ -142,6 +144,24 @@ static int mlme_tx(const u8 *buf, size_t len)
     }
     rtw89_hci_tx_kick_off(rtwdev, req.desc_info.ch_dma);
     return 0;
+}
+
+static int mlme_tx(const u8 *buf, size_t len)
+{
+    return mlme_tx_ex(buf, len, RTW89_CORE_TX_TYPE_MGMT, RTW89_TX_QSEL_B0_MGMT);
+}
+
+static int mlme_send_eapol_start(const u8 *bssid)
+{
+    u8 f[64]; u8 *p = f;
+    *p++=0x08; *p++=0x01; *p++=0; *p++=0;
+    memcpy(p,bssid,6); p+=6;
+    memcpy(p,g_mlme_dev->efuse.addr,6); p+=6;
+    memcpy(p,bssid,6); p+=6;
+    *p++=(u8)((g_seq<<4)&0xff); *p++=(u8)((g_seq<<4)>>8); g_seq++;
+    *p++=0xaa;*p++=0xaa;*p++=0x03;*p++=0;*p++=0;*p++=0;*p++=0x88;*p++=0x8e;
+    *p++=2;*p++=1;*p++=0;*p++=0;
+    return mlme_tx_ex(f,(size_t)(p-f),RTW89_CORE_TX_TYPE_DATA,RTW89_TX_QSEL_BE_0);
 }
 
 static void mlme_poll(int ms)
@@ -446,6 +466,9 @@ int rtw89_mlme_connect(void)
     }
 
     KLOG_INFO("[mlme] associated: ssid=%s aid=%u\n", ap->ssid, rtw89_assoc_aid);
+
+    int es = mlme_send_eapol_start(ap->bssid);
+    KLOG_INFO("[mlme] EAPOL-Start sent (%d)\n", es);
 
     /* 没有中断：关联后主动轮询 2s，等 AP 的 EAPOL msg1 */
     for (int i = 0; i < 100; i++)
