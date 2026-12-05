@@ -89,7 +89,7 @@ void fstat_handler(uint64_t regs[6], task_t *current)
            OSError: [Errno 9] Bad file descriptor
        这里按 FIFO 返回一个合法的 stat。
     */
-    if (fd_obj_file(obj)->kind == VFS_FILE_PIPE) {
+    if (fd_obj_file(obj)->kind == VFS_FILE_PIPE || fd_obj_file(obj)->kind == VFS_FILE_FIFO) {
         memset(&kst, 0, sizeof(kst));
         kst.st_mode = 0010666; /* S_IFIFO | 0666 */
         kst.st_nlink = 1;

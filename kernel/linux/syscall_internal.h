@@ -32,6 +32,7 @@ typedef struct task task_t;
 #define LINUX_SYS_DUP3       24
 #define LINUX_SYS_FCNTL      25
 #define LINUX_SYS_IOCTL      29
+#define LINUX_SYS_MKNODAT   33
 #define LINUX_SYS_MKDIRAT    34
 #define LINUX_SYS_UNLINKAT   35
 #define LINUX_SYS_LINKAT     37
@@ -39,6 +40,7 @@ typedef struct task task_t;
 #define LINUX_SYS_FTRUNCATE  46
 #define LINUX_SYS_FACCESSAT  48
 #define LINUX_SYS_CHDIR      49
+#define LINUX_SYS_MKNOD      133 /* x86_64 raw */
 #define LINUX_SYS_OPENAT     56
 #define LINUX_SYS_CLOSE      57
 #define LINUX_SYS_PIPE2      59
@@ -470,6 +472,7 @@ void syscall_personality_handler(uint64_t regs[6], task_t *task);
 
 /* 文件操作(fs/file_ops.c) */
 void openat_handler(uint64_t regs[6], task_t *current);
+void mknod_handler(uint64_t regs[6], task_t *current, bool at);
 void close_handler(uint64_t regs[6], task_t *current);
 void dup_handler(uint64_t regs[6], task_t *current);
 void dup3_handler(uint64_t regs[6], task_t *current);

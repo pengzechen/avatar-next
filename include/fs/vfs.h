@@ -28,6 +28,7 @@ typedef enum {
     VFS_FILE_FAT_DIR,
     VFS_FILE_PSEUDO,
     VFS_FILE_PIPE,
+    VFS_FILE_FIFO, /* named FIFO：persistent inode + per-open pipe_t binding */
     VFS_FILE_PTY,
     VFS_FILE_SOCKET,
     VFS_FILE_EVENTFD,
@@ -70,6 +71,7 @@ typedef struct vfs_file {
         struct {
             int16_t pipe_idx;
             bool is_write_end;
+            bool is_bidir; /* FIFO O_RDWR：同一个 fd 既可读也可写 */
         } pipe;
         struct {
             int16_t pty_idx;
@@ -105,6 +107,7 @@ int vfs_pwrite(vfs_file_t *file, const void *buf, size_t len, int64_t offset);
 int vfs_truncate(vfs_file_t *file, uint64_t length);
 int vfs_sync(vfs_file_t *file);
 int vfs_mkdir(const char *path, int mode);
+int vfs_mknod(const char *path, int mode);
 int vfs_unlink(const char *path, bool is_dir);
 int vfs_rename(const char *oldpath, const char *newpath);
 int vfs_register_fat_mount(const char *path);

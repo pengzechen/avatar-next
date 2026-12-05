@@ -24,8 +24,48 @@
 #include <ext4_errno.h>
 /* 跨多次 FS 调用的临界区(目录迭代)；单次 lwext4 调用那层由 --wrap 自动加 */
 #include "fs/fs_lock.h"
+#include "spinlock.h"
 
 #define VFS_MAX_MOUNTS 8
+
+/*
+   named FIFO（S_IFIFO）的最小实现。
+
+   ext4 里落一个普通空文件来占名字，真正的数据走内核 pipe_t；表按绝对路径
+   （vfs_open 拿到的已经 resolve 过）登记。GNU make 的默认 jobserver 会
+   mkfifo("/tmp/GMfifo...") → open(O_RDWR) → 立刻 unlink，然后在同一个 fd
+   上读写令牌；所以这里必须支持 O_RDWR 双向和 unlink 后 fd 继续可用。
+*/
+#define VFS_FIFO_MAX 16
+typedef struct {
+    bool used;
+    bool unlinked;
+    char path[256];
+    int pipe_idx;
+    int refs; /* 当前 open 数（不含节点自身的 1/1） */
+} vfs_fifo_t;
+static vfs_fifo_t g_fifos[VFS_FIFO_MAX];
+static spinlock_t g_fifo_lock = SPINLOCK_INIT;
+
+static vfs_fifo_t *vfs_fifo_find_locked(const char *path)
+{
+    for (int i = 0; i < VFS_FIFO_MAX; i++) {
+        if (g_fifos[i].used && strcmp(g_fifos[i].path, path) == 0)
+            return &g_fifos[i];
+    }
+    return NULL;
+}
+
+static void vfs_fifo_release_entry_locked(vfs_fifo_t *e)
+{
+    e->used = false;
+    e->unlinked = false;
+    e->refs = 0;
+    e->path[0] = 0;
+    e->pipe_idx = -1;
+}
+
+static void vfs_fifo_close(int pipe_idx);
 
 static int pseudo_mount_open(const vfs_mount_t *mnt, const char *path, int flags, int mode, vfs_file_t **out);
 static int pseudo_mount_stat(const vfs_mount_t *mnt, const char *path, struct kernel_stat *st);
@@ -477,21 +517,29 @@ static int ext4_dir_file_close(vfs_file_t *file)
 
 static int pipe_file_read(vfs_file_t *file, void *buf, size_t len)
 {
-    if (file->u.pipe.is_write_end)
+    if (file->u.pipe.is_write_end && !file->u.pipe.is_bidir)
         return -VFS_EBADF;
     return pipe_read_endpoint(file->u.pipe.pipe_idx, buf, len, (file->flags & O_NONBLOCK_AVATAR) != 0);
 }
 
 static int pipe_file_write(vfs_file_t *file, const void *buf, size_t len)
 {
-    if (!file->u.pipe.is_write_end)
+    if (!file->u.pipe.is_write_end && !file->u.pipe.is_bidir)
         return -VFS_EBADF;
     return pipe_write_endpoint(file->u.pipe.pipe_idx, buf, len, (file->flags & O_NONBLOCK_AVATAR) != 0);
 }
 
 static int pipe_file_close(vfs_file_t *file)
 {
-    pipe_close_endpoint(file->u.pipe.pipe_idx, file->u.pipe.is_write_end);
+    int pi = file->u.pipe.pipe_idx;
+    if (file->u.pipe.is_bidir) {
+        pipe_close_endpoint(pi, false);
+        pipe_close_endpoint(pi, true);
+    } else {
+        pipe_close_endpoint(pi, file->u.pipe.is_write_end);
+    }
+    if (file->kind == VFS_FILE_FIFO)
+        vfs_fifo_close(pi);
     return 0;
 }
 
@@ -499,6 +547,13 @@ static uint32_t pipe_file_poll(vfs_file_t *file, int pool_idx)
 {
     (void)pool_idx;
     uint32_t revents = 0;
+    if (file->u.pipe.is_bidir) {
+        if (pipe_poll_readable_endpoint(file->u.pipe.pipe_idx))
+            revents |= EPOLLIN;
+        if (pipe_poll_writable_endpoint(file->u.pipe.pipe_idx))
+            revents |= EPOLLOUT;
+        return revents;
+    }
     if (file->u.pipe.is_write_end) {
         if (pipe_poll_writable_endpoint(file->u.pipe.pipe_idx))
             revents |= EPOLLOUT;
@@ -792,11 +847,163 @@ static int ext4_mount_open(const vfs_mount_t *mnt, const char *path, int flags, 
     return -VFS_ENOENT;
 }
 
+static int vfs_fifo_open(const char *path, int flags, vfs_file_t **out)
+{
+    uint64_t irq;
+    vfs_fifo_t *e;
+    int pi;
+    int acc = flags & O_ACCMODE_AVATAR;
+    bool rd = (acc != O_WRONLY_AVATAR);
+    bool wr = (acc != 0);
+
+    spin_lock_irqsave(&g_fifo_lock, &irq);
+    e = vfs_fifo_find_locked(path);
+    if (!e) {
+        spin_unlock_irqrestore(&g_fifo_lock, irq);
+        return -VFS_ENOENT;
+    }
+    if (e->pipe_idx < 0) {
+        e->pipe_idx = pipe_fifo_alloc();
+        if (e->pipe_idx < 0) {
+            spin_unlock_irqrestore(&g_fifo_lock, irq);
+            return -VFS_EMFILE;
+        }
+    }
+    pi = e->pipe_idx;
+    if (rd)
+        pipe_ref_endpoint(pi, false);
+    if (wr)
+        pipe_ref_endpoint(pi, true);
+    e->refs++;
+    spin_unlock_irqrestore(&g_fifo_lock, irq);
+
+    vfs_file_t *file = vfs_alloc_file();
+    if (!file) {
+        spin_lock_irqsave(&g_fifo_lock, &irq);
+        if (rd)
+            pipe_close_endpoint(pi, false);
+        if (wr)
+            pipe_close_endpoint(pi, true);
+        e->refs--;
+        spin_unlock_irqrestore(&g_fifo_lock, irq);
+        return -VFS_EMFILE;
+    }
+
+    file->kind = VFS_FILE_FIFO;
+    file->flags = flags;
+    file->ops = &pipe_ops;
+    file->u.pipe.pipe_idx = (int16_t)pi;
+    file->u.pipe.is_write_end = (acc == O_WRONLY_AVATAR);
+    file->u.pipe.is_bidir = (acc == O_RDWR_AVATAR);
+    vfs_copy_path(file, path);
+    *out = file;
+    return 0;
+}
+
+static void vfs_fifo_close(int pipe_idx)
+{
+    uint64_t irq;
+    int release_pi = -1;
+
+    spin_lock_irqsave(&g_fifo_lock, &irq);
+    for (int i = 0; i < VFS_FIFO_MAX; i++) {
+        vfs_fifo_t *e = &g_fifos[i];
+        if (!e->used || e->pipe_idx != pipe_idx)
+            continue;
+        if (e->refs > 0)
+            e->refs--;
+        if (e->unlinked && e->refs == 0) {
+            release_pi = e->pipe_idx;
+            vfs_fifo_release_entry_locked(e);
+        }
+        break;
+    }
+    spin_unlock_irqrestore(&g_fifo_lock, irq);
+
+    if (release_pi >= 0)
+        pipe_fifo_release(release_pi);
+}
+
+static int vfs_fifo_remove(const char *path)
+{
+    uint64_t irq;
+    int release_pi = -1;
+
+    spin_lock_irqsave(&g_fifo_lock, &irq);
+    vfs_fifo_t *e = vfs_fifo_find_locked(path);
+    if (!e) {
+        spin_unlock_irqrestore(&g_fifo_lock, irq);
+        return 0;
+    }
+    e->unlinked = true;
+    if (e->refs == 0) {
+        release_pi = e->pipe_idx;
+        vfs_fifo_release_entry_locked(e);
+    }
+    spin_unlock_irqrestore(&g_fifo_lock, irq);
+
+    if (release_pi >= 0)
+        pipe_fifo_release(release_pi);
+    return 1;
+}
+
+int vfs_mknod(const char *path, int mode)
+{
+    if (!path)
+        return -VFS_EINVAL;
+    if ((mode & 0170000) != 0010000) /* 只支持 S_IFIFO */
+        return -VFS_EINVAL;
+
+    uint64_t irq;
+    spin_lock_irqsave(&g_fifo_lock, &irq);
+    if (vfs_fifo_find_locked(path)) {
+        spin_unlock_irqrestore(&g_fifo_lock, irq);
+        return -VFS_EEXIST;
+    }
+    spin_unlock_irqrestore(&g_fifo_lock, irq);
+
+    /*
+       先落一个普通空文件占名字。ext4 侧不需要真的支持 FIFO inode ——
+       数据面完全走内核 pipe_t；普通文件只是让 open/unlink/stat 有对象。
+    */
+    vfs_file_t *f = NULL;
+    int rc = vfs_open(path, O_CREAT_AVATAR | O_EXCL_AVATAR | O_WRONLY_AVATAR, mode & 07777, &f);
+    if (rc < 0)
+        return rc;
+    vfs_close(f);
+
+    spin_lock_irqsave(&g_fifo_lock, &irq);
+    vfs_fifo_t *e = NULL;
+    for (int i = 0; i < VFS_FIFO_MAX; i++) {
+        if (!g_fifos[i].used) {
+            e = &g_fifos[i];
+            break;
+        }
+    }
+    if (!e) {
+        spin_unlock_irqrestore(&g_fifo_lock, irq);
+        vfs_unlink(path, false);
+        return -VFS_ENOSPC;
+    }
+    e->used = true;
+    e->unlinked = false;
+    e->refs = 0;
+    e->pipe_idx = -1;
+    strncpy(e->path, path, sizeof(e->path) - 1);
+    e->path[sizeof(e->path) - 1] = 0;
+    spin_unlock_irqrestore(&g_fifo_lock, irq);
+    return 0;
+}
+
 int vfs_open(const char *path, int flags, int mode, vfs_file_t **out)
 {
     if (!path || !out)
         return -VFS_EINVAL;
     *out = NULL;
+
+    int frc = vfs_fifo_open(path, flags, out);
+    if (frc != -VFS_ENOENT)
+        return frc;
 
     const vfs_mount_t *mnt = vfs_find_mount(path);
     if (!mnt || !mnt->ops || !mnt->ops->open)
@@ -817,6 +1024,7 @@ int vfs_create_pipe_file(int pipe_idx, bool is_write_end, int flags, vfs_file_t 
     file->ops = &pipe_ops;
     file->u.pipe.pipe_idx = (int16_t)pipe_idx;
     file->u.pipe.is_write_end = is_write_end;
+    file->u.pipe.is_bidir = false;
     *out = file;
     return 0;
 }
@@ -1182,6 +1390,8 @@ int vfs_unlink(const char *path, bool is_dir)
 {
     if (!path)
         return -VFS_EINVAL;
+
+    vfs_fifo_remove(path); /* FIFO 节点：先摘表，已打开的 fd 仍持有 pipe */
 
     const vfs_mount_t *mnt = vfs_find_mount(path);
     if (!mnt || !mnt->ops)

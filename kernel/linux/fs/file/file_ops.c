@@ -72,6 +72,31 @@ static int open_flags_to_user(int flags)
 #endif
 }
 
+/*
+   mknod/mknodat — 目前只接受 S_IFIFO。GNU make 的 jobserver 用
+   mkfifo("/tmp/GMfifo...")；没有这条 syscall 时 -j 直接报
+   "Function not implemented"。
+*/
+void mknod_handler(uint64_t regs[6], task_t *current, bool at)
+{
+    int dirfd = at ? (int)regs[0] : -100; /* AT_FDCWD */
+    const char *pathname = (const char *)(at ? regs[1] : regs[0]);
+    int mode = (int)(at ? regs[2] : regs[1]);
+
+    if (!pathname) {
+        regs[0] = (uint64_t)(int64_t)-ENOENT;
+        return;
+    }
+    char abspath[512];
+    int rpa = resolve_path_at(current, dirfd, pathname, abspath, sizeof(abspath));
+    if (rpa < 0) {
+        regs[0] = (uint64_t)(int64_t)rpa;
+        return;
+    }
+    int rc = vfs_mknod(abspath, mode);
+    regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
+}
+
 void openat_handler(uint64_t regs[6], task_t *current)
 {
     int dirfd = (int)regs[0];

@@ -30,6 +30,13 @@ typedef struct {
 
 int pipe_alloc(struct task *task, int fds_out[2]);
 /*
+   named FIFO 用：只占一个 pipe_t 槽位，不分配 fd。返回的 pipe_idx 初始
+   带 1/1 的“FIFO 节点自身”引用；每个 open 再 ref 它实际使用的那一端，
+   unlink 且最后一个 open 关闭后由 pipe_fifo_release() 放掉节点引用。
+*/
+int pipe_fifo_alloc(void);
+void pipe_fifo_release(int pipe_idx);
+/*
    nonblock 来自调用方持有的 vfs_file_t->flags & O_NONBLOCK(F_SETFL 设的)。
    早先这两个接口没有这个参数, 管道无条件阻塞 —— 于是 fcntl(F_SETFL,
    O_NONBLOCK) 虽然把标志存进了 file->flags, 读的时候却没人看, 等着 EAGAIN

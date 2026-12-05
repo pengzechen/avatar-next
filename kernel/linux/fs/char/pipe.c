@@ -39,6 +39,33 @@ static pipe_t *pipe_get_by_idx(int pi)
     return &g_pipes[pi];
 }
 
+int pipe_fifo_alloc(void)
+{
+    int pi = pipe_slot_alloc();
+    if (pi < 0)
+        return -1;
+    pipe_t *p = &g_pipes[pi];
+    memset(p, 0, sizeof(*p));
+    /* FIFO 节点自身的引用；open 会在它之上再 ref 实际使用的端。 */
+    p->rd_refcount = 1;
+    p->wr_refcount = 1;
+    p->rd_pool_idx = -1;
+    p->wr_pool_idx = -1;
+    return pi;
+}
+
+void pipe_fifo_release(int pipe_idx)
+{
+    pipe_t *p = pipe_get_by_idx(pipe_idx);
+    if (!p)
+        return;
+    /* 放掉节点自身的 1/1；open 的引用由调用方在此之前 close。 */
+    if (p->rd_refcount > 0)
+        pipe_close_endpoint(pipe_idx, false);
+    if (p->wr_refcount > 0)
+        pipe_close_endpoint(pipe_idx, true);
+}
+
 int pipe_alloc(task_t *task, int fds_out[2])
 {
     int pi = pipe_slot_alloc();

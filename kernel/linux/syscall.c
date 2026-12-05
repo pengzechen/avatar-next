@@ -644,6 +644,12 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 258:
         *nr = LINUX_SYS_MKDIRAT;
         break; /* mkdirat */
+    case 133:
+        *nr = LINUX_SYS_MKNOD;
+        break; /* mknod */
+    case 259:
+        *nr = LINUX_SYS_MKNODAT;
+        break; /* mknodat */
     case 262:
         *nr = LINUX_SYS_NEWFSTATAT;
         break; /* newfstatat */
@@ -1020,6 +1026,14 @@ void syscall_handler(trap_frame_t *frame)
 
     case LINUX_SYS_UNLINKAT:
         unlinkat_handler(regs, current);
+        break;
+
+    case LINUX_SYS_MKNODAT:
+        mknod_handler(regs, current, true);
+        break;
+
+    case LINUX_SYS_MKNOD:
+        mknod_handler(regs, current, false);
         break;
 
     case LINUX_SYS_MKDIRAT: {
