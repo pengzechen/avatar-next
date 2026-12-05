@@ -72,10 +72,12 @@ void handle_el0_sync_exception(uint64_t *stack_pointer)
     }
 
     /* EC == 0x20: Instruction Abort from EL0
+     EC == 0x22: PC alignment fault from EL0
      EC == 0x24: Data Abort from EL0
-     → 投递 SIGSEGV 给用户进程
+     EC == 0x26: SP alignment fault from EL0
+     → 投递 SIGSEGV 给用户进程(不要因为一个用户态对齐错误停掉整机)
     */
-    if (ec == 0x20 || ec == 0x24) {
+    if (ec == 0x20 || ec == 0x22 || ec == 0x24 || ec == 0x26) {
         task_t *t = task_current();
         if (t && t->is_user_process) {
             KLOG_WARN("[el0_sync] user page fault sig=SIGSEGV pid=%u pc=0x%llx va=0x%llx\n", t->id, el1_ctx->elr, far);

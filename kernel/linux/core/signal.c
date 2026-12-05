@@ -119,7 +119,14 @@ void deliver_pending_signals(task_t *t, trap_frame_t *frame)
             uint32_t tramp[2];
             tramp[0] = 0xd2801168u; /* mov x8, #139 */
             tramp[1] = 0xd4000001u; /* svc #0 */
-            usp -= 8;
+            /*
+               留 16 字节(8 字节蹦床 + 8 字节填充)。原来只减 8：后面再减
+               sizeof(trap_frame_t)(272, 16 的倍数)，handler 的 SP 就变成
+               8 mod 16。AArch64 PCS 要求 SP 16 字节对齐；handler 里
+               tst_res_ 之类的 stp/str q 会触发 SP alignment fault
+               (ESR EC=0x26)，LTP rt_sigaction01 真机就是这么挂的。
+            */
+            usp -= 16;
             if (copy_to_user_bytes(tramp, (void *)usp, sizeof(tramp)) < 0)
                 goto sigframe_fault;
             sa_restorer = usp;
