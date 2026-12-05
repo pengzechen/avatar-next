@@ -1,29 +1,18 @@
-setenv tftpblocksize 1468; setenv tftpwindowsize 32
-bootdev hunt ethernet; setenv tftpdstp 69; setenv ipaddr 192.168.100.2; setenv serverip 192.168.100.1; tftp 0x400000 kernel_aarch64.bin; tftp 0x10000000 rootfs-aarch64.img; go 0x400000
+# RK3588 速查
 
+完整流程、原理和排错见同目录的 [`DEV_GUIDE.md`](DEV_GUIDE.md)。
+这里只留最容易记错的几条：
 
-sudo cp build/kernel_aarch64.bin /srv/tftp
-make PLATFORM=rk3588-aarch64 kernel -j8 LOG=warn SMP=8
-
-
-sudo ip link set enx207bd2d4d4e9 up
-sudo ip addr add 192.168.100.1/24 dev enx207bd2d4d4e9
-ip addr show enx207bd2d4d4e9
-
-
-python3 -m miio.cli device --ip  192.168.1.52  --token 9e133ad5c0bbcaa0429e0d8dae4e9aad info
-
-python3 -m miio.cli device --ip 192.168.1.52 --token 9e133ad5c0bbcaa0429e0d8dae4e9aad raw_command set_properties "[{'did': 'MYDID', 'siid': 2, 'piid': 1, 'value':True}]"
-
-python3 -m miio.cli device --ip 192.168.1.52 --token 9e133ad5c0bbcaa0429e0d8dae4e9aad raw_command set_properties "[{'did': 'MYDID', 'siid': 2, 'piid': 1, 'value':False}]"
-
-
-sudo usermod -aG dialout $USER
-sudo tee /etc/udev/rules.d/99-ttyusb.rules > /dev/null << 'EOF'
-KERNEL=="ttyUSB*", MODE="0666"
-EOF
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-
-
-minicom -D /dev/ttyUSB0 -b 1500000 
+- U-Boot 脚本源码：`platforms/rk3588-aarch64/boot.cmd`
+- 编译脚本：`tools/mk_bootscr.sh rk3588-aarch64`
+- 安装：把 `build/rk3588-aarch64/boot.scr` 放到 SD 卡 **p1 根目录**
+  （`sudo cp ... /mnt/sda1/boot.scr`）
+- 宿主机 TFTP：`tools/rk3588_tftp.sh`（网口 192.168.100.1/24）
+- 电源：`tools/rk3588_power.py {on,off,cycle,status}`
+  —— `/dev/ttyUSB1` 的 CH340 **TX 拉低（UART break）= 断电**，TX 空闲高 = 上电
+- 串口：`/dev/ttyUSB0`，1500000 8N1
+- U-Boot：SPI Flash `2025.04`，`bootcmd=bootflow scan -lb`，SD = `mmc1`
+- 板载 2.5G 口是 **PCIe RTL8125**；冷启动 `Net: No ethernet found.` 正常，
+  脚本里 `pci enum` + `bootdev hunt ethernet` 之后才有 `eth_rtl8169`
+- U-Boot 不保存环境（`Loading Environment from nowhere`），网络参数必须由
+  `boot.scr` 设置
