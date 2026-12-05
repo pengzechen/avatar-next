@@ -197,8 +197,19 @@ RK3588
   `/proc/wifi` 是 `fs/pseudofs/pseudofs.c` 里的 weak 符号 + 驱动强符号，
   没编 WiFi 驱动时文件为空；串口丢字符时用 SSH `cat /proc/wifi`。
 
-**下一步**：`rtw89_port` 兼容层 → `pci.c` 的 TX/RX BD 环 + `mac.c` 的
-power-on/DMAC pre-init → 用 H2C 发 FWDL header/sections → 等
+**兼容层（M1b）已完成第一版**：`driver/wifi/rtw89_port/include` 提供
+Linux 类型/宏/list/skb/PCI/mac80211 占位，`tools/rtw89_syntax.sh` 用内核
+工具链做 `-fsyntax-only`。结果：
+
+```
+efuse.c pci.c fw.c mac.c rtw8852b.c  → 0 error
+全量 19 个 .c：12 个 0 error；core.c 275、phy.c 44（vif/sta/tx/rx 与 RF，
+M2/M3 再补）；cam/regd/sar/chan 为 key/法规/信道，按需补
+```
+
+**下一步（M1c）**：把 `pci.c + fw.c + mac.c + efuse.c + rtw8852b.c`
+编进内核，实现运行期函数（PCI config/MMIO、DMA、skb、workqueue、
+completion、timer），然后走 MAC power-on → HCI 环 → FWDL → 等
 `B_AX_FWDL_PATH_RDY` / `FWDL_OK`。
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；
