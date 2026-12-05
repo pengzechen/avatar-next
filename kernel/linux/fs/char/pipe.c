@@ -39,6 +39,17 @@ static pipe_t *pipe_get_by_idx(int pi)
     return &g_pipes[pi];
 }
 
+/* FIFO 节点自身占 1 个引用；EOF/SIGPIPE 判据必须按“真实 open 端”算。 */
+static int pipe_readers(const pipe_t *p)
+{
+    return p->rd_refcount - (p->fifo_node ? 1 : 0);
+}
+
+static int pipe_writers(const pipe_t *p)
+{
+    return p->wr_refcount - (p->fifo_node ? 1 : 0);
+}
+
 int pipe_fifo_alloc(void)
 {
     int pi = pipe_slot_alloc();
@@ -51,6 +62,7 @@ int pipe_fifo_alloc(void)
     p->wr_refcount = 1;
     p->rd_pool_idx = -1;
     p->wr_pool_idx = -1;
+    p->fifo_node = true;
     return pi;
 }
 
@@ -219,7 +231,7 @@ int pipe_read_endpoint(int pipe_idx, void *buf, size_t count, bool nonblock)
         /* 已有数据就先返回数据 —— 信号和数据的优先级上, Linux 也是数据优先 */
         if (total > 0)
             break;
-        if (p->wr_refcount <= 0)
+        if (pipe_writers(p) <= 0)
             return 0;
 
         /* O_NONBLOCK：没数据立刻返回 EAGAIN, 绝不睡。
@@ -257,7 +269,7 @@ int pipe_write_endpoint(int pipe_idx, const void *buf, size_t count, bool nonblo
     if (!p || p->wr_refcount <= 0)
         return -1;
 
-    if (p->rd_refcount <= 0) {
+    if (pipe_readers(p) <= 0) {
         task_send_signal(task_current(), SIGPIPE);
         return -32; /* -EPIPE */
     }
@@ -281,7 +293,7 @@ int pipe_write_endpoint(int pipe_idx, const void *buf, size_t count, bool nonblo
         fd_notify_waiters(p->rd_pool_idx, EPOLLIN);
 
         if (total < count) {
-            if (p->rd_refcount <= 0) {
+            if (pipe_readers(p) <= 0) {
                 task_send_signal(task_current(), SIGPIPE);
                 return total > 0 ? (int)total : -32;
             }
@@ -346,7 +358,7 @@ bool pipe_poll_readable_endpoint(int pipe_idx)
     pipe_t *p = pipe_get_by_idx(pipe_idx);
     if (!p)
         return false;
-    return p->count > 0 || p->wr_refcount <= 0;
+    return p->count > 0 || pipe_writers(p) <= 0;
 }
 
 bool pipe_poll_writable_endpoint(int pipe_idx)
@@ -354,5 +366,5 @@ bool pipe_poll_writable_endpoint(int pipe_idx)
     pipe_t *p = pipe_get_by_idx(pipe_idx);
     if (!p)
         return false;
-    return p->count < PIPE_BUF_SIZE || p->rd_refcount <= 0;
+    return p->count < PIPE_BUF_SIZE || pipe_readers(p) <= 0;
 }

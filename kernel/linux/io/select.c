@@ -48,6 +48,24 @@ void select_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current)
         nfds = 1024;
     int nwords = (nfds + 63) / 64;
 
+    /*
+       pselect6 的 sigmask：GNU make 的 jobserver 在 pselect 期间用空
+       sigmask 原子地放开 SIGCHLD，靠 SIGCHLD 打断等待去回收子进程并
+       归还 token。我们原先完全忽略这个参数，而 make 在进入 pselect 前
+       是阻塞 SIGCHLD 的 —— 于是子进程退出后 select 永远看不到信号，
+       make 在 job server 上自旋，第 3 个 job 永远不启动（实测 -j2 随
+       便一个 4 目标任务都只跑前两个）。
+
+       这里按“pselect 期间放开全部信号”处理（make 传的正是空 sigset），
+       返回前恢复。更完整的 per-sigset 语义以后再做。
+    */
+    uint64_t saved_blocked = 0;
+    bool pselect = (syscall_num == LINUX_SYS_PSELECT6 && current != NULL);
+    if (pselect) {
+        saved_blocked = current->blocked_sigs;
+        current->blocked_sigs = 0;
+    }
+
     unsigned long r_in[16] = { 0 }, w_in[16] = { 0 }, e_in[16] = { 0 };
     if (rfds)
         for (int i = 0; i < nwords; i++)
@@ -67,6 +85,8 @@ void select_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current)
     for (;;) {
         signal_check_uart();
         if (current && (current->pending_sigs & ~current->blocked_sigs)) {
+            if (pselect)
+                current->blocked_sigs = saved_blocked;
             regs[0] = (uint64_t)(int64_t)-EINTR;
             return;
         }
@@ -105,10 +125,14 @@ void select_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current)
             }
         }
         if (ready > 0 || timeout_ms == 0) {
+            if (pselect)
+                current->blocked_sigs = saved_blocked;
             regs[0] = (uint64_t)ready;
             return;
         }
         if (timeout_ms > 0 && kernel_get_ns() >= deadline_ns) {
+            if (pselect)
+                current->blocked_sigs = saved_blocked;
             regs[0] = 0;
             return;
         }

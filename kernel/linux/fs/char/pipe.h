@@ -26,6 +26,7 @@ typedef struct {
     int wr_pool_idx;
     struct task *blocked_reader;
     struct task *blocked_writer;
+    bool fifo_node; /* named FIFO 的节点自身引用（1/1），不是真实的 open 端 */
 } pipe_t;
 
 int pipe_alloc(struct task *task, int fds_out[2]);
