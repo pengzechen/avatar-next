@@ -58,6 +58,7 @@ u32 rtw89_auth_status = 0xffff;
 u32 rtw89_assoc_status = 0xffff;
 u32 rtw89_assoc_aid;
 u32 rtw89_eapol_rx;
+u32 rtw89_rx_data_frames;
 u32 rtw89_eapol_msg1;
 u8 rtw89_rx_bssid[6];
 u8 rtw89_rx_ssid[33];
@@ -230,6 +231,12 @@ static void mlme_note_ap(const u8 *p, unsigned int len, bool probe_resp)
 static void mlme_rx_data(const u8 *p, unsigned int len)
 {
     u16 fc = (u16)(p[0] | (p[1] << 8));
+
+    rtw89_rx_data_frames++;
+    if (rtw89_rx_data_frames <= 4)
+        KLOG_INFO("[mlme] data rx: fc=0x%04x len=%u off24=%02x%02x%02x%02x%02x%02x%02x%02x\n", fc, len,
+                  p[24], p[25], p[26], p[27], p[28], p[29], p[30], p[31]);
+
     bool qos = ((fc >> 4) & 0xf) & 0x8;
     unsigned int off = 24 + (qos ? 2 : 0);
 

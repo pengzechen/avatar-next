@@ -234,9 +234,10 @@ int rtw89_port_status_dump(char *buf, size_t len)
         extern u8 rtw89_rx_bssid[6];
         extern u8 rtw89_rx_ssid[33];
         extern u32 rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid;
-        extern u32 rtw89_wpa_ok, rtw89_eapol_rx, rtw89_eapol_msg1;
+        extern u32 rtw89_wpa_ok, rtw89_eapol_rx, rtw89_eapol_msg1, rtw89_rx_data_frames;
         extern u8 rtw89_mlme_bssid[6], rtw89_mlme_ssid[33];
-        n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u\n", rtw89_eapol_rx, rtw89_eapol_msg1);
+        n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u data_frames=%u\n", rtw89_eapol_rx,
+                       rtw89_eapol_msg1, rtw89_rx_data_frames);
         n += rt_printf(buf + n, cap - n, "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
                        rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid, rtw89_mlme_bssid[0],
                        rtw89_mlme_bssid[1], rtw89_mlme_bssid[2], rtw89_mlme_bssid[3],
