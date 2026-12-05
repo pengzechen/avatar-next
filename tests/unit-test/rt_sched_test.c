@@ -677,6 +677,24 @@ void run_rt_sched_test(void)
 {
     KLOG_INFO("=== RT SCHED TEST ===\n");
 
+    /*
+       aarch64 进入 kernel_main 的 boot/idle 上下文时 PSTATE.I 仍为 1。
+       本自测里的 1ms worker 和 hrtimer/watchdog 超时依赖定时器中断；
+       不开中断时 deadline 只能在别的上下文 trap 返回时被顺带兑现，
+       周期会退化成 10ms tick（RT WORKER TEST: rate ≈20 ticks/200ms），
+       event worker 的超时/事件同步路径也永远不触发
+       （RT EVENT TEST: FAIL (event-sync)）。场景 1–4 不依赖中断，
+       所以它们照常 PASS，把这个问题掩盖了。
+    */
+    arch_irq_enable();
+
+    /*
+       RT 自测窗口先关掉 RT 带宽限制：前面 preempt/worker 用例连续跑 RT，
+       1s/950ms 的预算会在 worker rate/cyclictest 中途进入 throttled，把
+       1ms period 拉成 10ms。throttle 用例自己会重新打开并验证。
+    */
+    sched_rt_throttle_set(0, 0);
+
     s_high_count = s_low_count = s_normal_count = 0;
     s_done = 0;
     s_high_saw_low_zero = false;

@@ -8,9 +8,9 @@ rt-test suite — RT 调度语义与唤醒/抢占延迟。
     场景 4：NORMAL 忙循环唤醒 RT probe，断言 10 轮平均延迟 < 2ms
     （没有 self-IPI 立即抢占时该值≈tick 周期 5ms）；
     场景 5：模板 worker 与共享页——create/start/运行期参数/stop/destroy。
-    有 oneshot 的架构（x86 KVM）按 1ms 实跑，200ms 内至少完成 3/4
-    理论周期；早期自测窗口里 tick 回调尚未启用，aarch64/riscv 只验
-    生命周期与共享页，不验周期频率。
+    有 oneshot 的架构（x86 KVM、aarch64 CNTP）按 1ms 实跑，200ms 内
+    至少完成 3/4 理论周期；riscv64 目前只有 100Hz tick，只验生命周期
+    与共享页，不验周期频率。
     场景 5b：统计窗口——event worker 由 post 驱动，验证 reset 清空
     ticks/事件/共享页镜像但保留 out_seq；oneshot 下再验证 watchdog
     的 checks/trips/last_trip 以及 reset 后的清零。
@@ -51,6 +51,17 @@ from framework.platforms import have_kvm
 from framework.report import Report
 
 SUITE = "rt-test"
+
+
+def _has_oneshot(arch) -> bool:
+    """内核当前能提供 per-CPU oneshot hrtimer 的架构。
+
+    x86_64 需要 KVM 的 LAPIC TSC-deadline；aarch64 用 CNTP_CVAL/TVAL
+    + PPI 26，QEMU 与 RK3588 都支持；riscv64 仍回退到 100Hz tick。
+    """
+    if arch.name == "aarch64":
+        return True
+    return arch.name == "x86_64" and have_kvm()
 
 PING_ITERS = 5000
 PREEMPT_ITERS = 50
@@ -379,8 +390,10 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
         )
 
         assert obs_reset == 1, "RT 统计窗口 reset 没有通过"
-        if arch.name == "x86_64" and have_kvm():
-            assert obs_wd_tested == 1, "x86 KVM 下 watchdog 统计没有实际测试"
+        if _has_oneshot(arch):
+            assert obs_wd_tested == 1, f"{arch.name} 有 oneshot，watchdog 统计没有实际测试"
+        else:
+            assert obs_wd_tested == 0, f"{arch.name} 没有 oneshot，不应声称测试了 watchdog"
         if obs_wd_tested:
             assert obs_wd_checks >= 3, (
                 f"watchdog 只检查了 {obs_wd_checks} 次，至少应为 3"
@@ -431,8 +444,8 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             f"{event_posted}/{event_processed}/{event_dropped}，应为 84/84/36"
             "（容量 64，先投 100 再处理，之后补 20）"
         )
-        if arch.name == "x86_64" and have_kvm():
-            assert event_timeout == 1, "x86 KVM 下 rt_event 超时测试没有执行"
+        if _has_oneshot(arch):
+            assert event_timeout == 1, f"{arch.name} 有 oneshot，rt_event 超时测试没有执行"
         else:
             assert event_timeout == 0, "没有 oneshot 时不应声称执行了超时测试"
 
@@ -499,6 +512,9 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
             assert cyc_irq_n == 0, (
                 "没有 oneshot 却记录了 IRQ timer 延迟"
             )
+            assert cyc_period == 10_000_000, (
+                f"{arch.name} 没有 oneshot，cyclictest 周期应为 10ms，实际 {cyc_period}ns"
+            )
 
         if arch.name == "x86_64" and have_kvm():
             assert cyc_period == 1_000_000, (
@@ -520,11 +536,11 @@ def _rt(ctx: TestContext, report: Report, arch) -> None:
                 f"cyclictest max={cyc_max}ns 超过 5ms（x86 KVM）"
             )
 
-        if arch.name == "x86_64" and have_kvm():
-            assert worker_periodic == 1, "x86 KVM 下 worker 没有走 oneshot 周期"
+        if _has_oneshot(arch):
+            assert worker_periodic == 1, f"{arch.name} 下 worker 没有走 oneshot 周期"
             assert worker_period == 1_000_000, (
-                f"x86 KVM 下 worker 周期是 {worker_period}ns，不是 1ms"
-                "（TSC-deadline oneshot 失效？）"
+                f"{arch.name} 下 worker 周期是 {worker_period}ns，不是 1ms"
+                "（oneshot hrtimer 失效？）"
             )
             assert worker_ticks > 0, "worker 没有完成任何周期"
         else:

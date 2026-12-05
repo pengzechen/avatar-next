@@ -239,7 +239,45 @@ python3 tools/plot_cyclictest.py ... --dark \
 - `overruns=0`；
 - 同一次运行 OSLAT：`avg=85ns max=3500ns over_10us=0`。
 
-同一次 `RT_TEST=1` 里还有几个非 cyclictest 的小项没有收掉：
-`RT WORKER TEST` 的共享页 `shm->ticks` 只看到 20/200ms（worker 本身按
-1ms 醒）、`RT OBS TEST` 的 watchdog、`RT EVENT TEST` 的 event-sync。
-cyclictest/OSLAT 走 hrtimer + 调度路径，不依赖这些共享页计数。
+### 4.1 `RT WORKER`/`RT EVENT` 在真机上失败：boot 上下文关中断
+
+同一次 `RT_TEST=1` 里，worker/obs/event 三项最初是失败的：
+
+```text
+RT WORKER TEST: rate 20 ticks in 200000209 ns (period 1000000)
+RT EVENT TEST: FAIL (event-sync) timeout=0 posted=0 processed=0 dropped=0
+```
+
+根因不是 hrtimer 或共享页，而是 **boot/idle 上下文的 IRQ 状态**：
+
+- aarch64 进入 `kernel_main` 时 PSTATE.I 仍为 1，而 `RT_TEST=1` 的调用点
+  就在 boot 上下文（`task_current()->name == "idle/0"`）；
+- `run_rt_sched_test()` 全程在关中断状态下跑，1ms worker 的 hrtimer
+  deadline 只能在别的上下文（klogd、worker 自己）trap 返回时被“顺带”
+  兑现，周期退化成 10ms tick，正好是 20 ticks/200ms；
+- `RT EVENT TEST` 的 event worker 超时/事件同步同样依赖定时器中断，
+  因此 timeout=0、posted=0；
+- 场景 1–4 不依赖中断，所以它们一直 PASS，掩盖了这个问题
+  （`RT SCHED TEST: PASS` 当时也不汇总子项失败）；
+- cyclictest/OSLAT 不受影响：它们跑在独立的 RT 内核任务里，中断是开的。
+
+修复：自测入口显式开中断（`run_rt_sched_test()` 和 `run_rt_demo()`）：
+
+```c
+arch_irq_enable();
+```
+
+2026-12-05 复跑（同一块 RK3588，`VNPU=0`，SMP=8）：
+
+```text
+=== RT WORKER TEST: PASS period=1000000 periodic=1 ticks=208 misses=0 exec_max=1458 ===
+=== RT OBS TEST: PASS reset=1 wd_tested=1 wd_checks=3 wd_trips=2 ===
+=== RT EVENT TEST: PASS timeout=1 posted=84 processed=84 dropped=36 ===
+=== CYCLICTEST: PASS ... min=2875 avg=3109 p99=3667 max=3708 overruns=0 ===
+=== RT DEMO pingpong: n=5000 min=2625 avg=2732 max=6417 ns ===
+=== RT DEMO preempt: n=50 min=2333 avg=2450 max=2917 ns ===
+```
+
+本次复跑所有子项均为 PASS。注意：`RT SCHED TEST` 的最终 PASS 行目前
+不聚合子项失败（worker 返回 void、event 在另一个文件里），判据仍靠
+`tests/suites/rt_test.py` 的 `=== RT ... TEST: FAIL` 禁止模式。

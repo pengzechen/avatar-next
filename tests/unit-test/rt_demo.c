@@ -216,6 +216,12 @@ static void rt_waker_fn(void *arg)
 
 void run_rt_demo(void)
 {
+    /*
+       与 run_rt_sched_test 相同：boot/idle 上下文在 aarch64 上可能仍屏蔽
+       中断；tick 抢占测量和 ping-pong 唤醒都需要定时器/中断参与。
+    */
+    arch_irq_enable();
+
     KLOG_INFO("=== RT DEMO start (iters=%u, CPU0) ===\n", DEMO_ITERS);
 
     g_demo_done = false;
