@@ -112,14 +112,18 @@ stage: M0 (firmware not downloaded)
 下一步：把 `pci.c` 的 TX/RX BD 环、`mac.c` 的 power-on/DMAC pre-init、
 `fw.c` 的 H2C/FWDL 接进来；PCI/DMA/skb 运行期函数按链接错误逐个补。
 
-### core.c（进行中）
+### core.c / phy.c 已 0 error（2026-12-06）
 
-`core.c` 的 error 数从 **275 → 140**：已补 `wiphy/hw/tx_info/rx_status/
-sta/vht_cap/ht_cap/sband_iftype_data`、`cfg80211_tid_cfg/config`、
-`ieee80211_trigger`、`udphdr`、cipher suite、`IEEE80211_SKB_CB()` 等。
-剩下的主要是 mac80211 常量（`IEEE80211_FCTL_*`、QOS control、rate_info
-HE-GI、radiotap HE data1/data2、EID、`ETH_P_*`/`IPPROTO_*`）和
-`struct ieee80211_mgmt`。
+补完 `ieee80211_mgmt`、`ieee80211_hw_set()`、`for_each_set_bit()`/
+bitmap、HE/VHT/HT capability 位、`ip_hdr/udp_hdr/htons`、rate_info、
+chanctx、key flags 后：
+
+```
+19 个 .c 里 17 个 0 error；只有 regd.c(14) 和 sar.c(13) 没补
+（法规/功率特性，FWDL/MAC 路径不需要，暂不纳入门禁）
+```
+
+`tools/rtw89_syntax.sh` 的默认门禁已经扩到 17 个文件（排除 regd/sar）。
 
 > ⚠️ 改 `include/` 下的任何 shim 头之后要 `make clean`：本项目不跟踪
 > 头文件依赖（见根 Makefile 末尾），`struct rtw89_dev` 的布局变了但

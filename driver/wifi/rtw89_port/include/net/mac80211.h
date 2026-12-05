@@ -21,6 +21,13 @@
 #define IEEE80211_HW_TX_AMSDU BIT(5)
 #define IEEE80211_HW_WANT_MONITOR_VIF BIT(6)
 #define IEEE80211_HW_AMPDU_AGGREGATION BIT(7)
+#define IEEE80211_HW_HAS_RATE_CONTROL BIT(8)
+#define IEEE80211_HW_MFP_CAPABLE BIT(9)
+#define IEEE80211_HW_REPORTS_TX_ACK_STATUS BIT(10)
+#define IEEE80211_HW_SIGNAL_DBM BIT(11)
+#define IEEE80211_HW_RX_INCLUDES_FCS BIT(12)
+#define IEEE80211_HW_SINGLE_SCAN_ON_ALL_BANDS BIT(13)
+#define ieee80211_hw_set(hw, fl) ((hw)->flags |= IEEE80211_HW_##fl)
 #define IEEE80211_QOS_CTL_TAG1D_MASK GENMASK(7, 5)
 #define IEEE80211_HT_MPDU_DENSITY_NONE 0
 #define IEEE80211_VHT_CAP_MAX_MPDU_LENGTH_11454 BIT(2)
@@ -186,6 +193,8 @@ struct cfg80211_bitrate_mask {
         u8 ht_mcs[2];
         u16 vht_mcs[2];
         u16 he_mcs[2];
+        u8 he_gi;
+        u8 he_ltf;
     } control[NUM_NL80211_BANDS];
 };
 
@@ -204,6 +213,7 @@ struct rate_info {
     u16 legacy;
     u8 bw;
     u8 he_gi;
+    u8 he_ltf;
     u8 he_dcm;
     u8 he_ru_alloc;
     u8 nss_ratio_enabled;
@@ -236,6 +246,9 @@ struct ieee80211_sta_ht_cap {
     u8 ampdu_density;
     struct {
         u8 rx_mask[10];
+        u8 tx_params;
+        u16 rx_highest;
+        u16 tx_highest;
     } mcs;
 };
 
@@ -255,10 +268,19 @@ struct ieee80211_he_cap_elem {
     u8 phy_cap_info[11];
 };
 
+struct ieee80211_he_mcs_nss_supp {
+    u16 rx_mcs_80;
+    u16 tx_mcs_80;
+    u16 rx_mcs_80p80;
+    u16 tx_mcs_80p80;
+    u16 rx_mcs_160;
+    u16 tx_mcs_160;
+};
+
 struct ieee80211_sta_he_cap {
     bool has_he;
     struct ieee80211_he_cap_elem he_cap_elem;
-    u8 he_mcs_nss_supp[16];
+    struct ieee80211_he_mcs_nss_supp he_mcs_nss_supp;
     u8 ppe_thres[8];
 };
 
@@ -294,7 +316,9 @@ struct ieee80211_conf {
 struct ieee80211_sband_iftype_data {
     u16 types_mask;
     struct ieee80211_sta_he_cap he_cap;
-    u8 he_6ghz_capa[2];
+    struct {
+        u16 capa;
+    } he_6ghz_capa;
 };
 
 struct ieee80211_supported_band {
@@ -340,6 +364,7 @@ struct ieee80211_bss_conf {
     struct ieee80211_p2p_noa_attr p2p_noa_attr;
     struct cfg80211_chan_def chandef;
     u32 basic_rates;
+    bool nontransmitted;
     struct {
         u8 membership;
         u8 position;
@@ -381,6 +406,7 @@ struct ieee80211_tx_control {
     struct ieee80211_sta *sta;
     void *vif;
     void *hw_key;
+    u32 flags;
 };
 
 #define IEEE80211_SKB_CB(skb) ((struct ieee80211_tx_info *)((skb)->cb))
@@ -433,6 +459,8 @@ struct ieee80211_key_conf {
     u8 keylen;
     u8 cipher;
     u16 flags;
+    u8 hw_key_idx;
+    u64 tx_pn;
     u8 key[32];
 };
 
@@ -441,6 +469,7 @@ struct ieee80211_chanctx_conf {
     struct ieee80211_channel *min_def;
     u8 rx_chains_static;
     u8 rx_chains_dynamic;
+    u8 drv_priv[];
 };
 
 struct ieee80211_vif {
@@ -465,6 +494,13 @@ struct ieee80211_link_sta {
     struct ieee80211_sta_vht_cap vht_cap;
     struct ieee80211_sta_he_cap he_cap;
     u8 rx_nss;
+    u16 bandwidth;
+    u32 supp_rates[NUM_NL80211_BANDS];
+    struct {
+        u16 max_len;
+        u8 density;
+        u16 max_rc_amsdu_len;
+    } agg;
 };
 
 struct ieee80211_sta {
@@ -514,6 +550,14 @@ struct ieee80211_hw {
     u32 flags;
     u8 max_rate_tries;
     u8 queues;
+    u16 vif_data_size;
+    u16 sta_data_size;
+    u16 txq_data_size;
+    u16 chanctx_data_size;
+    u16 extra_tx_headroom;
+    u8 max_rx_aggregation_subframes;
+    u8 max_tx_aggregation_subframes;
+    u8 uapsd_max_sp_len;
 };
 
 struct ieee80211_ops {
@@ -522,6 +566,10 @@ struct ieee80211_ops {
                     struct ieee80211_scan_request *req);
     void (*unassign_vif_chanctx)(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
                                  void *ctx);
+    int (*add_chanctx)(struct ieee80211_hw *hw, void *ctx);
+    void (*remove_chanctx)(struct ieee80211_hw *hw, void *ctx);
+    void (*change_chanctx)(struct ieee80211_hw *hw, void *ctx, u32 changed);
+    int (*assign_vif_chanctx)(struct ieee80211_hw *hw, struct ieee80211_vif *vif, void *ctx);
 };
 
 struct ieee80211_scan_ies {
@@ -571,3 +619,168 @@ struct ieee80211_radiotap_he {
 };
 
 #endif
+
+/* ── mac80211/802.11 常量（编译占位；值只在非 FWDL 路径用到）── */
+#define IEEE80211_FCTL_ORDER BIT(15)
+#define IEEE80211_QOS_CTL_LEN 2
+#define IEEE80211_QOS_CTL_EOSP BIT(4)
+#define IEEE80211_SCTL_SEQ GENMASK(15, 4)
+#define IEEE80211_TX_CTRL_PORT_CTRL_PROTO BIT(20)
+#define IEEE80211_IFACE_ITER_NORMAL 0
+#define IEEE80211_TRIGGER_TYPE_BASIC 0
+#define IEEE80211_RADIOTAP_HE_DATA1_DATA_MCS_KNOWN BIT(5)
+#define IEEE80211_RADIOTAP_HE_DATA1_BW_RU_ALLOC_KNOWN BIT(6)
+#define IEEE80211_RADIOTAP_HE_DATA2_GI_KNOWN BIT(1)
+#define RX_FLAG_RADIOTAP_HE BIT(0)
+#define RX_FLAG_FAILED_FCS_CRC BIT(1)
+#define RX_FLAG_DECRYPTED BIT(2)
+#define RX_FLAG_MACTIME_START BIT(3)
+#define RX_ENC_FLAG_SHORT_GI BIT(0)
+#define NAPI_STATE_SCHED BIT(0)
+#define BITS_PER_BYTE 8
+#define ETH_P_ARP 0x0806
+#define ETH_P_IP 0x0800
+#define ETH_P_PAE 0x888e
+#define IPPROTO_ICMP 1
+#define IPPROTO_UDP 17
+#define NL80211_CHAN_NO_HT 0
+#define NL80211_RATE_INFO_HE_GI_0_8 0
+#define NL80211_RATE_INFO_HE_GI_1_6 1
+#define NL80211_RATE_INFO_HE_GI_3_2 2
+
+#define IEEE80211_HT_CAP_LDPC_CODING BIT(0)
+#define IEEE80211_HT_CAP_SUP_WIDTH_20_40 BIT(1)
+#define IEEE80211_HT_CAP_SGI_20 BIT(5)
+#define IEEE80211_HT_CAP_SGI_40 BIT(6)
+#define IEEE80211_HT_CAP_TX_STBC BIT(7)
+#define IEEE80211_HT_CAP_RX_STBC_SHIFT 8
+#define IEEE80211_HT_CAP_DSSSCCK40 BIT(9)
+#define IEEE80211_HT_CAP_MAX_AMSDU BIT(11)
+#define IEEE80211_HT_MCS_TX_DEFINED BIT(0)
+#define IEEE80211_HT_MAX_AMPDU_64K 0
+#define IEEE80211_HT_MPDU_DENSITY_NONE 0
+
+#define IEEE80211_VHT_MCS_SUPPORT_0_9 0
+#define IEEE80211_VHT_MCS_NOT_SUPPORTED 3
+#define IEEE80211_VHT_CAP_SHORT_GI_80 BIT(5)
+#define IEEE80211_VHT_CAP_SHORT_GI_160 BIT(6)
+#define IEEE80211_VHT_CAP_TXSTBC BIT(7)
+#define IEEE80211_VHT_CAP_RXSTBC_1 BIT(8)
+#define IEEE80211_VHT_CAP_SU_BEAMFORMEE_CAPABLE BIT(9)
+#define IEEE80211_VHT_CAP_BEAMFORMEE_STS_SHIFT 10
+#define IEEE80211_VHT_CAP_HTC_VHT BIT(13)
+#define IEEE80211_VHT_CAP_MU_BEAMFORMEE_CAPABLE BIT(14)
+#define IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK GENMASK(27, 25)
+#define IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160MHZ BIT(31)
+
+#define IEEE80211_HE_MCS_SUPPORT_0_11 0
+#define IEEE80211_HE_MCS_NOT_SUPPORTED 3
+#define IEEE80211_HE_MAC_CAP0_HTC_HE BIT(0)
+#define IEEE80211_HE_MAC_CAP1_TF_MAC_PAD_DUR_16US BIT(2)
+#define IEEE80211_HE_MAC_CAP2_ALL_ACK BIT(1)
+#define IEEE80211_HE_MAC_CAP2_BSR BIT(2)
+#define IEEE80211_HE_MAC_CAP3_MAX_AMPDU_LEN_EXP_EXT_2 BIT(1)
+#define IEEE80211_HE_MAC_CAP3_OMI_CONTROL BIT(3)
+#define IEEE80211_HE_MAC_CAP4_OPS BIT(0)
+#define IEEE80211_HE_MAC_CAP4_AMSDU_IN_AMPDU BIT(1)
+#define IEEE80211_HE_MAC_CAP5_HT_VHT_TRIG_FRAME_RX BIT(0)
+#define IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_40MHZ_IN_2G BIT(1)
+#define IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_40MHZ_80MHZ_IN_5G BIT(2)
+#define IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_160MHZ_IN_5G BIT(3)
+#define IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_80PLUS80_MHZ_IN_5G BIT(4)
+#define IEEE80211_HT_CAP_RX_STBC BIT(8)
+#define IEEE80211_RC_BW_CHANGED BIT(0)
+#define IEEE80211_RC_NSS_CHANGED BIT(1)
+#define IEEE80211_RC_SUPP_RATES_CHANGED BIT(2)
+#define RATE_INFO_FLAGS_MCS BIT(0)
+#define RATE_INFO_FLAGS_VHT_MCS BIT(1)
+#define RATE_INFO_FLAGS_SHORT_GI BIT(2)
+#define RATE_INFO_FLAGS_HE_MCS BIT(3)
+#define IEEE80211_KEY_FLAG_PAIRWISE BIT(0)
+#define IEEE80211_KEY_FLAG_GENERATE_IV BIT(1)
+#define IEEE80211_KEY_FLAG_SW_MGMT_TX BIT(2)
+#define IEEE80211_CHANCTX_CHANGE_WIDTH BIT(0)
+#define IEEE80211_STA_RX_BW_20 0
+#define IEEE80211_STA_RX_BW_40 1
+#define IEEE80211_STA_RX_BW_80 2
+#define IEEE80211_STA_RX_BW_160 3
+
+struct ieee80211_mgmt {
+    u16 frame_control;
+    u16 duration;
+    u8 da[ETH_ALEN];
+    u8 sa[ETH_ALEN];
+    u8 bssid[ETH_ALEN];
+    u16 seq_ctrl;
+    union {
+        struct {
+            u16 capab_info;
+            u16 listen_interval;
+            u8 variable[];
+        } PACKED assoc_req;
+        struct {
+            u16 capab_info;
+            u16 status_code;
+            u16 aid;
+            u8 variable[];
+        } PACKED assoc_resp;
+        struct {
+            u16 capab_info;
+            u16 listen_interval;
+            u8 variable[];
+        } PACKED reassoc_req;
+        struct {
+            u16 auth_alg;
+            u16 auth_transaction;
+            u16 status_code;
+            u8 variable[];
+        } PACKED auth;
+        struct {
+            u16 reason_code;
+        } PACKED deauth;
+        struct {
+            u16 capab_info;
+        } PACKED beacon;
+    } u;
+} PACKED;
+
+struct ieee80211_hdr;
+#define IEEE80211_HE_6GHZ_CAP_MIN_MPDU_START 0
+#define IEEE80211_HE_6GHZ_CAP_MAX_MPDU_LEN 1
+#define IEEE80211_HE_6GHZ_CAP_MAX_AMPDU_LEN_EXP 2
+#define IEEE80211_HE_PHY_CAP1_DEVICE_CLASS_A BIT(4)
+#define IEEE80211_HE_PHY_CAP1_HE_LTF_AND_GI_FOR_HE_PPDUS_0_8US BIT(5)
+#define IEEE80211_HE_PHY_CAP2_DOPPLER_TX BIT(2)
+#define IEEE80211_HE_PHY_CAP2_NDP_4x_LTF_AND_3_2US BIT(3)
+#define IEEE80211_HE_PHY_CAP2_STBC_TX_UNDER_80MHZ BIT(4)
+#define IEEE80211_HE_PHY_CAP3_DCM_MAX_CONST_TX_16_QAM BIT(4)
+#define IEEE80211_HE_PHY_CAP3_DCM_MAX_CONST_RX_16_QAM BIT(5)
+#define IEEE80211_HE_PHY_CAP3_DCM_MAX_TX_NSS_2 BIT(6)
+#define IEEE80211_HE_PHY_CAP3_RX_PARTIAL_BW_SU_IN_20MHZ_MU BIT(7)
+#define IEEE80211_HE_PHY_CAP4_SU_BEAMFORMEE BIT(2)
+#define IEEE80211_HE_PHY_CAP4_BEAMFORMEE_MAX_STS_UNDER_80MHZ_4 BIT(3)
+#define IEEE80211_HE_PHY_CAP4_BEAMFORMEE_MAX_STS_ABOVE_80MHZ_4 BIT(4)
+#define IEEE80211_HE_PHY_CAP5_NG16_SU_FEEDBACK BIT(3)
+#define IEEE80211_HE_PHY_CAP5_NG16_MU_FEEDBACK BIT(4)
+#define IEEE80211_HE_PHY_CAP6_CODEBOOK_SIZE_42_SU BIT(3)
+#define IEEE80211_HE_PHY_CAP6_CODEBOOK_SIZE_75_MU BIT(4)
+#define IEEE80211_HE_PHY_CAP6_TRIG_SU_BEAMFORMING_FB BIT(5)
+#define IEEE80211_HE_PHY_CAP6_PARTIAL_BW_EXT_RANGE BIT(6)
+#define IEEE80211_HE_PHY_CAP7_POWER_BOOST_FACTOR_SUPP BIT(1)
+#define IEEE80211_HE_PHY_CAP7_HE_SU_MU_PPDU_4XLTF_AND_08_US_GI BIT(2)
+#define IEEE80211_HE_PHY_CAP7_MAX_NC_1 BIT(3)
+#define IEEE80211_HE_PHY_CAP8_HE_ER_SU_PPDU_4XLTF_AND_08_US_GI BIT(1)
+#define IEEE80211_HE_PHY_CAP8_20MHZ_IN_160MHZ_HE_PPDU BIT(2)
+#define IEEE80211_HE_PHY_CAP8_80MHZ_IN_160MHZ_HE_PPDU BIT(3)
+#define IEEE80211_HE_PHY_CAP8_HE_ER_SU_1XLTF_AND_08_US_GI BIT(4)
+#define IEEE80211_HE_PHY_CAP8_DCM_MAX_RU_996 BIT(5)
+#define IEEE80211_HE_PHY_CAP9_LONGER_THAN_16_SIGB_OFDM_SYM BIT(3)
+#define IEEE80211_HE_PHY_CAP9_NOMINAL_PKT_PADDING_16US BIT(4)
+#define IEEE80211_HE_PHY_CAP9_TX_1024_QAM_LESS_THAN_242_TONE_RU BIT(5)
+#define IEEE80211_HE_PHY_CAP9_RX_1024_QAM_LESS_THAN_242_TONE_RU BIT(6)
+#define IEEE80211_HE_PHY_CAP9_RX_FULL_BW_SU_USING_MU_WITH_COMP_SIGB BIT(7)
+#define IEEE80211_HE_PHY_CAP9_RX_FULL_BW_SU_USING_MU_WITH_NON_COMP_SIGB BIT(8)
+#define IEEE80211_VHT_MAX_AMPDU_1024K 0
+#define IEEE80211_WMM_IE_STA_QOSINFO_SP_ALL 0
+#define NL80211_EXT_FEATURE_CAN_REPLACE_PTK0 0
+#define NL80211_FEATURE_SCAN_RANDOM_MAC_ADDR 0

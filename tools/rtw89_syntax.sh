@@ -15,7 +15,9 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CC=${CC:-aarch64-linux-musl-gcc}
-FILES=${*:-"efuse.c pci.c fw.c mac.c rtw8852b.c"}
+# regd.c / sar.c 是法规/功率特性，FWDL/MAC 路径不需要，暂不纳入门禁
+FILES=${*:-"cam.c chan.c coex.c core.c debug.c efuse.c fw.c mac.c pci.c phy.c ps.c \
+rtw8852b.c rtw8852be.c rtw8852b_rfk.c rtw8852b_rfk_table.c rtw8852b_table.c ser.c"}
 
 CFLAGS="-fsyntax-only -ffreestanding -fno-builtin -std=gnu11 -w"
 CFLAGS="$CFLAGS -DARCH_AARCH64=1 -DLOG_LEVEL=3"

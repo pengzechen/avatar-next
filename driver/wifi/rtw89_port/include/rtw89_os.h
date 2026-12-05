@@ -166,6 +166,11 @@ enum dma_data_direction {
 
 /* 字节序：RK3588 是 little-endian */
 #define cpu_to_le16(x) ((__le16)(x))
+#define htons(x) cpu_to_be16(x)
+#define ntohs(x) be16_to_cpu(x)
+#define ip_hdr(skb) ((struct iphdr *)((skb)->data))
+#define udp_hdr(skb) ((struct udphdr *)((skb)->data))
+#define ipv6_hdr(skb) ((skb)->data)
 #define le16_to_cpu(x) ((u16)(x))
 #define cpu_to_le32(x) ((__le32)(x))
 #define le32_to_cpu(x) ((u32)(x))
@@ -187,6 +192,11 @@ static inline void le32p_replace_bits(__le32 *p, u32 v, u32 mask)
     val &= ~mask;
     val |= FIELD_PREP(mask, v);
     *p = (__le32)val;
+}
+
+static inline __le16 le16_encode_bits(u16 v, u16 mask)
+{
+    return (__le16)(((u32)v << __builtin_ctz((unsigned)mask)) & mask);
 }
 
 static inline u16 le16_get_bits(__le16 v, u16 mask)
@@ -415,7 +425,17 @@ struct pci_dev {
 #define pci_get_drvdata(p) ((void *)(p))
 #define pci_name(p) "rtw89"
 
+struct device_driver {
+    const char *name;
+    void *pm;
+};
+
+struct seq_file {
+    int dummy;
+};
+
 struct pci_driver {
+    struct device_driver driver;
     const char *name;
     const struct pci_device_id *id_table;
     int (*probe)(struct pci_dev *pdev, const struct pci_device_id *id);
@@ -560,7 +580,63 @@ struct completion {
 #define rtnl_lock() do { } while (0)
 #define rtnl_unlock() do { } while (0)
 
+/* ── bitmap ──────────────────────────────────────────────────── */
+static inline void bitmap_zero(unsigned long *dst, unsigned int nbits)
+{
+    unsigned int n = (nbits + 63U) / 64U;
+    for (unsigned int i = 0; i < n; i++)
+        dst[i] = 0;
+}
+
+static inline void set_bit(int nr, volatile unsigned long *addr)
+{
+    addr[nr / 64] |= (1UL << (nr % 64));
+}
+
+static inline void clear_bit(int nr, volatile unsigned long *addr)
+{
+    addr[nr / 64] &= ~(1UL << (nr % 64));
+}
+
+static inline int test_bit(int nr, const volatile unsigned long *addr)
+{
+    return (addr[nr / 64] >> (nr % 64)) & 1U;
+}
+
+static inline unsigned long find_first_bit(const unsigned long *addr, unsigned long size)
+{
+    for (unsigned long i = 0; i < size; i++)
+        if (test_bit((int)i, addr))
+            return i;
+    return size;
+}
+
+static inline unsigned long find_next_bit(const unsigned long *addr, unsigned long size, unsigned long offset)
+{
+    for (unsigned long i = offset; i < size; i++)
+        if (test_bit((int)i, addr))
+            return i;
+    return size;
+}
+
+#define for_each_set_bit(bit, addr, size)                                                        \
+    for ((bit) = find_first_bit((addr), (size)); (unsigned long)(bit) < (unsigned long)(size);    \
+         (bit) = find_next_bit((addr), (size), (unsigned long)(bit) + 1))
+
 /* ── 以太网/802.11 基础常量（mac80211.h 里还会补结构体）──────────── */
+
+struct iphdr {
+    u8 ihl_version;
+    u8 tos;
+    u16 tot_len;
+    u16 id;
+    u16 frag_off;
+    u8 ttl;
+    u8 protocol;
+    u16 check;
+    u32 saddr;
+    u32 daddr;
+} PACKED;
 
 struct udphdr {
     u16 source;
