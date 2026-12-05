@@ -63,6 +63,10 @@
 
 #define PTE_DEVICE_MEMORY (MM_TYPE_BLOCK | PTE_AIDX_DEVICE_nGnRn | PTE_SH | PTE_AF | PTE_AP_RW)
 
+/* Normal Non-Cacheable：DMA 缓冲用。不能是 Device —— Device 内存不允许
+   未对齐访问，RTW89 的 H2C 头是 2 字节，会把 CPU 打成 alignment fault。 */
+#define PTE_NORMAL_NOCACHE (MM_TYPE_BLOCK | PTE_AIDX_MEMORY_NOCACHE | PTE_SH | PTE_AF | PTE_AP_RW)
+
 /* ── SCTLR_EL1(系统控制寄存器) ────────────────────────────────── */
 
 #define SCTLR_EL1_M   (1 << 0)  /* MMU 使能 */

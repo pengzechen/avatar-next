@@ -29,6 +29,11 @@
 /* TTBR1 页表(高地址空间, 内核使用) */
 static uint64_t kernel_pt0[1] __attribute__((aligned(PAGE_SIZE)));   /* L0 页表 */
 static uint64_t kernel_pt1[512] __attribute__((aligned(PAGE_SIZE))); /* L1 页表 */
+/*
+   RK3588 的 L1[3]（0xC0000000-0xFFFFFFFF）拆成 2 MB 块，用于把
+   WiFi DMA 区 0xED000000-0xED7FFFFF 单独映射成 Normal Non-Cacheable。
+*/
+static uint64_t kernel_pt2_3[512] __attribute__((aligned(PAGE_SIZE)));
 
 /* TTBR0 页表(低地址空间, 用于开启MMU前的恒等映射) */
 static uint64_t boot_pt0[1] __attribute__((aligned(PAGE_SIZE)));   /* L0 页表 */
@@ -167,7 +172,17 @@ uint64_t vm_init(void)
     set_block_entry(&kernel_pt1[0], 0x00000000ULL, PTE_NORMAL_MEMORY); /* RAM Bank0 0x00000000-0x3FFFFFFF */
     set_block_entry(&kernel_pt1[1], 0x40000000ULL, PTE_NORMAL_MEMORY); /* RAM Bank1 0x40000000-0x7FFFFFFF */
     set_block_entry(&kernel_pt1[2], 0x80000000ULL, PTE_NORMAL_MEMORY); /* RAM Bank2 0x80000000-0xBFFFFFFF */
-    set_block_entry(&kernel_pt1[3], 0xC0000000ULL, PTE_DEVICE_MEMORY); /* MMIO      0xC0000000-0xFFFFFFFF */
+    /*
+       0xC0000000-0xFFFFFFFF 默认是 Device（UART/GIC/PCIe 都在这里），
+       但 WiFi 的 DMA 缓冲必须可未对齐访问，所以把它拆成 2 MB 块，
+       只把 0xED000000-0xED7FFFFF（8 MB）改成 Normal Non-Cacheable。
+    */
+    set_table_entry(&kernel_pt1[3], kernel_pt2_3);
+    for (uint64_t i = 0; i < 512; i++)
+        kernel_pt2_3[i] = (0xC0000000ULL + i * 0x200000ULL) | PTE_DEVICE_MEMORY;
+    for (uint64_t i = 0; i < 4; i++)
+        kernel_pt2_3[(0xED000000ULL - 0xC0000000ULL) / 0x200000ULL + i] =
+            (0xED000000ULL + i * 0x200000ULL) | PTE_NORMAL_NOCACHE;
 
     /*
        PCIe DBI/ATU 窗口：RK3588 把 5 个控制器的 DBI 放在 0xa_40000000

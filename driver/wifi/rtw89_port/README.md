@@ -180,3 +180,27 @@ stage: M1 (fw downloaded, efuse read)
 3. **`my_vsnprintf` 收的是 va_list**，不是变参：在 `rtw89_port_status_dump`
    里直接当 printf 用，把参数当 va_list 解引用，导致整机 FD 耗尽、读
    `/proc/wifi` 挂死。加了一层 `rt_printf(va_list)` 包装。
+
+## M2 达成：MAC/BB/RF 初始化 + HCI start（2026-12-06）
+
+`rtw89_core_start()` 在真机返回 0：
+
+```
+probe: rc=0 chip_id=0x1 cv=1 efuse=1
+start: rc=0
+stage: M2 (MAC/BB/RF up)
+```
+
+覆盖 `rtw89_mac_init`（DMAC/DLE/HFC）→ `chip_disable/enable_bb_rf`
+→ `phy_init_bb_reg/rf_reg` → `phy_dm_init` → `rtw89_hci_start`。
+
+### 新增的两个坑
+
+1. **DMA 区是 Device 内存**：0xC0000000-0xFFFFFFFF 原本整块 Device，
+   rtw89 的 H2C 头是 2 字节，CPU 写 0xED... 未对齐地址直接
+   alignment fault。把 L1[3] 拆成 2 MB 块，只把 0xED000000-0xED7FFFFF
+   改成 Normal Non-Cacheable（`PTE_NORMAL_NOCACHE`）。
+2. **`spin_lock_irqsave` ABI 不一致**：Linux 传 flags 值，Avatar 传
+   `&flags`。rtw89 直接把局部变量值当指针，`str` 到 NULL，
+   `rtw89_pci_enable_intr_lock+0x48` 非法异常。shim 包了一层
+   `spin_lock_irqsave(l, &(flags))`。

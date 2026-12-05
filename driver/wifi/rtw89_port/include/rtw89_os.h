@@ -278,6 +278,14 @@ static inline void list_del_init(struct list_head *entry);
 #define spin_unlock_bh(l) spin_unlock(l)
 #define spin_lock_irq(l) spin_lock(l)
 #define spin_unlock_irq(l) spin_unlock(l)
+/*
+   Linux 的 spin_lock_irqsave(lock, flags) 把 flags 当值用；Avatar 的
+   spin_lock_irqsave(lock, &flags) 要指针。不包一层的话，flags 的初值
+   （常见是 0）会被当成指针解引用 —— rtw89_pci_enable_intr_lock 里
+   直接 str 到 NULL。自引用宏不会递归展开，最终调的是下面的 inline 函数。
+*/
+#define spin_lock_irqsave(l, flags) spin_lock_irqsave((l), &(flags))
+#define spin_unlock_irqrestore(l, flags) spin_unlock_irqrestore((l), (flags))
 #define mutex_destroy(m) ((void)(m))
 
 /* ── 内存/延迟 ────────────────────────────────────────────────── */

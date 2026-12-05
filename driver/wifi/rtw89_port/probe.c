@@ -35,12 +35,14 @@ static int rt_printf(char *buf, int size, const char *fmt, ...)
 extern const struct rtw89_driver_info rtw89_8852be_info;
 int rtw89_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id);
 int rtw89_mac_partial_init(struct rtw89_dev *rtwdev);
+int rtw89_core_start(struct rtw89_dev *rtwdev);
 
 static struct pci_dev g_pdev;
 static struct pci_bus g_bus;
 static struct pci_device_id g_id;
 
 static int g_probe_rc = -1;
+static int g_start_rc = -2;
 static bool g_probe_done;
 static struct rtw89_dev *g_rtwdev;
 
@@ -103,12 +105,26 @@ int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va)
                   rtw89_port_cv, rtw89_port_efuse_valid);
     }
 
+    /* M2：FWDL 之后的 MAC/BB/RF 初始化 + HCI start */
+    if (g_rtwdev) {
+        g_start_rc = rtw89_core_start(g_rtwdev);
+        if (g_start_rc)
+            KLOG_ERROR("[rtw89] core_start failed: %d\n", g_start_rc);
+        else
+            KLOG_INFO("[rtw89] core_start ok (MAC/BB/RF up)\n");
+    }
+
     return 0;
 }
 
 bool rtw89_port_ok(void)
 {
     return g_probe_rc == 0;
+}
+
+bool rtw89_port_started(void)
+{
+    return g_start_rc == 0;
 }
 
 int rtw89_port_status_dump(char *buf, size_t len)
@@ -118,5 +134,6 @@ int rtw89_port_status_dump(char *buf, size_t len)
 
     n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc,
                    rtw89_port_chip_id, rtw89_port_cv, rtw89_port_efuse_valid);
+    n += rt_printf(buf + n, cap - n, "start: rc=%d\n", g_start_rc);
     return n;
 }

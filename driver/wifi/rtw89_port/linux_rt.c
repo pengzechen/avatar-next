@@ -265,10 +265,8 @@ int dma_mapping_error(struct device *dev, dma_addr_t addr) { (void)dev; (void)ad
 
 /* ── skb ──────────────────────────────────────────────────────── */
 /*
-   skb 的数据缓冲必须让设备 DMA 读得到。第一版用 kmalloc 的普通 RAM，
-   在 8852BE 上 FWDL 报 "fw security fail" —— 怀疑 inbound 窗口/cache
-   属性不对。这里改成从 0xED000000 恒等 DMA 区分配（和 TX/RX 环同一块、
-   uncached、PA==VA-KERNEL_VMA），先验证 H2C 数据是否被设备正确读到。
+   skb 数据放在 0xED000000 DMA 区：该区现在是 Normal Non-Cacheable，
+   设备能 DMA 读到，CPU 也能做未对齐访问（H2C 头是 2 字节）。
 */
 struct sk_buff *alloc_skb(unsigned int size, gfp_t gfp)
 {
@@ -303,7 +301,6 @@ struct sk_buff *dev_alloc_skb(unsigned int size)
 
 void kfree_skb(struct sk_buff *skb)
 {
-    /* data 来自 0xED 恒等区的 bump 分配，不做回收（M1 只跑 FWDL，量有界） */
     if (skb)
         os_kfree(skb);
 }
