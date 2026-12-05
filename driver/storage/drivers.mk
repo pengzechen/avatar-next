@@ -36,6 +36,7 @@ else ifeq ($(BLOCK),sdblk)
     endif
 else ifeq ($(BLOCK),dwmmc)
     DRIVER_SRCS_BLK += driver/blk/dwmmc.c
+    DRIVER_SRCS_BLK += driver/blk/blk_cache.c
     CFLAGS           += -DDWMMC_ROOT=1
     ifneq ($(ARCH),aarch64)
         $(error BLOCK=dwmmc is only valid on aarch64)

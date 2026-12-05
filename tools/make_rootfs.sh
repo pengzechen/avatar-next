@@ -303,7 +303,8 @@ if [ -f "$DROPBEAR_MULTI" ]; then
 fi
 
 # /etc/rcS：kernel/main.c 在进入交互 shell 前执行它（见那里的 bb_argv）。
-# 目前只负责启动 sshd；-R 首次启动生成 host key，-B 允许空密码
+# 负责启动 sshd/redis，并后台预热 python/g++ 的块缓存（不阻塞 shell）；
+# -R 首次启动生成 host key，-B 允许空密码
 # （QEMU 只把 22 端口 hostfwd 到 127.0.0.1，适合本地开发）。
 #
 # dropbear 的日志走 stderr（见 dbutil.c 的 generic_dropbear_log），而 rcS
@@ -318,6 +319,22 @@ fi
 if [ -x /bin/redis-server ] && [ -f /etc/redis.conf ]; then
     /bin/redis-server /etc/redis.conf >>/var/log/redis.log 2>&1 &
 fi
+
+# 后台预热块缓存：python/g++ 第一次启动要读十几 MB 的 libpython/
+# stdlib/libstdc++/cc1plus，不预热的话登录后第一条命令还要等 1~2 s。
+# 放后台，不阻塞 shell 启动。
+(
+    if command -v python3 >/dev/null 2>&1; then
+        python3 --version >/dev/null 2>&1
+        python3 -c 'import os,sys,re,json,math,subprocess,pathlib,time' >/dev/null 2>&1
+    fi
+    if command -v g++ >/dev/null 2>&1; then
+        g++ --version >/dev/null 2>&1
+        printf 'int main(){return 0;}\n' > /tmp/.cache-warm.cpp
+        g++ -O0 -c /tmp/.cache-warm.cpp -o /tmp/.cache-warm.o >/dev/null 2>&1
+        rm -f /tmp/.cache-warm.cpp /tmp/.cache-warm.o
+    fi
+) &
 EOS
 chmod +x "$ROOTFS_STAGE/etc/rcS"
 

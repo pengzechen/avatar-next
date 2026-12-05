@@ -49,6 +49,7 @@
 #include "cache.h"
 #include "mm/mm_vm.h"   /* virt_to_phys / PAGE_SIZE */
 #include "mm/kmalloc.h" /* DWMMC_TEST_WRITE 的 1 MiB 缓冲 */
+#include "driver/blk_cache.h"
 
 /* ── DesignWare MMC 寄存器（相对 sd_base）──────────────────────────── */
 #define DWMMC_CTRL       0x000
@@ -1158,6 +1159,10 @@ int dwmmc_init(void)
     /* 初始化描述符环/DBADDR；不使能 DMA，卡识别阶段仍走 PIO/CMD6。 */
     g_dwmmc.dma_ok = (dwmmc_idmac_init() == 0);
 
+    /* 文件数据读缓存：lwext4 的 ext4_block_readbytes() 不经过它自己的
+       ext4_bcache，所以在块设备接口下面再放一层。 */
+    blk_cache_init();
+
     if (dwmmc_card_init() != 0)
         return -1;
 
@@ -1211,13 +1216,27 @@ static int dwmmc_bdev_open(struct ext4_blockdev *bdev)
 static int dwmmc_bdev_bread(struct ext4_blockdev *bdev, void *buf, uint64_t blk_id, uint32_t blk_cnt)
 {
     (void)bdev;
-    return dwmmc_read_blocks((uint32_t)blk_id, buf, blk_cnt) == 0 ? EOK : EIO;
+
+    if (blk_cache_read(blk_id, buf, blk_cnt))
+        return EOK;
+
+    if (dwmmc_read_blocks((uint32_t)blk_id, buf, blk_cnt) != 0)
+        return EIO;
+
+    /* 冷读完成后再填缓存；填充失败只影响下次命中，不影响本次数据。 */
+    blk_cache_fill(blk_id, buf, blk_cnt);
+    return EOK;
 }
 
 static int dwmmc_bdev_bwrite(struct ext4_blockdev *bdev, const void *buf, uint64_t blk_id, uint32_t blk_cnt)
 {
     (void)bdev;
-    return dwmmc_write_blocks((uint32_t)blk_id, buf, blk_cnt) == 0 ? EOK : EIO;
+
+    /* write-through：先失效，写成功后再失效一次，避免并发读回填旧数据。 */
+    blk_cache_invalidate(blk_id, blk_cnt);
+    int rc = dwmmc_write_blocks((uint32_t)blk_id, buf, blk_cnt);
+    blk_cache_invalidate(blk_id, blk_cnt);
+    return rc == 0 ? EOK : EIO;
 }
 
 static int dwmmc_bdev_close(struct ext4_blockdev *bdev)

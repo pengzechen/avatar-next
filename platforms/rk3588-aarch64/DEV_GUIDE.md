@@ -228,6 +228,34 @@ RK3588 的 dwmmc 驱动已经在 ACMD6 之后用 **CMD6 (SWITCH_FUNC)** 把卡�
    ext4 journal 上。
 
 
+### 7.1 文件数据块缓存与命令启动
+
+lwext4 的 `ext4_block_readbytes()` 走 `bdif->bread` 直接读块设备，**不经过**
+`ext4_bcache`（后者只缓存元数据/间接块）。所以 python/g++ 每次启动都要把
+libpython/libstdc++/stdlib 从 SD 重读一遍，1.8 s 的 Python 启动主要耗在这里。
+
+`driver/blk/blk_cache.c` 在块设备接口下加了一层 4 KiB 粒度的 LRU 读缓存
+（96 MiB 上限、按需分配；写路径只失效，write-through，不改变掉电语义）。
+lwext4、ELF loader、file-backed mmap 都会经过它。
+
+RK3588 实测（`/etc/rcS` 后台预热 python 常见模块/g++ 后，登录即命中）：
+
+| 命令 | 优化前 | 优化后 |
+|------|--------|--------|
+| `/bin/busybox true` | 0.13 s | **0.00 s** |
+| `python3 --version` | 1.80 s | **0.04 s** |
+| `g++ --version` | 0.40 s | **0.02 s** |
+| `python3 -c 'import json,re,os,sys'` | 1.8 s（冷） | **0.33 s**（已缓存） |
+
+- `/etc/rcS` 里的预热在后台跑，不阻塞 shell：`python3 --version` +
+  常见模块 import、`g++ --version`、一个 12 行的 `g++ -c` 小文件；
+- 96 MiB 缓存足够同时装下 libpython + stdlib + g++/cc1plus 的热块；
+- **g++ 真正编译小文件仍约 10 s**：`time` 显示 ~9.8 s user、0.1 s sys，
+  是 cc1plus 的 CPU 时间（板子当前 CPU 频率/单核性能），不是读盘；
+  块缓存解决的是 I/O，不解决 CPU；
+- 缓存实现是全局的（当前只有 dwmmc 根盘使用）；写路径失效覆盖到的 4 KiB
+  块，所以改写/编译/删除文件后读回不会拿到旧数据（已在板上验证）。
+
 ## 8. 以太网（板载 RTL8125）
 
 板载 2.5G 口是 PCIe 的 RTL8125，驱动在
