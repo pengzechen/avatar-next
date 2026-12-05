@@ -10,6 +10,13 @@ BLOCK ?= $(DEV_BLOCK_TYPE)
 # dwmmc，走真正的 SD rootfs。
 DWMMC_TEST ?= 0
 DWMMC_TEST_WRITE ?= 0
+# 1 = 使用 IDMAC（内部 DMA）；0 = PIO。
+# RK3588 @ 50 MHz 4-bit + 当前卡实测：1 MiB 顺序写 PIO 10.4 MB/s、
+# IDMAC 10.1 MB/s；读 11.7 vs 11.4 MB/s。瓶颈在卡/50 MHz 总线而不是
+# CPU 搬运，所以默认 PIO（更简单、少一层 cache 维护）。换 UHS 卡或
+# 以后上 SDR104/DDR52 时可以打开 IDMAC 再测。
+DWMMC_IDMAC ?= 0
+CFLAGS += -DDWMMC_IDMAC=$(DWMMC_IDMAC)
 ifeq ($(DWMMC_TEST_WRITE),1)
 ifneq ($(DWMMC_TEST),1)
     $(error DWMMC_TEST_WRITE=1 requires DWMMC_TEST=1)

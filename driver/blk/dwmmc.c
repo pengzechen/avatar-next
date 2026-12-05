@@ -5,21 +5,26 @@
 */
 
 /*
-   driver/blk/dwmmc.c — RK3588 SD 卡驱动（DesignWare MMC, PIO 轮询）
+   driver/blk/dwmmc.c — RK3588 SD 卡驱动（DesignWare MMC）
 
    RK3588 的 SD 控制器在 0xfe2c0000，是 DesignWare MMC（dw_mmc），
    不是 SDHCI。U-Boot 的 `mmc@fe2c0000: 1 (SD)` 用的也是
    `rockchip_rk3288_dw_m`，所以 sdblk.c 那套 SDHCI 寄存器在这里不适用，
    需要单独的 dw_mmc 后端。
 
-   设计取舍（第一阶段）：
-     - 纯 PIO + 轮询，不注册中断、不用 IDMAC
-       根文件系统的 I/O 是 1 KiB~4 KiB 的块请求，PIO 足够把驱动先跑通；
-       IDMAC 可以后续再加，先保证正确性和可调试性。
-     - 4-bit 总线，25 MHz 默认速度
-       U-Boot 已经把时钟/引脚/电源初始化好，并把卡切到 4-bit HS。
-       本驱动复位控制器、用 CMD0 重新初始化卡，然后回到 25 MHz
-       （SD 默认速度上限）。50 MHz/HS 需要 CMD6 和相位校准，留到后续。
+   当前设计：
+     - 默认 PIO + 轮询（DWMMC_IDMAC=0）。IDMAC 实现保留在
+       DWMMC_IDMAC=1 下，用于换 UHS 卡/以后上 SDR104 时对照。
+       RK3588 + 当前卡 @50 MHz 4-bit 实测 1 MiB 顺序 I/O：
+         PIO   写 10.4 MB/s，读 11.7 MB/s
+         IDMAC 写 10.1 MB/s，读 11.4 MB/s
+       瓶颈在卡/50 MHz 总线，不在 CPU 搬运；所以默认 PIO 更简单。
+     - 单条 CMD17/18/24/25 最多 1 MiB（2000 个扇区），更大请求切块。
+       实测 1 MiB/命令比 64 KiB/命令快约 40%（省掉多次 CMD25 +
+       Auto CMD12 的固定开销）。
+     - 4-bit 总线，CMD6 切 High Speed 50 MHz；失败回退 25 MHz。
+       U-Boot 已经把时钟/引脚/电源初始化好，本驱动复位控制器、用
+       CMD0 重新初始化卡，然后重新切 4-bit/HS。
      - 依赖 U-Boot 留下的 CIU 时钟（50 MHz）
        RK3588 的 SD 时钟由 SCMI 固件管理，内核没有 SCMI 客户端。
        U-Boot 已经把 ciu 时钟设成 50 MHz，本驱动只改 CLKDIV，
@@ -28,7 +33,7 @@
        U-Boot 已经把 vcc3v3_sd 打开并保持，重启内核不会掉电。
 
    参考：
-     - Linux drivers/mmc/host/dw_mmc.c / dw_mmc.h（寄存器与命令序列）
+     - Linux drivers/mmc/host/dw_mmc.c / dw_mmc.h（寄存器、IDMAC 描述符）
      - U-Boot drivers/mmc/dw_mmc.c + rockchip_dw_mmc.c
 */
 
@@ -41,6 +46,9 @@
 #include "driver/block.h"
 #include "driver/time.h"
 #include "spinlock.h"
+#include "cache.h"
+#include "mm/mm_vm.h"   /* virt_to_phys / PAGE_SIZE */
+#include "mm/kmalloc.h" /* DWMMC_TEST_WRITE 的 1 MiB 缓冲 */
 
 /* ── DesignWare MMC 寄存器（相对 sd_base）──────────────────────────── */
 #define DWMMC_CTRL       0x000
@@ -71,6 +79,13 @@
 #define DWMMC_USRID      0x068
 #define DWMMC_RST_N      0x078
 #define DWMMC_BMOD       0x080
+#define DWMMC_PLDMND     0x084
+#define DWMMC_DBADDR     0x088
+#define DWMMC_IDSTS      0x08C
+#define DWMMC_IDINTEN    0x090
+#define DWMMC_DSCADDR    0x094
+#define DWMMC_BUFADDR    0x098
+#define DWMMC_HCON       0x070
 
 /* FIFO 数据口：dw_mmc 的 32-bit FIFO 在 0x100；240A 变体是 0x200。
    RK3588 的 DT `fifo-depth = <0x100>`，按 32-bit FIFO 处理 0x100。 */
@@ -87,6 +102,48 @@
 #define CTRL_DMA_ENABLE  (1U << 5)
 #define CTRL_USE_IDMAC   (1U << 25)
 #define CTRL_ALL_RESET   (CTRL_RESET | CTRL_FIFO_RESET | CTRL_DMA_RESET)
+
+/* ── IDMAC（内部 DMA）──────────────────────────────────────────────── */
+#define HCON_ADDR_CONFIG (1U << 27) /* 1 = 64-bit IDMAC，本驱动暂不支持 */
+
+#define BMOD_SWR   (1U << 0)
+#define BMOD_FB    (1U << 1)
+#define BMOD_DE    (1U << 7)
+
+#define IDMAC_DES0_DIC (1U << 1)
+#define IDMAC_DES0_LD  (1U << 2)
+#define IDMAC_DES0_FD  (1U << 3)
+#define IDMAC_DES0_CH  (1U << 4)
+#define IDMAC_DES0_ER  (1U << 5)
+#define IDMAC_DES0_CES (1U << 30)
+#define IDMAC_DES0_OWN (1U << 31)
+
+#define IDMAC_INT_TI  (1U << 0)
+#define IDMAC_INT_RI  (1U << 1)
+#define IDMAC_INT_FBE (1U << 2)
+#define IDMAC_INT_DU  (1U << 4)
+#define IDMAC_INT_CES (1U << 5)
+#define IDMAC_INT_NI  (1U << 8)
+#define IDMAC_INT_AI  (1U << 9)
+#define IDMAC_INT_ERR (IDMAC_INT_AI | IDMAC_INT_CES | IDMAC_INT_DU | IDMAC_INT_FBE)
+#define IDMAC_INT_CLR (IDMAC_INT_AI | IDMAC_INT_NI | IDMAC_INT_CES | IDMAC_INT_DU | IDMAC_INT_FBE | \
+                       IDMAC_INT_RI | IDMAC_INT_TI)
+
+#ifndef DWMMC_IDMAC
+#define DWMMC_IDMAC 1
+#endif
+
+/* 32-bit IDMAC 描述符：des0 ctrl / des1 size / des2 buf pa / des3 next pa。
+   RK3588 的 HCON[27]=0（32-bit 地址模式），缓冲都在 <4 GiB 的 RAM 内。 */
+struct dwmmc_idmac_desc {
+    uint32_t des0;
+    uint32_t des1;
+    uint32_t des2;
+    uint32_t des3;
+};
+
+#define DWMMC_IDMAC_DESC_N 256U /* 一页 4 KiB，每项 16 B */
+static struct dwmmc_idmac_desc g_idmac_ring[DWMMC_IDMAC_DESC_N] __attribute__((aligned(4096)));
 
 /* ── CLKENA ────────────────────────────────────────────────────────── */
 #define CLKENA_ENABLE  (1U << 0)
@@ -143,9 +200,10 @@
 #define SDMMC_CMD_R2  (CMD_RESP_EXP | CMD_RESP_LONG | CMD_RESP_CRC | CMD_USE_HOLD_REG)
 #define SDMMC_CMD_R3  (CMD_RESP_EXP | CMD_USE_HOLD_REG)
 
-/* FIFOTH: MSIZE=2 (8 transfers), RX watermark 127, TX watermark 128 */
+/* FIFOTH: MSIZE=6 (128 transfers = 512 B burst for 4-byte FIFO),
+   RX watermark 127, TX watermark 128（Linux dw_mci_adjust_fifoth 对 512B 块的选择）。 */
 #define FIFO_DEPTH 256U
-#define FIFOTH_VAL ((2U << 28) | ((FIFO_DEPTH / 2 - 1) << 16) | (FIFO_DEPTH / 2))
+#define FIFOTH_VAL ((6U << 28) | ((FIFO_DEPTH / 2 - 1) << 16) | (FIFO_DEPTH / 2))
 
 #define DWMMC_BLOCK_SIZE 512U
 #define DWMMC_MAX_RETRY  1000
@@ -166,7 +224,10 @@
 
 /* Bring-up 写测试：往 GPT 分区之后的空闲区写 8 个扇区再读回校验。
    只在 DWMMC_TEST=1 且显式打开 DWMMC_TEST_WRITE=1 时编译。 */
-#define DWMMC_TEST_WRITE_LBA 60500000U
+/* bring-up 写测试放在 p1 之前的空闲 LBA 34..2033（p1 从 LBA 2048 开始），
+   不碰 MBR / 任何分区。1 MiB = 2000 个 512B 扇区。 */
+#define DWMMC_TEST_WRITE_LBA 34U
+#define DWMMC_TEST_WRITE_SECTORS 2000U
 
 static spinlock_t g_dwmmc_lock = SPINLOCK_INIT;
 
@@ -178,6 +239,7 @@ static struct {
     uint64_t capacity;
     bool block_addressed; /* CSD v2+: CMD 参数是块地址 */
     bool initialized;
+    bool dma_ok; /* IDMAC 初始化成功且 HCON 是 32-bit 地址模式 */
 } g_dwmmc;
 
 /* ── MMIO 助手 ─────────────────────────────────────────────────────── */
@@ -236,6 +298,191 @@ static bool dwmmc_wait_clear(uint32_t off, uint32_t mask, uint32_t timeout_ms)
         timer_spin(16);
     }
     return true;
+}
+
+/* ── IDMAC 数据通道 ────────────────────────────────────────────────── */
+
+/*
+   RK3588 的 HCON[27]=0，IDMAC 是 32-bit 地址模式：
+     DBADDR  = 描述符环基地址
+     PLDMND  = 写 1 启动
+     描述符  = { ctrl, size, buf_pa, next_pa }，每项 16 B
+   环是“前向链 + 最后一项 ER 回指基地址”。每次传输只重写前 N 项，
+   最后一项置 LD 让 IDMAC 停下；DBADDR 指向基地址，下一次从 0 开始。
+*/
+static int dwmmc_idmac_init(void)
+{
+#if !DWMMC_IDMAC
+    KLOG_DEBUG("[dwmmc] IDMAC disabled (DWMMC_IDMAC=0), PIO only\n");
+    return -1;
+#else
+    uint32_t hcon = dwmmc_rd(DWMMC_HCON);
+
+    if (hcon & HCON_ADDR_CONFIG) {
+        KLOG_WARN("[dwmmc] HCON=0x%08x is 64-bit IDMAC; driver only implements 32-bit, PIO fallback\n", hcon);
+        return -1;
+    }
+
+    uint64_t pa = virt_to_phys(g_idmac_ring);
+    if (pa == 0 || (pa >> 32) != 0) {
+        KLOG_WARN("[dwmmc] IDMAC ring pa=0x%llx not 32-bit addressable\n", (unsigned long long)pa);
+        return -1;
+    }
+
+    memset(g_idmac_ring, 0, sizeof(g_idmac_ring));
+    for (uint32_t i = 0; i < DWMMC_IDMAC_DESC_N; i++) {
+        uint64_t next = pa + (uint64_t)(i + 1) * sizeof(struct dwmmc_idmac_desc);
+        if (i + 1 == DWMMC_IDMAC_DESC_N) {
+            next = pa;
+            g_idmac_ring[i].des0 = IDMAC_DES0_ER;
+        }
+        g_idmac_ring[i].des3 = (uint32_t)next;
+    }
+    clean_dcache_range(g_idmac_ring, sizeof(g_idmac_ring));
+
+    dwmmc_wr(DWMMC_DBADDR, (uint32_t)pa);
+    dwmmc_wr(DWMMC_IDSTS, IDMAC_INT_CLR);
+    /* 与 Linux 一致：只使能 NI/RI/TI；CPU 侧 INTMASK=0，不开全局中断，纯轮询。 */
+    dwmmc_wr(DWMMC_IDINTEN, IDMAC_INT_NI | IDMAC_INT_RI | IDMAC_INT_TI);
+
+    KLOG_INFO("[dwmmc] IDMAC 32-bit ring=0x%llx (%u desc, hcon=0x%08x)\n", (unsigned long long)pa,
+              DWMMC_IDMAC_DESC_N, hcon);
+    return 0;
+#endif
+}
+
+/*
+   把 buf 拆成 <=4 KiB 的描述符。按 4 KiB 虚拟页边界切，保证每个描述符
+   内是同一物理页的连续区间（内核线性映射下 virt_to_phys 直接可用）。
+*/
+static int dwmmc_idmac_prepare(void *buf, uint32_t bytes)
+{
+    uint8_t *p = (uint8_t *)buf;
+    uint32_t off = 0;
+    uint32_t n = 0;
+
+    if (!buf || bytes == 0 || (bytes & 3U) != 0)
+        return -1;
+
+    while (off < bytes) {
+        if (n >= DWMMC_IDMAC_DESC_N - 1U)
+            return -1; /* 留最后一项给环的 ER 描述符 */
+
+        uint32_t chunk = bytes - off;
+        uint32_t page_left = 4096U - ((uint32_t)((uintptr_t)(p + off) & 4095U));
+        if (chunk > page_left)
+            chunk = page_left;
+        if (chunk > 4096U)
+            chunk = 4096U;
+
+        uint64_t pa = virt_to_phys(p + off);
+        if (pa == 0 || (pa >> 32) != 0)
+            return -1;
+
+        g_idmac_ring[n].des0 = IDMAC_DES0_OWN | IDMAC_DES0_DIC | IDMAC_DES0_CH;
+        g_idmac_ring[n].des1 = chunk & 0x1FFFU;
+        g_idmac_ring[n].des2 = (uint32_t)pa;
+        /* des3（next）在 init 时已经串好，不动 */
+        off += chunk;
+        n++;
+    }
+
+    g_idmac_ring[0].des0 |= IDMAC_DES0_FD;
+    g_idmac_ring[n - 1U].des0 &= ~(IDMAC_DES0_CH | IDMAC_DES0_DIC);
+    g_idmac_ring[n - 1U].des0 |= IDMAC_DES0_LD;
+
+    /* 描述符是 DMA 读取的；脏 cache line 必须先写回内存 */
+    clean_dcache_range(g_idmac_ring, sizeof(g_idmac_ring));
+    {
+        static uint32_t dbg;
+        if (dbg < 3) {
+            dbg++;
+            KLOG_DEBUG("[dwmmc] dma prep n=%u bytes=%u desc0={%08x,%08x,%08x,%08x}\n", n, bytes,
+                      g_idmac_ring[0].des0, g_idmac_ring[0].des1, g_idmac_ring[0].des2, g_idmac_ring[0].des3);
+        }
+    }
+    return (int)n;
+}
+
+static void dwmmc_idmac_stop(void)
+{
+    uint32_t ctrl = dwmmc_rd(DWMMC_CTRL);
+
+    dwmmc_wr(DWMMC_CTRL, (ctrl & ~(CTRL_USE_IDMAC | CTRL_DMA_ENABLE)) | CTRL_DMA_RESET);
+    dwmmc_wait_clear(DWMMC_CTRL, CTRL_DMA_RESET, 100);
+
+    uint32_t bmod = dwmmc_rd(DWMMC_BMOD);
+    dwmmc_wr(DWMMC_BMOD, (bmod & ~(BMOD_DE | BMOD_FB)) | BMOD_SWR);
+    dwmmc_wait_clear(DWMMC_BMOD, BMOD_SWR, 100);
+}
+
+static int dwmmc_idmac_start(void)
+{
+    uint32_t ctrl;
+
+    /* Linux dw_mci_submit_data_dma 的顺序：先 CTRL.DMA_ENABLE，
+       再 DMA_RESET + IDMAC SWR，最后 USE_IDMAC / BMOD / PLDMND=1。 */
+    ctrl = dwmmc_rd(DWMMC_CTRL);
+    dwmmc_wr(DWMMC_CTRL, ctrl | CTRL_DMA_ENABLE);
+
+    ctrl = dwmmc_rd(DWMMC_CTRL);
+    dwmmc_wr(DWMMC_CTRL, ctrl | CTRL_DMA_RESET);
+    if (!dwmmc_wait_clear(DWMMC_CTRL, CTRL_DMA_RESET, 100)) {
+        KLOG_ERROR("[dwmmc] IDMAC DMA_RESET timeout\n");
+        return -1;
+    }
+
+    dwmmc_wr(DWMMC_BMOD, dwmmc_rd(DWMMC_BMOD) | BMOD_SWR);
+    if (!dwmmc_wait_clear(DWMMC_BMOD, BMOD_SWR, 100)) {
+        KLOG_ERROR("[dwmmc] IDMAC SWR timeout (bmod=0x%08x)\n", dwmmc_rd(DWMMC_BMOD));
+        return -1;
+    }
+
+    dwmmc_wr(DWMMC_CTRL, dwmmc_rd(DWMMC_CTRL) | CTRL_USE_IDMAC);
+    dwmmc_wr(DWMMC_BMOD, dwmmc_rd(DWMMC_BMOD) | BMOD_DE | BMOD_FB);
+    dwmmc_wr(DWMMC_PLDMND, 1);
+    {
+        static uint32_t dbg;
+        if (dbg < 3) {
+            dbg++;
+            KLOG_DEBUG("[dwmmc] dma start ctrl=%08x bmod=%08x dbaddr=%08x idsts=%08x idinten=%08x pldmnd=%08x\n",
+                      dwmmc_rd(DWMMC_CTRL), dwmmc_rd(DWMMC_BMOD), dwmmc_rd(DWMMC_DBADDR), dwmmc_rd(DWMMC_IDSTS),
+                      dwmmc_rd(DWMMC_IDINTEN), dwmmc_rd(DWMMC_PLDMND));
+        }
+    }
+    return 0;
+}
+
+static int dwmmc_idmac_wait(void)
+{
+    uint64_t deadline = timer_get_uptime_ms() + 5000;
+
+    for (;;) {
+        uint32_t rint = dwmmc_rd(DWMMC_RINTSTS);
+        uint32_t idsts = dwmmc_rd(DWMMC_IDSTS);
+
+        if (dwmmc_irq_error(rint) || (idsts & IDMAC_INT_ERR)) {
+            KLOG_ERROR("[dwmmc] DMA error: rint=0x%08x idsts=0x%08x\n", rint, idsts);
+            dwmmc_clear_irq();
+            dwmmc_wr(DWMMC_IDSTS, IDMAC_INT_CLR);
+            return -1;
+        }
+        if ((rint & INT_DATA_OVER) && (idsts & (IDMAC_INT_TI | IDMAC_INT_RI))) {
+            dwmmc_wr(DWMMC_IDSTS, IDMAC_INT_TI | IDMAC_INT_RI);
+            dwmmc_wr(DWMMC_IDSTS, IDMAC_INT_NI);
+            dwmmc_wr(DWMMC_RINTSTS, INT_DATA_OVER | INT_RXDR | INT_TXDR);
+            return 0;
+        }
+        if (timer_get_uptime_ms() >= deadline) {
+            KLOG_ERROR("[dwmmc] DMA timeout: rint=0x%08x idsts=0x%08x status=0x%08x "
+                       "ctrl=%08x bmod=%08x dsc=%08x buf=%08x desc0={%08x,%08x,%08x,%08x}\n",
+                       dwmmc_rd(DWMMC_RINTSTS), dwmmc_rd(DWMMC_IDSTS), dwmmc_rd(DWMMC_STATUS), dwmmc_rd(DWMMC_CTRL),
+                       dwmmc_rd(DWMMC_BMOD), dwmmc_rd(DWMMC_DSCADDR), dwmmc_rd(DWMMC_BUFADDR), g_idmac_ring[0].des0,
+                       g_idmac_ring[0].des1, g_idmac_ring[0].des2, g_idmac_ring[0].des3);
+            return -1;
+        }
+        timer_spin(32);
+    }
 }
 
 /* ── 控制器复位 / 时钟 ─────────────────────────────────────────────── */
@@ -525,17 +772,49 @@ static int dwmmc_wait_auto_stop(void)
     return dwmmc_wait_not_busy(1000);
 }
 
-static int dwmmc_transfer(uint32_t lba, void *buf, size_t count, bool read)
+/*
+   单条 CMD17/18/24/25 最多传 1 MiB（2000 个 512B 扇区）。
+   更大的请求在 dwmmc_transfer() 里切块。PIO 和 IDMAC 都走这个上限：
+   RK3588 + 这张卡实测，1 MiB/命令比 64 KiB/命令快约 40%
+   （8 次 CMD25 + 8 次 Auto CMD12 的开销省掉）。
+*/
+#define DWMMC_MAX_BLOCKS_PER_CMD 2000U
+
+/*
+   按 cache line 对齐的 DMA 维护。不能把未对齐的起止地址交给
+   invalidate_dcache_range()：它会把末尾不满一行的部分做
+   clean+invalidate，DMA 刚写进内存的数据会被 CPU 的旧脏行盖回去
+   （实测 LBA0 的 0xAA55 尾部变成 0）。这里先把范围扩到整行：
+     - 读前 clean+invalidate：把脏行写回，避免 DMA 后又被脏行覆盖；
+     - 读后 invalidate：只失效、不 clean，保留 DMA 写入的数据；
+     - 写前 clean：把 CPU 数据写回内存给 DMA 读。
+*/
+static void dwmmc_dma_cache(void *buf, uint32_t bytes, bool read, bool before)
+{
+    size_t line = get_cache_line_size();
+
+    if (line == 0)
+        line = 64;
+    uintptr_t s = (uintptr_t)buf & ~(uintptr_t)(line - 1);
+    uintptr_t e = ((uintptr_t)buf + bytes + line - 1) & ~(uintptr_t)(line - 1);
+
+    if (read) {
+        if (before)
+            clean_and_invalidate_dcache_range((void *)s, e - s);
+        else
+            invalidate_dcache_range((void *)s, e - s);
+    } else if (before) {
+        clean_dcache_range((void *)s, e - s);
+    }
+}
+
+static int dwmmc_transfer_chunk(uint32_t lba, void *buf, size_t count, bool read)
 {
     uint32_t arg;
     uint32_t flags;
     uint32_t cmd;
     uint32_t bytes;
-
-    if (!g_dwmmc.initialized || !buf || count == 0)
-        return -1;
-    if (count > 0xFFFFU)
-        return -1;
+    bool use_dma;
 
     bytes = (uint32_t)count * DWMMC_BLOCK_SIZE;
     arg = g_dwmmc.block_addressed ? lba : lba * DWMMC_BLOCK_SIZE;
@@ -548,15 +827,45 @@ static int dwmmc_transfer(uint32_t lba, void *buf, size_t count, bool read)
 
     cmd = read ? (count == 1 ? 17U : 18U) : (count == 1 ? 24U : 25U);
 
+    use_dma = g_dwmmc.dma_ok && bytes >= DWMMC_BLOCK_SIZE && ((uintptr_t)buf & 3U) == 0;
+    if (use_dma) {
+        /*
+           先把 CPU 侧数据处理好：
+             - 写卡：DMA 从内存读，脏 cache line 必须先 clean；
+             - 读卡：DMA 往内存写，先 clean+invalidate 把脏行赶走，
+               传完再 invalidate，保证 CPU 不读到旧行。
+        */
+        dwmmc_dma_cache(buf, bytes, read, true);
+
+        if (dwmmc_idmac_prepare(buf, bytes) < 0) {
+            use_dma = false; /* 缓冲跨 4 GiB / 描述符不够，退回 PIO */
+        } else if (dwmmc_idmac_start() != 0) {
+            dwmmc_idmac_stop();
+            use_dma = false;
+        }
+    }
+
     dwmmc_wr(DWMMC_BLKSIZ, DWMMC_BLOCK_SIZE);
     dwmmc_wr(DWMMC_BYTCNT, bytes);
     dwmmc_clear_irq();
 
-    if (dwmmc_send_cmd(cmd, arg, flags, NULL) != 0)
+    if (dwmmc_send_cmd(cmd, arg, flags, NULL) != 0) {
+        if (use_dma)
+            dwmmc_idmac_stop();
         return -1;
+    }
 
-    if (dwmmc_pio_transfer((uint8_t *)buf, bytes, read) != 0)
-        return -1;
+    if (use_dma) {
+        int rc = dwmmc_idmac_wait();
+        dwmmc_idmac_stop();
+        if (rc != 0)
+            return -1;
+        if (read)
+            dwmmc_dma_cache(buf, bytes, true, false);
+    } else {
+        if (dwmmc_pio_transfer((uint8_t *)buf, bytes, read) != 0)
+            return -1;
+    }
 
     /* 多块传输要收掉 Auto CMD12；写方向还要等卡退出 R1b busy */
     if (count > 1) {
@@ -567,6 +876,25 @@ static int dwmmc_transfer(uint32_t lba, void *buf, size_t count, bool read)
             return -1;
     }
 
+    return 0;
+}
+
+static int dwmmc_transfer(uint32_t lba, void *buf, size_t count, bool read)
+{
+    uint8_t *p = (uint8_t *)buf;
+
+    if (!g_dwmmc.initialized || !buf || count == 0)
+        return -1;
+
+    while (count > 0) {
+        size_t n = (count > DWMMC_MAX_BLOCKS_PER_CMD) ? DWMMC_MAX_BLOCKS_PER_CMD : count;
+        int rc = dwmmc_transfer_chunk(lba, p, n, read);
+        if (rc != 0)
+            return rc;
+        lba += (uint32_t)n;
+        p += n * DWMMC_BLOCK_SIZE;
+        count -= n;
+    }
     return 0;
 }
 
@@ -827,6 +1155,9 @@ int dwmmc_init(void)
     if (dwmmc_reset_controller() != 0)
         return -1;
 
+    /* 初始化描述符环/DBADDR；不使能 DMA，卡识别阶段仍走 PIO/CMD6。 */
+    g_dwmmc.dma_ok = (dwmmc_idmac_init() == 0);
+
     if (dwmmc_card_init() != 0)
         return -1;
 
@@ -927,18 +1258,46 @@ static int dwmmc_probe(const device_t *dev)
 
 #ifdef DWMMC_TEST_WRITE
     {
-        static uint8_t wbuf[8 * DWMMC_BLOCK_SIZE];
-        static uint8_t rbuf[8 * DWMMC_BLOCK_SIZE];
+        /*
+           1 MiB 顺序读写基准。LBA 34..2033 在 MBR 与 p1（LBA 2048）之间，
+           不碰任何分区；只在 DWMMC_TEST_WRITE=1 的诊断构建里跑。
+        */
+        const uint32_t sectors = DWMMC_TEST_WRITE_SECTORS;
+        const uint32_t bytes = sectors * DWMMC_BLOCK_SIZE;
+        const uint32_t pages = (bytes + PAGE_SIZE - 1U) / PAGE_SIZE;
+        uint8_t *wbuf = kalloc_pages(pages);
+        uint8_t *rbuf = kalloc_pages(pages);
 
-        for (uint32_t i = 0; i < sizeof(wbuf); i++)
-            wbuf[i] = (uint8_t)(i * 7U + 3U);
-        memset(rbuf, 0, sizeof(rbuf));
+        if (!wbuf || !rbuf) {
+            KLOG_ERROR("[dwmmc] bench: no memory for %u KiB buffers\n", bytes / 1024U);
+        } else {
+            for (uint32_t i = 0; i < bytes; i++)
+                wbuf[i] = (uint8_t)(i * 7U + 3U);
+            memset(rbuf, 0, bytes);
 
-        int wrc = dwmmc_write_blocks(DWMMC_TEST_WRITE_LBA, wbuf, 8);
-        int rrc = (wrc == 0) ? dwmmc_read_blocks(DWMMC_TEST_WRITE_LBA, rbuf, 8) : -1;
-        bool ok = (wrc == 0 && rrc == 0 && memcmp(wbuf, rbuf, sizeof(wbuf)) == 0);
-        KLOG_INFO("[dwmmc] write/read test LBA %u..%u: %s (w=%d r=%d)\n", DWMMC_TEST_WRITE_LBA,
-                  DWMMC_TEST_WRITE_LBA + 7, ok ? "PASS" : "FAIL", wrc, rrc);
+            uint64_t t0 = timer_get_ns();
+            int wrc = dwmmc_write_blocks(DWMMC_TEST_WRITE_LBA, wbuf, sectors);
+            uint64_t t1 = timer_get_ns();
+
+            uint64_t t2 = timer_get_ns();
+            int rrc = dwmmc_read_blocks(DWMMC_TEST_WRITE_LBA, rbuf, sectors);
+            uint64_t t3 = timer_get_ns();
+
+            bool ok = (wrc == 0 && rrc == 0 && memcmp(wbuf, rbuf, bytes) == 0);
+            uint64_t wns = (t1 > t0) ? (t1 - t0) : 1;
+            uint64_t rns = (t3 > t2) ? (t3 - t2) : 1;
+            KLOG_INFO("[dwmmc] bench %u KiB LBA %u..%u: %s w=%d r=%d "
+                      "write=%llu ns (%llu KiB/s) read=%llu ns (%llu KiB/s)\n",
+                      bytes / 1024U, DWMMC_TEST_WRITE_LBA, DWMMC_TEST_WRITE_LBA + sectors - 1U,
+                      ok ? "PASS" : "FAIL", wrc, rrc, (unsigned long long)wns,
+                      (unsigned long long)((uint64_t)bytes * 1000000000ULL / (wns * 1024ULL)),
+                      (unsigned long long)rns,
+                      (unsigned long long)((uint64_t)bytes * 1000000000ULL / (rns * 1024ULL)));
+        }
+        if (wbuf)
+            kfree_pages(wbuf, pages);
+        if (rbuf)
+            kfree_pages(rbuf, pages);
     }
 #endif
 

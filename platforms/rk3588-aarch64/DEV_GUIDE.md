@@ -74,8 +74,10 @@ sudo tools/make_sd_card.sh --device /dev/sda --yes
 
 - 复位控制器，识别时钟用最大分频（≈100–400 kHz）；
 - CMD0/CMD8/ACMD41/CMD2/CMD3/CMD9/CMD7/ACMD6，4-bit；
-- 工作时钟 25 MHz（SD 默认速度；50 MHz/HS 需要 CMD6 + 相位校准，后续再加）；
-- PIO 轮询，FIFO 数据口在 **0x200**（不是 0x100）；
+- CMD6 切 **High Speed 50 MHz**（失败回退 25 MHz），4-bit；
+- 默认 PIO 轮询（`DWMMC_IDMAC=0`；IDMAC 实现保留为对照开关），
+  FIFO 数据口在 **0x200**（不是 0x100）；
+- 单条 CMD17/18/24/25 最多 **1 MiB**（2000 扇区），更大请求切块；
 - 多块传输后等 Auto CMD12 完成，再用 `fs/init.c` 的 MBR 解析挂 p2 到 `/`、
   p1 到 `/boot`。
 
@@ -183,12 +185,24 @@ RK3588 的 dwmmc 驱动已经在 ACMD6 之后用 **CMD6 (SWITCH_FUNC)** 把卡�
 |------|--------|-----------|
 | 文件顺序读（4 MiB dd） | 5.5 MB/s | **9.0 MB/s** |
 | 文件写（4 MiB dd） | 386 KB/s | **442 KB/s** |
-| 驱动 raw 1 MiB 写 | 5.9 MB/s | 5.9 MB/s |
-| 驱动 raw 256 KiB 写 | 5.7 MB/s | 5.7 MB/s |
-| 驱动 raw 64 KiB 写 | 4.6 MB/s | 4.6 MB/s |
+| 驱动 raw 1 MiB 写 | 5.9 MB/s | **10.4 MB/s** |
+| 驱动 raw 1 MiB 读 | — | **11.7 MB/s** |
+| 驱动 raw 256 KiB 写 | 5.7 MB/s | 5.7 MB/s（旧分块） |
+| 驱动 raw 64 KiB 写 | 4.6 MB/s | 7.4 MB/s（旧分块） |
 | 驱动 raw 4 KiB 写 | 0.76 MB/s | 0.76 MB/s |
 
-**瓶颈不在驱动的顺序吞吐**：raw 1 MiB 能到 5.9 MB/s。问题在文件系统路径：
+> 2026-12-05 更新：单条命令从 64 KiB 提到 **1 MiB** 后，raw 1 MiB 写从
+> 7.4 提升到 **10.4 MB/s**（省掉多次 CMD25 + Auto CMD12 的固定开销），
+> 读 **11.7 MB/s**。同条件 IDMAC（`DWMMC_IDMAC=1`）是写 10.1 / 读 11.4，
+> **没有更快**：瓶颈在卡和 50 MHz 4-bit 总线（理论 25 MB/s），不在 CPU
+> 搬运，所以默认保持 PIO。
+>
+> 复测：`make PLATFORM=rk3588-aarch64 BLOCK=ramblk DWMMC_TEST=1 \
+> DWMMC_TEST_WRITE=1 kernel`（默认 PIO；加 `DWMMC_IDMAC=1` 对照），
+> 串口搜 `[dwmmc] bench`。基准写 MBR 和 p1 之间的空闲 LBA 34..2033，
+> 不碰分区。
+
+**瓶颈不在驱动的顺序吞吐**：raw 1 MiB 已经到 10.4 MB/s。问题在文件系统路径：
 
 - lwext4 把 1 MiB 文件写拆成上千个 **2–4 KiB** 的 bwrite，且 LBA **不连续**
   （journal / 元数据和数据交错），每次小写都要等卡编程；
@@ -202,9 +216,14 @@ RK3588 的 dwmmc 驱动已经在 ACMD6 之后用 **CMD6 (SWITCH_FUNC)** 把卡�
 **建议**：
 1. 写密集型场景换 **A1/A2 规格的 SD 卡**——随机写差距最大，这是当前最有效
    的提升；
-2. 读已经通过 50 MHz HS 提升到 9 MB/s；后续可加 IDMAC DMA（顺序读写还能
-   再提高）；
-3. 如果以后接受掉电一致性风险，可以做 **journal-aware write-back cache**
+2. 顺序读写已经接近这张卡 @50 MHz HS 的上限（10–12 MB/s）；要再高需要
+   **1.8 V SDR104/DDR52**（硬件电压切换 + 调相），或者换更快的卡。
+   IDMAC 在 50 MHz 下没有收益，已保留为 `DWMMC_IDMAC=1` 对照；
+3. 文件/命令启动延迟的下一层不在 dwmmc：内核 ELF loader 每次 exec 都从卡
+   重读整个二进制（strip 后 busybox 1.24 MB，约 0.11 s @ 11.7 MB/s）。
+   加文件 page cache / 只读 PT_LOAD / 常驻 ELF 映像，才能把 warm exec
+   从 ~0.12 s 降到毫秒级；
+4. 如果以后接受掉电一致性风险，可以做 **journal-aware write-back cache**
    （按 LBA 合并、journal 前强制 flush），不要把普通 reorder cache 用在
    ext4 journal 上。
 
