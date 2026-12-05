@@ -57,6 +57,8 @@ u32 rtw89_assoc_ok;
 u32 rtw89_auth_status = 0xffff;
 u32 rtw89_assoc_status = 0xffff;
 u32 rtw89_assoc_aid;
+u32 rtw89_eapol_rx;
+u32 rtw89_eapol_msg1;
 u8 rtw89_rx_bssid[6];
 u8 rtw89_rx_ssid[33];
 u8 rtw89_mlme_bssid[6];
@@ -224,15 +226,58 @@ static void mlme_note_ap(const u8 *p, unsigned int len, bool probe_resp)
                   bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], ch, rsn_len);
 }
 
+/* 数据帧里的 EAPOL：802.11 头 + LLC/SNAP(0x888e) + EAPOL */
+static void mlme_rx_data(const u8 *p, unsigned int len)
+{
+    u16 fc = (u16)(p[0] | (p[1] << 8));
+    bool qos = ((fc >> 4) & 0xf) & 0x8;
+    unsigned int off = 24 + (qos ? 2 : 0);
+
+    if (len < off + 8 + 4)
+        return;
+    if (p[off] != 0xaa || p[off+1] != 0xaa || p[off+2] != 0x03)
+        return;
+    if (p[off+6] != 0x88 || p[off+7] != 0x8e)
+        return;
+
+    const u8 *e = p + off + 8;
+    unsigned int elen = len - off - 8;
+    u8 etype = e[1];
+
+    rtw89_eapol_rx++;
+    if (etype != 3 || elen < 99)
+        return;
+
+    u16 key_info = (u16)(e[5] | (e[6] << 8));
+    u64 replay = 0;
+    for (int i = 0; i < 8; i++)
+        replay = (replay << 8) | e[9 + i];
+
+    bool mic = (key_info & 0x0100) != 0;      /* MIC bit */
+    bool ack = (key_info & 0x0080) != 0;      /* ACK bit */
+    if (ack && !mic)
+        rtw89_eapol_msg1++;
+
+    if (rtw89_eapol_msg1 && rtw89_eapol_msg1 <= 1)
+        KLOG_INFO("[mlme] EAPOL msg1: key_info=0x%04x replay=%llu anonce=%02x%02x..%02x%02x\n",
+                  key_info, (unsigned long long)replay, e[17], e[18], e[45], e[46]);
+}
+
 void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
 {
     if (len < 24)
         return;
 
     u16 fc = (u16)(p[0] | (p[1] << 8));
+    u8 type = (u8)((fc >> 2) & 3);
     u8 subtype = (u8)((fc >> 4) & 0xf);
 
     rtw89_rx_frames++;
+
+    if (type == 2) {
+        mlme_rx_data(p, len);
+        return;
+    }
 
     switch (subtype) {
     case 8: /* beacon */
@@ -328,6 +373,11 @@ static int mlme_send_assoc(const struct mlme_ap *ap)
     return mlme_tx(f, (size_t)(p - f));
 }
 
+void rtw89_mlme_service(void)
+{
+    mlme_poll(20);
+}
+
 int rtw89_mlme_connect(void)
 {
     struct rtw89_dev *rtwdev = g_mlme_dev;
@@ -389,5 +439,9 @@ int rtw89_mlme_connect(void)
     }
 
     KLOG_INFO("[mlme] associated: ssid=%s aid=%u\n", ap->ssid, rtw89_assoc_aid);
+
+    /* 没有中断：关联后主动轮询 2s，等 AP 的 EAPOL msg1 */
+    for (int i = 0; i < 100; i++)
+        mlme_poll(20);
     return 0;
 }

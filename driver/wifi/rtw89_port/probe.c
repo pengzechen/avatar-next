@@ -59,6 +59,7 @@ u8 rtw89_port_efuse_valid;
 
 int rtw89_mlme_set_channel(u8 ch);
 int rtw89_mlme_connect(void);
+void rtw89_mlme_service(void);
 void rtw89_mlme_init(struct rtw89_dev *rtwdev);
 
 void rtw89_port_rx_probe(void)
@@ -77,7 +78,7 @@ void rtw89_port_rx_probe(void)
        校验后丢掉。扫描/收 beacon 先清掉它，并打开 sniffer 模式。
     */
     {
-        u32 fltr = g_rtwdev->hal.rx_fltr & ~B_AX_A_BCN_CHK_EN;
+        u32 fltr = g_rtwdev->hal.rx_fltr & ~(B_AX_A_BCN_CHK_EN | B_AX_A_UC_CAM_MATCH | B_AX_A_BC_CAM_MATCH);
         fltr |= B_AX_SNIFFER_MODE;
         g_rtwdev->hal.rx_fltr = fltr;
         rtw89_write32(g_rtwdev, R_AX_RX_FLTR_OPT, fltr);
@@ -221,6 +222,8 @@ int rtw89_port_status_dump(char *buf, size_t len)
     int cap = (int)len;
     int n = 0;
 
+    rtw89_mlme_service();
+
     n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc,
                    rtw89_port_chip_id, rtw89_port_cv, rtw89_port_efuse_valid);
     n += rt_printf(buf + n, cap - n, "start: rc=%d wpa_selftest=%u\n", g_start_rc, rtw89_wpa_ok);
@@ -231,8 +234,9 @@ int rtw89_port_status_dump(char *buf, size_t len)
         extern u8 rtw89_rx_bssid[6];
         extern u8 rtw89_rx_ssid[33];
         extern u32 rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid;
-        extern u32 rtw89_wpa_ok;
+        extern u32 rtw89_wpa_ok, rtw89_eapol_rx, rtw89_eapol_msg1;
         extern u8 rtw89_mlme_bssid[6], rtw89_mlme_ssid[33];
+        n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u\n", rtw89_eapol_rx, rtw89_eapol_msg1);
         n += rt_printf(buf + n, cap - n, "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
                        rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid, rtw89_mlme_bssid[0],
                        rtw89_mlme_bssid[1], rtw89_mlme_bssid[2], rtw89_mlme_bssid[3],
