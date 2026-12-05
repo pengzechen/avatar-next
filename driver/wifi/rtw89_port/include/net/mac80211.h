@@ -12,6 +12,29 @@
 #define IEEE80211_MAX_AMPDU_BUF_EHT 0x100
 #define IEEE80211_MAX_QUEUES 16
 #define IEEE80211_MAX_DATA_LEN 2304
+#define IEEE80211_CHAN_NO_IR BIT(0)
+#define IEEE80211_CHAN_RADAR BIT(1)
+#define IEEE80211_CHAN_NO_HT40MINUS BIT(2)
+#define IEEE80211_CHAN_NO_HT40PLUS BIT(3)
+#define IEEE80211_CHAN_DISABLED BIT(4)
+#define IEEE80211_CHAN_PASSIVE_SCAN BIT(5)
+#define IEEE80211_CHAN_NO_OFDM BIT(6)
+#define IEEE80211_CHAN_NO_80MHZ BIT(7)
+#define IEEE80211_CHAN_NO_160MHZ BIT(8)
+
+#define NL80211_SCAN_FLAG_RANDOM_ADDR BIT(0)
+#define NL80211_SCAN_FLAG_RANDOM_SN BIT(1)
+
+#define IEEE80211_VHT_CAP_RXLDPC BIT(0)
+#define IEEE80211_VHT_CAP_RXSTBC_MASK GENMASK(1, 0)
+#define IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_MASK GENMASK(2, 0)
+#define IEEE80211_HE_PHY_CAP1_LDPC_CODING_IN_PAYLOAD BIT(0)
+#define IEEE80211_HE_PHY_CAP2_STBC_RX_UNDER_80MHZ BIT(0)
+#define IEEE80211_HE_PHY_CAP5_BEAMFORMEE_NUM_SND_DIM_UNDER_80MHZ_MASK GENMASK(2, 0)
+
+#define WLAN_EID_EXT_CAPABILITY 127
+#define WLAN_EXT_CAPA10_OBSS_NARROW_BW_RU_TOLERANCE_SUPPORT BIT(0)
+
 #define IEEE80211_HE_PHY_CAP6_PPE_THRESHOLD_PRESENT BIT(2)
 #define IEEE80211_HE_PHY_CAP9_NOMINAL_PKT_PADDING_MASK GENMASK(2, 1)
 #define IEEE80211_PPE_THRES_RU_INDEX_BITMASK_MASK GENMASK(6, 0)
@@ -121,6 +144,7 @@ struct rate_info {
 struct ieee80211_channel {
     int center_freq;
     u16 hw_value;
+    u8 band;
     u32 flags;
     int max_antenna_gain;
     int max_power;
@@ -170,6 +194,7 @@ struct ieee80211_p2p_noa_desc {
 
 struct ieee80211_p2p_noa_attr {
     u8 index;
+    u16 oppps_ctwindow;
     struct ieee80211_p2p_noa_desc desc[2];
 };
 
@@ -233,14 +258,30 @@ struct ieee80211_bss_conf {
     u16 beacon_int;
     u16 assoc_capability;
     struct ieee80211_p2p_noa_attr p2p_noa_attr;
+    struct cfg80211_chan_def chandef;
+    struct {
+        u8 membership;
+        u8 position;
+    } mu_group;
     struct {
         u8 color;
         bool disabled;
     } he_bss_color;
 };
 
+struct cfg80211_bss_ies {
+    const u8 *data;
+    size_t len;
+};
+
+struct element {
+    u8 id;
+    u8 datalen;
+    u8 data[];
+};
+
 struct cfg80211_bss {
-    const u8 *ies;
+    struct cfg80211_bss_ies *ies;
     size_t ies_len;
     struct ieee80211_channel *channel;
     u16 capability;
@@ -346,8 +387,15 @@ struct ieee80211_sta {
     u8 drv_priv[];
 };
 
+struct wiphy {
+    int dummy;
+    u32 rts_threshold;
+    u32 frag_threshold;
+};
+
 struct ieee80211_hw {
     struct device *dev;
+    struct wiphy *wiphy;
     struct ieee80211_ops *ops;
     void *priv;
     struct ieee80211_conf conf;
@@ -359,6 +407,8 @@ struct ieee80211_hw {
 
 struct ieee80211_ops {
     int dummy;
+    void (*hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+                    struct ieee80211_scan_request *req);
 };
 
 struct ieee80211_scan_ies {
@@ -368,13 +418,34 @@ struct ieee80211_scan_ies {
     size_t common_ie_len;
 };
 
+struct cfg80211_ssid {
+    u8 ssid_len;
+    u8 ssid[IEEE80211_MAX_SSID_LEN];
+};
+
 struct cfg80211_scan_request {
     u32 n_ssids;
     u32 n_channels;
     u32 flags;
+    bool duration_mandatory;
+    u32 duration;
+    const u8 *mac_addr;
+    const u8 *mac_addr_mask;
     struct ieee80211_channel **channels;
+    struct cfg80211_ssid *ssids;
     const u8 *ie;
     size_t ie_len;
+};
+
+struct cfg80211_scan_info {
+    bool aborted;
+    u64 scan_start_tsf;
+    u8 tsf_bssid[ETH_ALEN];
+};
+
+struct ieee80211_scan_request {
+    struct cfg80211_scan_request req;
+    struct ieee80211_scan_ies *ies;
 };
 
 struct ieee80211_radiotap_he {

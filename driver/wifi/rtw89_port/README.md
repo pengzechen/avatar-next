@@ -67,12 +67,21 @@ rtw89_port/
 用 `tools/rtw89_syntax.sh` 检查（内核工具链 + 本目录 include）：
 
 ```
-efuse.c      OK
-pci.c        OK
-rtw8852b.c   OK
-fw.c         23 error(s)   # cfg80211 scan_request / channel flags / p2p noa
-mac.c        19 error(s)   # HE/VHT capability bits、bss_conf.chandef/mu_group
+efuse.c      OK        pci.c        OK        fw.c         OK
+mac.c        OK        rtw8852b.c   OK
 ```
+
+上游 19 个 `.c` 的完整情况：
+
+| 文件 | error | 说明 |
+|---|---|---|
+| debug/efuse/fw/mac/pci/ps/rtw8852b/rtw8852b_rfk*/table*/ser | 0 | 头文件/寄存器/固件/MAC 主体已可解析 |
+| coex.c / rtw8852be.c | 1 | 常量/入口宏，M1c 处理 |
+| chan.c | 5 | mac80211 信道上下文 |
+| cam.c | 13 | mac80211 key/cipher 常量 |
+| regd.c / sar.c | 14 | 法规/功率相关，可先裁剪 |
+| phy.c | 44 | RF/BB，M2 再补 |
+| core.c | 275 | vif/sta/tx/rx，M3 再补；FWDL 不需要 |
 
 `core.h`、`mac.h`、`pci.h`、`fw.h` 这些公共头已经能解析，说明
 `struct rtw89_dev` / `struct ieee80211_*` 的占位类型基本够用。剩下的
