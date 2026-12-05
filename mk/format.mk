@@ -15,7 +15,7 @@ FORMAT_DIRS  := boot driver fs include kernel lib net platforms apps tests
 FORMAT_EXCLUDES := tests/ltp/src tests/.artifacts apps/rknn-aarch64/include \
                    apps/dropbear-2024.86 \
                    fs/ext4/lwext4/src fs/ext4/lwext4/include fs/fat/fatfs/source \
-                   net/lwip include/rbtree.h
+                   net/lwip include/rbtree.h driver/wifi/rtw89
 FORMAT_PRUNE    := $(foreach d,$(FORMAT_EXCLUDES),-path '$(d)' -prune -o)
 FORMAT_SRCS     := $(shell find $(FORMAT_DIRS) $(FORMAT_PRUNE) \
     \( -name '*.c' -o -name '*.h' \) -print 2>/dev/null)

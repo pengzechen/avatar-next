@@ -168,6 +168,16 @@ uint64_t vm_init(void)
     set_block_entry(&kernel_pt1[1], 0x40000000ULL, PTE_NORMAL_MEMORY); /* RAM Bank1 0x40000000-0x7FFFFFFF */
     set_block_entry(&kernel_pt1[2], 0x80000000ULL, PTE_NORMAL_MEMORY); /* RAM Bank2 0x80000000-0xBFFFFFFF */
     set_block_entry(&kernel_pt1[3], 0xC0000000ULL, PTE_DEVICE_MEMORY); /* MMIO      0xC0000000-0xFFFFFFFF */
+
+    /*
+       PCIe DBI/ATU 窗口：RK3588 把 5 个控制器的 DBI 放在 0xa_40000000
+       （41 GiB，不是 0xa4000000 的 2.6 GiB），不在 0-4 GiB 恒等映射里。
+       单独开 1 GiB 设备块：
+         VA 0xffff000a_40000000 -> PA 0xa_40000000
+       pcie2x1l0 的 DBI = 0xa_40800000，ATU = DBI + 0x300000（unrolled）。
+       见 docs/wifi/RTL8852BE.md 的 M0b。
+    */
+    set_block_entry(&kernel_pt1[41], 0xa40000000ULL, PTE_DEVICE_MEMORY);
 #else
     set_block_entry(&kernel_pt1[0], 0x00000000ULL, PTE_DEVICE_MEMORY); /* 设备内存(0x00000000 - 0x3fffffff) */
     set_block_entry(&kernel_pt1[1], 0x40000000ULL, PTE_NORMAL_MEMORY); /* 普通内存(0x40000000 - 0x7fffffff) */
@@ -184,6 +194,7 @@ uint64_t vm_init(void)
     set_block_entry(&boot_pt1[1], 0x40000000ULL, PTE_NORMAL_MEMORY); /* RAM Bank1 0x40000000-0x7FFFFFFF */
     set_block_entry(&boot_pt1[2], 0x80000000ULL, PTE_NORMAL_MEMORY); /* RAM Bank2 0x80000000-0xBFFFFFFF */
     set_block_entry(&boot_pt1[3], 0xC0000000ULL, PTE_DEVICE_MEMORY); /* MMIO      0xC0000000-0xFFFFFFFF */
+    set_block_entry(&boot_pt1[41], 0xa40000000ULL, PTE_DEVICE_MEMORY); /* PCIe DBI/ATU 0xa_40000000 */
 #else
     set_block_entry(&boot_pt1[0], 0x00000000ULL, PTE_DEVICE_MEMORY); /* 设备内存(0x00000000 - 0x3fffffff) */
     set_block_entry(&boot_pt1[1], 0x40000000ULL, PTE_NORMAL_MEMORY); /* 普通内存(0x40000000 - 0x7fffffff) */

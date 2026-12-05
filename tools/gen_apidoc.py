@@ -94,6 +94,7 @@ EXCLUDE_PREFIXES = (
     "fs/ext4/lwext4/",
     "fs/fat/fatfs/",
     "include/rbtree.h",  # 通用 BSD RB 宏头，保持上游风格
+    "driver/wifi/rtw89/",  # 上游 rtw89 硬件层（BSD-3），内部 API 不生成文档
 )
 
 SOURCE_EXTS = (".c", ".h")

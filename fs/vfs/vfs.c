@@ -8,6 +8,7 @@
    fs/vfs/vfs.c - small VFS dispatch layer
 */
 
+#include "fs/fs_read.h"
 #include "fs/vfs.h"
 #include "vfs_internal.h"
 #include "fs/pseudofs.h"
@@ -1460,4 +1461,29 @@ int vfs_readlink(const char *path, char *buf, size_t bufsz)
     if (!mnt || !mnt->ops || !mnt->ops->readlink)
         return -VFS_ENOENT;
     return mnt->ops->readlink(mnt, path, buf, bufsz);
+}
+
+/* 见 include/fs/fs_read.h：给驱动用的轻量文件头读取接口 */
+int fs_read_file_head(const char *path, void *buf, size_t cap, uint64_t *out_size)
+{
+    vfs_file_t *f = NULL;
+    int rc;
+
+    if (!path || !buf || cap == 0)
+        return -1;
+
+    rc = vfs_open(path, O_RDONLY, 0, &f);
+    if (rc != 0)
+        return rc;
+
+    if (out_size) {
+        struct kernel_stat st;
+        *out_size = 0;
+        if (vfs_stat_file(f, &st) == 0 && st.st_size > 0)
+            *out_size = (uint64_t)st.st_size;
+    }
+
+    rc = vfs_read(f, buf, cap);
+    vfs_close(f);
+    return rc;
 }

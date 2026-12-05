@@ -20,6 +20,7 @@ include driver/irq/drivers.mk
 include driver/time/drivers.mk
 include driver/storage/drivers.mk
 include driver/net/drivers.mk
+include driver/wifi/drivers.mk
 include driver/dma/drivers.mk
 include driver/ion/drivers.mk
 include driver/npu/drivers.mk

@@ -272,3 +272,26 @@ tools/build_dropbear.sh x86_64
   `192.168.7.0/24`。
 - 三架构同时 `run-net` 时用不同 `NET_SSH_PORT`（默认已错开）；如果手动覆盖
   `QEMU_NET_FLAGS`，端口提示不会打印，需要自己加 hostfwd。
+
+## 附：WiFi（RTL8852BE）
+
+板载 M.2 E-key 的 RTL8852BE 走 `pcie2x1l0`（`pcie@fe170000`），
+与有线网卡（`pcie2x1l1` / RTL8125）是两条独立链路。当前只实现了
+**M0 可见性探测**：不下载固件，只打印 PCI ID、BAR0 和 LTSSM 状态。
+
+```bash
+make PLATFORM=rk3588-aarch64 LOG=info SMP=8 kernel -j8     # 默认编入探测
+make PLATFORM=rk3588-aarch64 WIFI=none kernel -j8          # 关掉
+```
+
+预期串口输出：
+
+```
+[rtl8852be] visible: 10ec:b852 bus=0x20 bar2=0xf2200000 link=L0 msix=0 msi=1
+```
+
+完整路线（固件下载 / RF 校准 / WPA2 / lwIP 接入）、工作量与风险见
+[`docs/wifi/RTL8852BE.md`](wifi/RTL8852BE.md)。
+
+注意：WiFi 还没有注册 lwIP netif，`net_init()` 仍然只用有线 `av0`；
+M5 之前不要指望 `ifconfig wl0` 之类的东西。

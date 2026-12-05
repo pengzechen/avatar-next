@@ -27,6 +27,7 @@
 #include "driver/ion.h"     /* ion_present */
 #include "driver/tpu.h"     /* tpu_present */
 #include "driver/npu.h"     /* npu_present */
+#include "driver/wifi.h"    /* /proc/wifi（weak：没编 WiFi 时返回空） */
 #include "task/cpu.h"
 #include "arg.h" /* va_list（/proc/cpuinfo 的 per-CPU 格式化） */ /* g_cpus / g_num_cpus / AVATAR_MAX_CPUS(/proc/uptime 的 idle 列) */
 #include "rt/rt_latency.h"                                        /* /proc/rtstat：R0 延迟统计 */
@@ -47,6 +48,33 @@ static uint8_t lfsr_byte(void)
 }
 
 /* ── 内容生成器 ───────────────────────────────────────────────── */
+
+/*
+   /proc/wifi — WiFi 驱动的状态快照。
+
+   串口在 1.5 Mbaud 下会丢字符，启动日志里的 [rtl8852be] 行经常被截断；
+   这个文件让 `cat /proc/wifi` 通过 SSH 拿到完整结果，不需要重编/重抓串口。
+   没编 WiFi 驱动时 weak 版本返回 0，文件为空。
+*/
+__attribute__((weak)) int wifi_status_dump(char *buf, size_t len)
+{
+    (void)buf;
+    (void)len;
+    return 0;
+}
+
+static int wifi_read(int nid, uint64_t off, void *buf, size_t len)
+{
+    static char tmp[512];
+    int total;
+
+    (void)nid;
+    total = wifi_status_dump(tmp, sizeof(tmp));
+    if (total < 0)
+        total = 0;
+    return pfs_copy_out(off, buf, len, tmp, (size_t)total);
+}
+
 
 /* /dev/null */
 static int null_read(int nid, uint64_t off, void *buf, size_t len)
@@ -555,6 +583,7 @@ static const pseudo_node_t g_nodes[] = {
     /* 当前任务的调用栈。同上, 常开。 */
     { "/proc/backtrace", PSEUDO_REG, MODE_REG, 0, backtrace_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/meminfo", PSEUDO_REG, MODE_REG, 0, meminfo_read, NULL, NULL, NULL, NULL, NULL, NULL },
+    { "/proc/wifi", PSEUDO_REG, MODE_REG, 0, wifi_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/cpuinfo", PSEUDO_REG, MODE_REG, 0, cpuinfo_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/set_ai_thread", PSEUDO_REG, MODE_REG, 0, NULL, set_ai_thread_write, NULL, NULL, NULL, NULL, NULL },
     { "/proc/sys/kernel/pid_max", PSEUDO_REG, MODE_REG, 0, pid_max_read, NULL, NULL, NULL, NULL, NULL, NULL },

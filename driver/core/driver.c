@@ -45,6 +45,12 @@ static const drv_phase_t g_required_phase[DRV_CLASS_COUNT] = {
     [DRV_IRQ] = DRV_PHASE_IRQ,
     [DRV_TIME] = DRV_PHASE_TIME,
     [DRV_STORAGE] = DRV_PHASE_STORAGE,
+    /*
+       WiFi 是可选设备：DRV_PHASE_COUNT 表示"任何阶段都不强制"。
+       不能沿用未指定项的默认值 0（== DRV_PHASE_EARLY），否则只声明了
+       wifi 设备、但这次构建没编 WiFi 驱动时，会在 EARLY 阶段误 panic。
+    */
+    [DRV_WIFI] = DRV_PHASE_COUNT,
 };
 
 static const driver_t *driver_of_class(drv_class_t cls)

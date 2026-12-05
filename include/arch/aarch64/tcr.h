@@ -61,9 +61,18 @@
    dirty cache line 中(U-Boot 开启了 D-cache), Walker
    读到全 0 → Level-0 translation fault。
 */
+/*
+   IPS (Intermediate Physical Address Size)：之前没设 (=0, 32-bit/4 GiB)。
+   页表 walk 的输出物理地址超过 4 GiB 时会直接报 level-1 translation
+   fault —— RK3588 的 PCIe DBI 窗口在 0xa_40000000（41 GiB），
+   M0b 访问它时踩到的就是这条（DFSC=0x1, FAR=0xffff000a40800000）。
+   RK3588 的 Cortex-A76/A55 支持 40-bit PA，这里设成 2 (40-bit)。
+*/
+#define TCR_IPS_40BIT 2
+
 #define TCR_EL1 \
     (TCR_T0SZ(64 - 48) | TCR_T1SZ(64 - 48) | TCR_TG0(0) | TCR_TG1(2) | TCR_IRGN0(1) | TCR_ORGN0(1) | TCR_SH0(3) | \
-     TCR_IRGN1(1) | TCR_ORGN1(1) | TCR_SH1(3))
+     TCR_IRGN1(1) | TCR_ORGN1(1) | TCR_SH1(3) | TCR_IPS(TCR_IPS_40BIT))
 
 /* el2 的设置可能不同 */
 #define TCR_EL2 (TCR_T0SZ(64 - 48) | TCR_TG0(0) | TCR_IRGN0(1) | TCR_ORGN0(1) | TCR_SH0(3))

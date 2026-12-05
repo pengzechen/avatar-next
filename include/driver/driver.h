@@ -33,6 +33,7 @@ typedef enum {
     DRV_ION,        /* service：ION，无设备 */
     DRV_NPU,        /* NPU */
     DRV_TPU,        /* TPU */
+    DRV_WIFI,       /* WiFi（PCIe/SDIO 无线网卡；独立于 DRV_NET 的单网卡绑定） */
     DRV_CLASS_COUNT
 } drv_class_t;
 

@@ -150,6 +150,13 @@ def parse_platform_conf(path):
     conf['DEV_ETH_BASE'] = _find_num(eth, 'base', '0')
     conf['DEV_ETH_IRQ']  = _find_num(eth, 'irq', '0')
 
+    # wifi 块（可选；driver 为空/none 时不生成设备表项）
+    wifi = _extract_block(text, 'wifi')
+    conf['DEV_WIFI_TYPE']     = _find_str(wifi, 'driver')
+    conf['DEV_WIFI_CFG_BASE'] = _find_num(wifi, 'cfg_base', '0')
+    conf['DEV_WIFI_APB_BASE'] = _find_num(wifi, 'apb_base', '0')
+    conf['DEV_WIFI_BUS']      = _find_num(wifi, 'bus', '0')
+
     # tpu 块
     tpu = _extract_block(text, 'tpu')
     conf['DEV_TPU_TYPE'] = _find_str(tpu, 'driver')
@@ -267,6 +274,10 @@ def write_platform_mk(conf, path):
         f"DEV_ETH_TYPE        := {conf.get('DEV_ETH_TYPE', '')}\n",
         f"DEV_ETH_BASE        := {conf.get('DEV_ETH_BASE', '0')}\n",
         f"DEV_ETH_IRQ         := {conf.get('DEV_ETH_IRQ', '0')}\n",
+        f"DEV_WIFI_TYPE       := {conf.get('DEV_WIFI_TYPE', '')}\n",
+        f"DEV_WIFI_CFG_BASE   := {conf.get('DEV_WIFI_CFG_BASE', '0')}\n",
+        f"DEV_WIFI_APB_BASE   := {conf.get('DEV_WIFI_APB_BASE', '0')}\n",
+        f"DEV_WIFI_BUS        := {conf.get('DEV_WIFI_BUS', '0')}\n",
         f"DEV_TPU_TYPE        := {conf.get('DEV_TPU_TYPE', '')}\n",
         f"DEV_NPU_TYPE        := {conf.get('DEV_NPU_TYPE', '')}\n",
     ])
@@ -325,6 +336,7 @@ def write_platform_static_c(conf, build_dir):
         '#include "driver/time.h"\n',
         '#include "driver/block.h"\n',
         '#include "driver/net.h"\n',
+        '#include "driver/wifi.h"\n',
         '#include "driver/npu.h"\n',
         '#include "driver/tpu.h"\n\n',
         'const platform_kv_t g_platform_static_kv[] = {\n',
@@ -450,6 +462,17 @@ def write_platform_static_c(conf, build_dir):
             '};\n',
         ]
         devices.append('    { "eth0", DRV_NET, &g_net_cfg },\n')
+
+    wifi_type = conf.get('DEV_WIFI_TYPE', '')
+    if wifi_type and wifi_type != 'none':
+        lines += [
+            'static const wifi_cfg_t g_wifi_cfg = {\n',
+            f'    .cfg_base = (uintptr_t)({conf.get("DEV_WIFI_CFG_BASE", "0")}),\n',
+            f'    .apb_base = (uintptr_t)({conf.get("DEV_WIFI_APB_BASE", "0")}),\n',
+            f'    .bus = (uint32_t)({conf.get("DEV_WIFI_BUS", "0")}),\n',
+            '};\n',
+        ]
+        devices.append('    { "wifi0", DRV_WIFI, &g_wifi_cfg },\n')
 
     if npu_type == 'rknpu':
         lines += [

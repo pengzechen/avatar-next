@@ -1,0 +1,63 @@
+# rtw89_port — rtw89 硬件层的 Linux 兼容层（设计稿）
+
+`../rtw89/` 是上游源码（BSD-3-Clause，未修改）。这里放**所有**为了让它
+在 Avatar OS 上编译/运行而写的东西：类型、锁、workqueue、skb、PCI、DMA、
+固件加载，以及自研的 802.11 MLME / WPA2。**不要**改 `../rtw89/` 里的文件；
+需要适配就在本目录用宏/包装函数/替换实现。
+
+---
+
+## 1. 目录规划
+
+```
+rtw89_port/
+├── include/
+│   ├── linux/            # 只放 rtw89 真正 include 的那几个头
+│   │   ├── pci.h  module.h  workqueue.h  firmware.h  iopoll.h
+│   │   ├── vmalloc.h  udp.h  ip.h  bitfield.h  average.h  devcoredump.h
+│   ├── net/mac80211.h    # 最小 shim：只保留我们继续使用的类型/函数
+│   └── osdep.h           # kmalloc/vmalloc/kref/completion/... 的聚合
+├── osal.c                # 内存、时间、锁、workqueue、timer、kthread
+├── skb.c                 # 最小 sk_buff + skb_queue
+├── pci_bus.c             # config 读写、BAR 映射、DMA 一致性内存
+├── fwloader.c            # request_firmware 等价物（.incbin / rootfs）
+├── mlme/                 # 自研 scan / auth / assoc
+└── wpa/                  # 自研 WPA2-PSK 4-way + CCMP key 安装
+```
+
+## 2. 依赖面（对收编子集的实测统计）
+
+| API 面 | 出现次数 | 主要文件 | 处理方式 |
+|---|---|---|---|
+| `ieee80211_*` | 393 | core.c (155), fw/mac/phy | `net/mac80211.h` 最小 shim + 用自研 MLME 替换 |
+| `skb_*` / `sk_buff` | 244 | fw.c (239) | 最小 skb 实现（head/data/tail/end/len/next + queue） |
+| `pci_*` | 770 | pci.c | `linux/pci.h` shim，落到 `pci_bus.c` |
+| `dma_*` | 343 | pci.c, fw.c | 恒等 DMA 区 + cache clean/invalidate |
+| `debugfs` | 178 | core.c, mac.c, phy.c | 空实现（`debugfs_create_*` 返回 NULL） |
+| `read_poll_timeout` | 58 | mac.c, pci.c | 用 `timer_delay_us` 的轮询循环实现 |
+| `work_struct` / `delayed_work` | 69 | core.c, phy.c | 全局 work 队列，在 net-poll 里 drain |
+| `completion` | 29 | fw.c, pci.c | 最小 completion（task_block/wake） |
+| `mutex` / `spin_lock` | 162 | 全树 | 映射到 Avatar 的 mutex/spinlock |
+| `module_param` / `MODULE_*` | 24 | pci.c | 空宏；参数改成编译期常量 |
+
+> 统计命令（在 `../rtw89/` 下）：
+> `grep -rho 'ieee80211_' --include=*.c --include=*.h . | wc -l` 等。
+
+## 3. 先编哪三个文件
+
+1. `pci.c` —— 依赖最少，跑通就能验证 PCI/DMA/中断 shim；
+2. `fw.c` —— skb + completion + firmware 加载，是 M1 的核心；
+3. `efuse.c` + `rtw8852b.c` —— chip info，纯寄存器/表。
+
+`core.c`、`mac.c`、`phy.c` 放后面：它们把 mac80211 当门面，等
+`net/mac80211.h` shim 稳定后再接。
+
+## 4. 约束
+
+- 编译顺序/宏定义由 `driver/wifi/drivers.mk` 管；不要改 `../rtw89/`。
+- 每个 shim 函数上写清楚语义差异（尤其是 `spin_lock_bh`、`GFP_ATOMIC`、
+  `dma_alloc_coherent` 的 cache 属性）。
+- 任何"先返回 0"的桩必须在 `docs/wifi/RTL8852BE.md` 的风险清单里登记，
+  避免以后把它当成已实现。
+- 上游文件里的 `rtw89_info/rtw89_warn` 走 `dev_*`；shim 里映射到
+  `KLOG_DRIVER/KLOG_WARN`，不要直接 printk。
