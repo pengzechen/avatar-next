@@ -128,3 +128,27 @@ chanctx、key flags 后：
 > ⚠️ 改 `include/` 下的任何 shim 头之后要 `make clean`：本项目不跟踪
 > 头文件依赖（见根 Makefile 末尾），`struct rtw89_dev` 的布局变了但
 > `rt.o` 不重编的话，运行期会出现"寄存器地址对、结构体字段错"的幽灵 bug。
+
+## 链接状态（2026-12-06，M1c-3）
+
+16 个上游 `.c` 已经真正编进内核并链接成功（289 个 `rtw89_*` 符号），
+kernel 从 782 KB 长到 1.36 MB；真机启动正常，`/proc/wifi` 的
+`port: smoke=1 iso=0x51dcfee1 cfg1=0x0c491d3d` 与之前一致。
+
+运行期实现（`linux_rt.c`）：
+
+| 类别 | 实现 |
+|---|---|
+| PCI | config dword/byte 读写（0xf2000000 窗口）、iomap（BAR2）、enable/master/regions、pcie cap 桩 |
+| DMA | 恒等区 0xED000000（4 MiB）bump 分配、map/unmap、cache clean/invalidate |
+| skb | alloc/dev_alloc/kfree、put/push/pull/reserve/put_data、copy、queue |
+| firmware | `request_firmware_nowait` 同步读 `/lib/firmware`、partial-into-buf、release |
+| 边角 | ktime/random/napi/bh/completion/seq_file |
+
+`stubs.c` 里是 scan/tx/rx/MLME 路径的 mac80211/cfg80211 占位（FWDL 不走），
+以及没编进来的 regd/sar 占位。
+
+**下一步**：实现一个最小 `ieee80211_alloc_hw`（真实分配 hw+priv），
+用 `rtw89_pci_probe` 走 `rtw89_core_init → chip_info_setup → pci_basic_cfg
+→ mac_partial_init → FWDL`；或者绕开 probe，自己填 `rtw89_dev` 后直接调
+`rtw89_mac_partial_init()`。

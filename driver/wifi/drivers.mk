@@ -11,6 +11,14 @@ ifeq ($(WIFI),rtl8852be)
     ifeq ($(ARCH),aarch64)
         DRIVER_SRCS_CFLAGS += driver/wifi/rtl8852be.c
         DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/rt.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/linux_rt.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/stubs.c
+
+        # rtw89 8852B 硬件层（BSD-3）。regd/sar 暂不编（法规/功率特性）。
+        # 上游目录里的文件保持原样，兼容层在 driver/wifi/rtw89_port/。
+        RTW89_SRCS := cam chan coex core debug efuse fw mac pci phy ps ser \
+                      rtw8852b rtw8852b_rfk rtw8852b_rfk_table rtw8852b_table
+        DRIVER_SRCS_CFLAGS += $(addprefix driver/wifi/rtw89/,$(addsuffix .c,$(RTW89_SRCS)))
         CFLAGS             += -DDRIVER_WIFI_RTL8852BE=1
         CFLAGS             += -DDRIVER_WIFI_RTW89_PORT=1
         CFLAGS             += -Idriver/wifi/rtw89_port/include -Idriver/wifi/rtw89

@@ -24,4 +24,10 @@
 */
 int fs_read_file_head(const char *path, void *buf, size_t cap, uint64_t *out_size);
 
+/*
+   从 path 的 offset 处读最多 len 字节到 buf。
+   返回实际读到的字节数（>=0），失败返回负值。
+*/
+int fs_read_file_range(const char *path, uint64_t offset, void *buf, size_t len);
+
 #endif /* FS_FS_READ_H */

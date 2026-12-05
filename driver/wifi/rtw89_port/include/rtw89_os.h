@@ -322,6 +322,7 @@ void os_vfree(const void *ptr);
 #define pr_debug(fmt, ...) KLOG_DRIVER(fmt, ##__VA_ARGS__)
 #define WARN_ON(c) ({ int __c = !!(c); if (__c) KLOG_WARN("WARN_ON(%s)\n", #c); __c; })
 #define WARN_ON_ONCE(c) WARN_ON(c)
+#define WARN_ONCE(c, fmt, ...) WARN_ON(c)
 #define BUG_ON(c) do { if (c) { KLOG_ERROR("BUG_ON(%s)\n", #c); } } while (0)
 #define WARN(c, fmt, ...) WARN_ON(c)
 #define might_sleep() do { } while (0)
@@ -394,6 +395,8 @@ struct napi_struct {
 struct pci_dev {
     struct device dev;
     struct pci_bus *bus;
+    uintptr_t cfg_base; /* 内核里指向 config 窗口的 VA，由 port 层设置 */
+    uintptr_t bar[6];   /* BAR 的 CPU VA（由 port 层设置） */
     unsigned int irq;
     u16 vendor;
     u16 device;
@@ -662,6 +665,128 @@ static inline bool ieee80211_has_tods(u16 fc)
 static inline bool ieee80211_has_fromds(u16 fc)
 {
     return (fc & 0x0200U) != 0;
+}
+
+
+/* ── Linux 内联助手（必须有定义，否则上游会生成外部引用）────── */
+#ifndef abs
+#define abs(x) ((x) < 0 ? -(x) : (x))
+#endif
+#ifndef clamp
+#define clamp(v, lo, hi) ((v) < (lo) ? (lo) : ((v) > (hi) ? (hi) : (v)))
+#endif
+#ifndef min
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#endif
+#define DMA_BIT_MASK(n) ((n) == 64 ? ~0ULL : ((1ULL << (n)) - 1))
+#define DIV_ROUND_DOWN_ULL(a, b) ((a) / (b))
+#define BUILD_BUG_ON(c) ((void)0)
+#define READ_ONCE(x) (*(volatile __typeof__(x) *)&(x))
+#define WRITE_ONCE(x, v) (*(volatile __typeof__(x) *)&(x) = (v))
+
+static inline int __ffs(unsigned long x) { return __builtin_ctzl(x); }
+static inline int __fls(unsigned long x) { return 63 - __builtin_clzl(x); }
+static inline unsigned int hweight8(u8 x) { return (unsigned)__builtin_popcount(x); }
+static inline unsigned int hweight16(u16 x) { return (unsigned)__builtin_popcount(x); }
+static inline unsigned int hweight32(u32 x) { return (unsigned)__builtin_popcount(x); }
+static inline int ilog2(u64 x) { return 63 - __builtin_clzll(x); }
+
+static inline s32 sign_extend32(u32 value, u8 index)
+{
+    u8 shift = 31 - index;
+    return (s32)(value << shift) >> shift;
+}
+
+static inline void atomic_set(atomic_t *v, int i) { v->counter = i; }
+static inline int atomic_cmpxchg(atomic_t *v, int old, int newv)
+{
+    int oldval = v->counter;
+    if (oldval == old)
+        v->counter = newv;
+    return oldval;
+}
+
+static inline unsigned int bitmap_weight(const unsigned long *src, unsigned int nbits)
+{
+    unsigned int w = 0;
+    for (unsigned int i = 0; i < nbits; i++)
+        w += (src[i / 64] >> (i % 64)) & 1U;
+    return w;
+}
+
+static inline unsigned long find_first_zero_bit(const unsigned long *addr, unsigned long size)
+{
+    for (unsigned long i = 0; i < size; i++)
+        if (!test_bit((int)i, addr))
+            return i;
+    return size;
+}
+
+static inline int test_and_set_bit(int nr, volatile unsigned long *addr)
+{
+    int old = test_bit(nr, addr);
+    set_bit(nr, addr);
+    return old;
+}
+
+static inline int test_and_clear_bit(int nr, volatile unsigned long *addr)
+{
+    int old = test_bit(nr, addr);
+    clear_bit(nr, addr);
+    return old;
+}
+
+#define round_jiffies_relative(j) (j)
+
+static inline void ether_addr_copy(u8 *dst, const u8 *src) { memcpy(dst, src, ETH_ALEN); }
+static inline bool ether_addr_equal(const u8 *a, const u8 *b) { return memcmp(a, b, ETH_ALEN) == 0; }
+static inline bool is_broadcast_ether_addr(const u8 *a)
+{
+    for (int i = 0; i < ETH_ALEN; i++)
+        if (a[i] != 0xff)
+            return false;
+    return true;
+}
+static inline bool is_multicast_ether_addr(const u8 *a) { return (a[0] & 1) != 0; }
+
+static inline __le16 le16p_replace_bits(__le16 *p, u16 v, u16 mask)
+{
+    u16 val = (u16)*p;
+    val = (u16)((val & ~mask) | FIELD_PREP(mask, v));
+    *p = (__le16)val;
+    return *p;
+}
+static inline __le32 le32_encode_bits(u32 v, u32 mask)
+{
+    return (__le32)((v << __builtin_ctzll(mask)) & mask);
+}
+static inline u32 u32_get_bits(u32 v, u32 mask) { return (v & mask) >> __builtin_ctzll(mask); }
+static inline u32 u32_encode_bits(u32 v, u32 mask) { return (v << __builtin_ctzll(mask)) & mask; }
+static inline void u32p_replace_bits(u32 *p, u32 v, u32 mask)
+{
+    *p = (*p & ~mask) | FIELD_PREP(mask, v);
+}
+static inline u32 u32_replace_bits(u32 v, u32 val, u32 mask)
+{
+    return (v & ~mask) | FIELD_PREP(mask, val);
+}
+static inline u8 u8p_replace_bits(u8 *p, u8 v, u8 mask)
+{
+    *p = (u8)((*p & ~mask) | FIELD_PREP(mask, v));
+    return *p;
+}
+static inline u16 u16_replace_bits(u16 v, u16 val, u16 mask)
+{
+    return (u16)((v & ~mask) | FIELD_PREP(mask, val));
+}
+static inline u64 u64_encode_bits(u64 v, u64 mask)
+{
+    return (v << __builtin_ctzll(mask)) & mask;
+}
+static inline u32 le64_get_bits(__le64 v, u32 mask)
+{
+    return (u32)(((u64)v & mask) >> __builtin_ctzll(mask));
 }
 
 #endif /* RTW89_OS_H */

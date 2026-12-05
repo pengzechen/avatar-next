@@ -215,9 +215,15 @@ M2/M3 再补）；cam/regd/sar/chan 为 key/法规/信道，按需补
 port: smoke=1 iso=0x51dcfee1 cfg1=0x0c491d3d
 ```
 
-**下一步**：把 `pci.c` 的 TX/RX BD 环、`mac.c` 的 power-on/DMAC pre-init、
-`fw.c` 的 H2C/FWDL 接进来，按链接错误补齐 PCI config/DMA/skb/workqueue
-的运行期函数，然后等 `B_AX_FWDL_PATH_RDY` / `FWDL_OK`。
+**M1c-3 已链接进内核**：16 个上游 `.c`（core/pci/mac/fw/phy/efuse/
+tables）与 `rtw89_port/linux_rt.c`、`stubs.c` 一起链进内核，289 个
+`rtw89_*` 符号；镜像 782 KB → 1.36 MB，真机启动和 `/proc/wifi` 都正常。
+运行期已实现：PCI config/BAR2、DMA 恒等区 0xED000000、skb、固件读取、
+ktime/random/napi/bh。
+
+**下一步**：最小 `ieee80211_alloc_hw` + `rtw89_pci_probe`（或手填
+`rtw89_dev` 直接调 `rtw89_mac_partial_init`）→ power-on → HCI 环 →
+FWDL，等 `B_AX_FWDL_PATH_RDY` / `FWDL_OK`。
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；
 - M1b：写 `driver/wifi/rtw89_port/` 的 Linux 兼容层，先让 `pci.c` +

@@ -409,6 +409,11 @@ struct ieee80211_tx_control {
     u32 flags;
 };
 
+#define IEEE80211_SKB_RXCB(skb) ((struct ieee80211_rx_status *)((skb)->cb))
+#define SET_IEEE80211_DEV(hw, d) ((hw)->dev = (d))
+#define SET_IEEE80211_PERM_ADDR(hw, a) do { } while (0)
+#define wiphy_ext_feature_set(w, f) do { } while (0)
+
 #define IEEE80211_SKB_CB(skb) ((struct ieee80211_tx_info *)((skb)->cb))
 
 struct ieee80211_tx_info {

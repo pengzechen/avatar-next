@@ -1487,3 +1487,21 @@ int fs_read_file_head(const char *path, void *buf, size_t cap, uint64_t *out_siz
     vfs_close(f);
     return rc;
 }
+
+/* 见 include/fs/fs_read.h：按偏移读一段（固件分段下载用） */
+int fs_read_file_range(const char *path, uint64_t offset, void *buf, size_t len)
+{
+    vfs_file_t *f = NULL;
+    int rc;
+
+    if (!path || !buf || len == 0)
+        return -1;
+
+    rc = vfs_open(path, O_RDONLY, 0, &f);
+    if (rc != 0)
+        return rc;
+
+    rc = vfs_pread(f, buf, len, (int64_t)offset);
+    vfs_close(f);
+    return rc;
+}

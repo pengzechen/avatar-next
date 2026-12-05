@@ -1,0 +1,426 @@
+/*
+   SPDX-License-Identifier: MIT
+
+   Copyright (c) 2026 Avatar OS project
+*/
+
+/*
+   linux_rt.c — rtw89 运行期需要的 Linux 内核服务（第一版）
+
+   实现的是 FWDL 真正会走到的路径：
+     - PCI config 读写（走 M0 验证过的 0xf2000000 窗口）
+     - DMA 一致性内存（恒等映射区 0xED000000）+ map/unmap + cache 维护
+     - skb 分配/操作/队列
+     - request_firmware（同步版，从 /lib/firmware 读）
+     - ktime / random / napi / bh 这些边角
+*/
+
+#include "rtw89_os.h"
+
+#include "mmio.h"
+#include "mm/mm_vm.h"
+#include "cache.h"
+#include "driver/time.h"
+#include "fs/fs_read.h"
+
+#undef kmalloc
+#undef kzalloc
+#undef kfree
+#undef vmalloc
+#undef vfree
+#include "mm/kmalloc.h"
+
+#include <stdarg.h>
+
+extern int my_vsnprintf(char *buf, int size, const char *fmt, va_list va);
+
+static int rt_printf(char *buf, int size, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = my_vsnprintf(buf, size, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+/* ── ktime / random ───────────────────────────────────────────── */
+s64 ktime_get_ns(void)
+{
+    return (s64)timer_get_ns();
+}
+
+static u32 g_rand_state = 0x12345678U;
+
+u32 get_random_u32(void)
+{
+    g_rand_state = g_rand_state * 1664525U + 1013904223U;
+    return g_rand_state;
+}
+
+void get_random_mask_addr(u8 *addr, const u8 *mask)
+{
+    for (int i = 0; i < ETH_ALEN; i++)
+        addr[i] = get_random_u32() & mask[i];
+}
+
+/* ── PCI config / BAR ─────────────────────────────────────────── */
+int pci_read_config_dword(struct pci_dev *pdev, int where, u32 *val)
+{
+    if (!pdev || !pdev->cfg_base)
+        return -ENODEV;
+    *val = read32((const volatile void *)(pdev->cfg_base + (where & ~3)));
+    return 0;
+}
+
+int pci_read_config_byte(struct pci_dev *pdev, int where, u8 *val)
+{
+    u32 v;
+
+    if (!pdev || !pdev->cfg_base)
+        return -ENODEV;
+    v = read32((const volatile void *)(pdev->cfg_base + (where & ~3)));
+    *val = (u8)(v >> ((where & 3) * 8));
+    return 0;
+}
+
+int pci_write_config_byte(struct pci_dev *pdev, int where, u8 val)
+{
+    if (!pdev || !pdev->cfg_base)
+        return -ENODEV;
+    write8(val, (volatile void *)(pdev->cfg_base + where));
+    return 0;
+}
+
+int pci_write_config_dword(struct pci_dev *pdev, int where, u32 val)
+{
+    if (!pdev || !pdev->cfg_base)
+        return -ENODEV;
+    write32(val, (volatile void *)(pdev->cfg_base + (where & ~3)));
+    return 0;
+}
+
+int pci_enable_device(struct pci_dev *pdev) { (void)pdev; return 0; }
+void pci_disable_device(struct pci_dev *pdev) { (void)pdev; }
+void pci_set_master(struct pci_dev *pdev) { (void)pdev; }
+void pci_clear_master(struct pci_dev *pdev) { (void)pdev; }
+int pci_request_regions(struct pci_dev *pdev, const char *name) { (void)pdev; (void)name; return 0; }
+void pci_release_regions(struct pci_dev *pdev) { (void)pdev; }
+
+void *pci_iomap(struct pci_dev *pdev, int bar, unsigned long maxlen)
+{
+    (void)maxlen;
+    if (!pdev || bar < 0 || bar >= 6)
+        return NULL;
+    return (void *)pdev->bar[bar];
+}
+
+void pci_iounmap(struct pci_dev *pdev, void *addr) { (void)pdev; (void)addr; }
+
+int pcie_capability_read_word(struct pci_dev *pdev, int pos, u16 *val)
+{
+    (void)pdev;
+    (void)pos;
+    if (val)
+        *val = 0;
+    return 0;
+}
+
+int pci_find_ext_capability(struct pci_dev *pdev, int cap)
+{
+    (void)pdev;
+    (void)cap;
+    return 0;
+}
+
+int dma_set_mask(struct device *dev, u64 mask) { (void)dev; (void)mask; return 0; }
+int dma_set_coherent_mask(struct device *dev, u64 mask) { (void)dev; (void)mask; return 0; }
+
+/* ── DMA ──────────────────────────────────────────────────────── */
+#define RTW_DMA_PA 0xED000000UL
+#define RTW_DMA_SZ 0x00400000UL
+
+static u32 g_dma_off;
+
+void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *handle, gfp_t gfp)
+{
+    (void)dev;
+    (void)gfp;
+
+    size = ALIGN_UP(size, 64);
+    if (size == 0 || g_dma_off + size > RTW_DMA_SZ)
+        return NULL;
+
+    uint64_t pa = RTW_DMA_PA + g_dma_off;
+    g_dma_off += (u32)size;
+
+    void *va = phys_to_virt(pa);
+    memset(va, 0, size);
+    if (handle)
+        *handle = (dma_addr_t)pa;
+    return va;
+}
+
+void dma_free_coherent(struct device *dev, size_t size, void *cpu_addr, dma_addr_t dma_handle)
+{
+    (void)dev;
+    (void)size;
+    (void)cpu_addr;
+    (void)dma_handle;
+}
+
+dma_addr_t dma_map_single(struct device *dev, void *ptr, size_t size, enum dma_data_direction dir)
+{
+    (void)dev;
+    if (dir != DMA_FROM_DEVICE)
+        clean_dcache_range(ptr, size);
+    return (dma_addr_t)virt_to_phys(ptr);
+}
+
+void dma_unmap_single(struct device *dev, dma_addr_t addr, size_t size, enum dma_data_direction dir)
+{
+    (void)dev;
+    (void)addr;
+    if (dir == DMA_FROM_DEVICE)
+        invalidate_dcache_range(phys_to_virt(addr), size);
+}
+
+void dma_sync_single_for_cpu(struct device *dev, dma_addr_t addr, size_t size, enum dma_data_direction dir)
+{
+    (void)dev;
+    (void)dir;
+    invalidate_dcache_range(phys_to_virt(addr), size);
+}
+
+void dma_sync_single_for_device(struct device *dev, dma_addr_t addr, size_t size, enum dma_data_direction dir)
+{
+    (void)dev;
+    (void)dir;
+    clean_dcache_range(phys_to_virt(addr), size);
+}
+
+int dma_mapping_error(struct device *dev, dma_addr_t addr) { (void)dev; (void)addr; return 0; }
+
+/* ── skb ──────────────────────────────────────────────────────── */
+struct sk_buff *alloc_skb(unsigned int size, gfp_t gfp)
+{
+    (void)gfp;
+    struct sk_buff *skb = os_kzalloc(sizeof(*skb) + size);
+    if (!skb)
+        return NULL;
+    skb->head = (u8 *)(skb + 1);
+    skb->data = skb->head;
+    skb->tail = skb->head;
+    skb->end = skb->head + size;
+    skb->len = 0;
+    return skb;
+}
+
+struct sk_buff *dev_alloc_skb(unsigned int size)
+{
+    struct sk_buff *skb = alloc_skb(size + 64, 0);
+    if (skb)
+        skb_reserve(skb, 64);
+    return skb;
+}
+
+void kfree_skb(struct sk_buff *skb)
+{
+    if (skb)
+        os_kfree(skb);
+}
+
+u8 *skb_put(struct sk_buff *skb, unsigned int len)
+{
+    u8 *p = skb->tail;
+    skb->tail += len;
+    skb->len += len;
+    return p;
+}
+
+u8 *skb_push(struct sk_buff *skb, unsigned int len)
+{
+    skb->data -= len;
+    skb->len += len;
+    return skb->data;
+}
+
+u8 *skb_pull(struct sk_buff *skb, unsigned int len)
+{
+    skb->data += len;
+    skb->len -= len;
+    return skb->data;
+}
+
+void skb_reserve(struct sk_buff *skb, int len)
+{
+    skb->data += len;
+    skb->tail += len;
+}
+
+void skb_put_data(struct sk_buff *skb, const void *data, unsigned int len)
+{
+    u8 *p = skb_put(skb, len);
+    memcpy(p, data, len);
+}
+
+unsigned int skb_headroom(const struct sk_buff *skb) { return (unsigned int)(skb->data - skb->head); }
+unsigned int skb_tailroom(const struct sk_buff *skb) { return (unsigned int)(skb->end - skb->tail); }
+
+struct sk_buff *skb_copy(const struct sk_buff *skb, gfp_t gfp)
+{
+    struct sk_buff *n = alloc_skb((unsigned int)(skb->end - skb->head), gfp);
+    if (!n)
+        return NULL;
+    memcpy(n->head, skb->head, (size_t)(skb->tail - skb->head));
+    n->data = n->head + (skb->data - skb->head);
+    n->tail = n->head + (skb->tail - skb->head);
+    n->len = skb->len;
+    return n;
+}
+
+void skb_queue_head_init(struct sk_buff_head *list)
+{
+    list->next = (struct sk_buff *)list;
+    list->prev = (struct sk_buff *)list;
+    list->qlen = 0;
+    spinlock_init(&list->lock);
+}
+
+void skb_queue_tail(struct sk_buff_head *list, struct sk_buff *skb)
+{
+    skb->next = (struct sk_buff *)list;
+    skb->prev = list->prev;
+    list->prev->next = skb;
+    list->prev = skb;
+    list->qlen++;
+}
+
+struct sk_buff *skb_dequeue(struct sk_buff_head *list)
+{
+    struct sk_buff *skb = list->next;
+    if (skb == (struct sk_buff *)list)
+        return NULL;
+    skb_unlink(skb, list);
+    return skb;
+}
+
+void skb_unlink(struct sk_buff *skb, struct sk_buff_head *list)
+{
+    skb->prev->next = skb->next;
+    skb->next->prev = skb->prev;
+    skb->next = skb->prev = NULL;
+    if (list->qlen)
+        list->qlen--;
+}
+
+/* ── firmware ─────────────────────────────────────────────────── */
+struct module;
+
+static int rt_fw_read(const char *name, void *buf, size_t len, uint64_t off)
+{
+    char path[160];
+
+    rt_printf(path, sizeof(path), "/lib/firmware/%s", name);
+    return fs_read_file_range(path, off, buf, len);
+}
+
+static uint64_t rt_fw_size(const char *name)
+{
+    char path[160];
+    u8 tmp;
+    uint64_t size = 0;
+
+    rt_printf(path, sizeof(path), "/lib/firmware/%s", name);
+    (void)fs_read_file_head(path, &tmp, 1, &size);
+    return size;
+}
+
+int request_firmware_nowait(struct module *module, bool uevent, const char *name, struct device *dev,
+                            gfp_t gfp, void *context,
+                            void (*cont)(const struct firmware *fw, void *context))
+{
+    (void)module;
+    (void)uevent;
+    (void)dev;
+    (void)gfp;
+
+    uint64_t size = rt_fw_size(name);
+    if (size == 0)
+        return -ENOENT;
+
+    struct firmware *fw = os_kzalloc(sizeof(*fw));
+    if (!fw)
+        return -ENOMEM;
+
+    u8 *data = os_kmalloc((size_t)size);
+    if (!data) {
+        os_kfree(fw);
+        return -ENOMEM;
+    }
+
+    int n = rt_fw_read(name, data, (size_t)size, 0);
+    if (n <= 0) {
+        os_kfree(data);
+        os_kfree(fw);
+        return -EIO;
+    }
+
+    fw->size = (size_t)n;
+    fw->data = data;
+    cont(fw, context);
+    return 0;
+}
+
+int request_partial_firmware_into_buf(const struct firmware **fw, const char *name, struct device *dev,
+                                      void *buf, size_t size, size_t offset)
+{
+    (void)fw;
+    (void)dev;
+
+    int n = rt_fw_read(name, buf, size, offset);
+    return n < 0 ? n : 0;
+}
+
+void release_firmware(const struct firmware *fw)
+{
+    if (!fw)
+        return;
+    if (fw->data)
+        os_kfree((void *)fw->data);
+    os_kfree((void *)fw);
+}
+
+/* ── 边角 ─────────────────────────────────────────────────────── */
+void local_bh_disable(void) { }
+void local_bh_enable(void) { }
+int napi_complete_done(struct napi_struct *n, int work) { (void)n; (void)work; return 1; }
+void napi_synchronize(const struct napi_struct *n) { (void)n; }
+void synchronize_irq(unsigned int irq) { (void)irq; }
+void complete_all(struct completion *x) { if (x) x->done = 1; }
+unsigned long wait_for_completion_timeout(struct completion *x, unsigned long timeout)
+{
+    (void)x;
+    (void)timeout;
+    return 1;
+}
+bool cancel_delayed_work(struct delayed_work *dwork) { (void)dwork; return false; }
+void *vzalloc(unsigned long size) { return os_kzalloc((size_t)size); }
+int init_dummy_netdev(struct net_device *dev) { (void)dev; return 0; }
+void dev_coredumpv(void *dev, void *skb, unsigned long len, unsigned int gfp)
+{
+    (void)dev; (void)skb; (void)len; (void)gfp;
+}
+
+int seq_printf(struct seq_file *m, const char *fmt, ...)
+{
+    (void)m; (void)fmt;
+    return 0;
+}
+
+int seq_puts(struct seq_file *m, const char *s)
+{
+    (void)m; (void)s;
+    return 0;
+}
