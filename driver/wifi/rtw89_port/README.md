@@ -111,3 +111,16 @@ stage: M0 (firmware not downloaded)
 
 下一步：把 `pci.c` 的 TX/RX BD 环、`mac.c` 的 power-on/DMAC pre-init、
 `fw.c` 的 H2C/FWDL 接进来；PCI/DMA/skb 运行期函数按链接错误逐个补。
+
+### core.c（进行中）
+
+`core.c` 的 error 数从 **275 → 140**：已补 `wiphy/hw/tx_info/rx_status/
+sta/vht_cap/ht_cap/sband_iftype_data`、`cfg80211_tid_cfg/config`、
+`ieee80211_trigger`、`udphdr`、cipher suite、`IEEE80211_SKB_CB()` 等。
+剩下的主要是 mac80211 常量（`IEEE80211_FCTL_*`、QOS control、rate_info
+HE-GI、radiotap HE data1/data2、EID、`ETH_P_*`/`IPPROTO_*`）和
+`struct ieee80211_mgmt`。
+
+> ⚠️ 改 `include/` 下的任何 shim 头之后要 `make clean`：本项目不跟踪
+> 头文件依赖（见根 Makefile 末尾），`struct rtw89_dev` 的布局变了但
+> `rt.o` 不重编的话，运行期会出现"寄存器地址对、结构体字段错"的幽灵 bug。

@@ -12,6 +12,75 @@
 #define IEEE80211_MAX_AMPDU_BUF_EHT 0x100
 #define IEEE80211_MAX_QUEUES 16
 #define IEEE80211_MAX_DATA_LEN 2304
+#define IEEE80211_HT_CTL_LEN 4
+#define IEEE80211_HW_SUPPORTS_PS BIT(0)
+#define IEEE80211_HW_SUPPORTS_DYNAMIC_PS BIT(1)
+#define IEEE80211_HW_SUPPORTS_MULTI_BSSID BIT(2)
+#define IEEE80211_HW_SUPPORTS_AMSDU_IN_AMPDU BIT(3)
+#define IEEE80211_HW_SUPPORT_FAST_XMIT BIT(4)
+#define IEEE80211_HW_TX_AMSDU BIT(5)
+#define IEEE80211_HW_WANT_MONITOR_VIF BIT(6)
+#define IEEE80211_HW_AMPDU_AGGREGATION BIT(7)
+#define IEEE80211_QOS_CTL_TAG1D_MASK GENMASK(7, 5)
+#define IEEE80211_HT_MPDU_DENSITY_NONE 0
+#define IEEE80211_VHT_CAP_MAX_MPDU_LENGTH_11454 BIT(2)
+#define IEEE80211_TRIGGER_TYPE_MASK GENMASK(3, 0)
+
+#define RX_ENC_LEGACY 0
+#define RX_ENC_HT 1
+#define RX_ENC_VHT 2
+#define RX_ENC_HE 3
+#define RX_ENC_EHT 4
+#define IEEE80211_CONF_IDLE BIT(2)
+
+#define WLAN_CIPHER_SUITE_WEP40 0x000FAC01
+#define WLAN_CIPHER_SUITE_TKIP 0x000FAC02
+#define WLAN_CIPHER_SUITE_CCMP 0x000FAC04
+#define WLAN_CIPHER_SUITE_WEP104 0x000FAC05
+#define WLAN_CIPHER_SUITE_GCMP 0x000FAC08
+#define WLAN_CIPHER_SUITE_GCMP_256 0x000FAC09
+#define WLAN_CIPHER_SUITE_CCMP_256 0x000FAC0A
+
+#define WIPHY_FLAG_AP_UAPSD BIT(0)
+#define WIPHY_FLAG_SUPPORTS_TDLS BIT(1)
+#define WIPHY_FLAG_TDLS_EXTERNAL_SETUP BIT(2)
+
+enum nl80211_tid_config_attr {
+    NL80211_TID_CONFIG_ATTR_UNSPEC,
+    NL80211_TID_CONFIG_ATTR_POLICY,
+    NL80211_TID_CONFIG_ATTR_AMPDU_CTRL,
+    NL80211_TID_CONFIG_ATTR_AMSDU_CTRL,
+    NL80211_TID_CONFIG_ATTR_NOACK,
+    NL80211_TID_CONFIG_ATTR_RETRY_SHORT,
+    NL80211_TID_CONFIG_ATTR_RETRY_LONG,
+    NL80211_TID_CONFIG_ATTR_MAX,
+};
+
+enum nl80211_tid_config {
+    NL80211_TID_CONFIG_DISABLE = 0,
+    NL80211_TID_CONFIG_ENABLE,
+};
+
+struct ieee80211_trigger {
+    u8 ta[ETH_ALEN];
+    u64 common_info;
+    u8 variable[];
+};
+
+struct cfg80211_tid_cfg {
+    u8 tids;
+    u32 mask;
+    u8 ampdu;
+    u8 amsdu;
+    u16 noack;
+    u8 retry_short;
+    u8 retry_long;
+};
+
+struct cfg80211_tid_config {
+    u8 n_tid_conf;
+    struct cfg80211_tid_cfg tid_conf[];
+};
 #define IEEE80211_CHAN_NO_IR BIT(0)
 #define IEEE80211_CHAN_RADAR BIT(1)
 #define IEEE80211_CHAN_NO_HT40MINUS BIT(2)
@@ -165,11 +234,20 @@ struct ieee80211_sta_ht_cap {
     bool ht_supported;
     u8 ampdu_factor;
     u8 ampdu_density;
+    struct {
+        u8 rx_mask[10];
+    } mcs;
 };
 
 struct ieee80211_sta_vht_cap {
     bool vht_supported;
     u32 cap;
+    struct {
+        u16 rx_mcs_map;
+        u16 tx_mcs_map;
+        u16 rx_highest;
+        u16 tx_highest;
+    } vht_mcs;
 };
 
 struct ieee80211_he_cap_elem {
@@ -214,7 +292,9 @@ struct ieee80211_conf {
 #define IEEE80211_CONF_PS BIT(1)
 
 struct ieee80211_sband_iftype_data {
-    u8 data[64];
+    u16 types_mask;
+    struct ieee80211_sta_he_cap he_cap;
+    u8 he_6ghz_capa[2];
 };
 
 struct ieee80211_supported_band {
@@ -259,6 +339,7 @@ struct ieee80211_bss_conf {
     u16 assoc_capability;
     struct ieee80211_p2p_noa_attr p2p_noa_attr;
     struct cfg80211_chan_def chandef;
+    u32 basic_rates;
     struct {
         u8 membership;
         u8 position;
@@ -292,18 +373,24 @@ struct ieee80211_txq {
     u8 tid;
     u16 ac;
     void *sta;
+    void *vif;
     u8 drv_priv[];
 };
 
 struct ieee80211_tx_control {
     struct ieee80211_sta *sta;
+    void *vif;
+    void *hw_key;
 };
+
+#define IEEE80211_SKB_CB(skb) ((struct ieee80211_tx_info *)((skb)->cb))
 
 struct ieee80211_tx_info {
     u32 flags;
     u8 band;
     u8 hw_queue;
     u8 ac;
+    struct ieee80211_tx_control control;
     struct {
         struct ieee80211_tx_control control;
         void *status_driver_data[2];
@@ -322,6 +409,12 @@ struct ieee80211_tx_info {
 
 struct ieee80211_rx_status {
     u64 mactime;
+    u8 rate_idx;
+    u8 encoding;
+    u8 bw;
+    u8 nss;
+    u8 he_gi;
+    u8 enc_flags;
     u32 device_timestamp;
     u32 flag;
     u32 freq;
@@ -362,6 +455,7 @@ struct ieee80211_vif {
     struct {
         bool assoc;
         bool authorizing;
+        u16 aid;
     } cfg;
     u8 drv_priv[];
 };
@@ -383,14 +477,30 @@ struct ieee80211_sta {
     struct ieee80211_sta_ht_cap ht_cap;
     struct ieee80211_sta_vht_cap vht_cap;
     struct ieee80211_sta_he_cap he_cap;
+    struct ieee80211_txq *txq[IEEE80211_NUM_TIDS];
+    u8 max_amsdu_subframes;
     struct ieee80211_link_sta deflink;
     u8 drv_priv[];
 };
 
 struct wiphy {
     int dummy;
+    u32 features;
+    u32 interface_modes;
+    u32 max_scan_ssids;
+    u32 max_scan_ie_len;
+    u32 available_antennas_tx;
+    u32 available_antennas_rx;
+    void *sar_capa;
+    void *reg_notifier;
     u32 rts_threshold;
     u32 frag_threshold;
+    u32 flags;
+    struct ieee80211_supported_band *bands[NUM_NL80211_BANDS];
+    struct {
+        u32 vif;
+        u32 peer;
+    } tid_config_support;
 };
 
 struct ieee80211_hw {
@@ -403,12 +513,15 @@ struct ieee80211_hw {
     struct ieee80211_supported_band *bands[NUM_NL80211_BANDS];
     u32 flags;
     u8 max_rate_tries;
+    u8 queues;
 };
 
 struct ieee80211_ops {
     int dummy;
     void (*hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
                     struct ieee80211_scan_request *req);
+    void (*unassign_vif_chanctx)(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+                                 void *ctx);
 };
 
 struct ieee80211_scan_ies {

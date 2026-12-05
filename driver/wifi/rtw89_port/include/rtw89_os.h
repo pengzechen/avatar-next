@@ -378,6 +378,7 @@ struct net_device {
 
 struct napi_struct {
     int dummy;
+    unsigned long state;
 };
 
 struct pci_dev {
@@ -462,6 +463,7 @@ struct workqueue_struct {
 struct sk_buff {
     struct sk_buff *next, *prev;
     u8 cb[48];
+    u16 protocol;
     unsigned char *head, *data, *tail, *end;
     unsigned int len;
     unsigned int data_len;
@@ -559,6 +561,13 @@ struct completion {
 #define rtnl_unlock() do { } while (0)
 
 /* ── 以太网/802.11 基础常量（mac80211.h 里还会补结构体）──────────── */
+
+struct udphdr {
+    u16 source;
+    u16 dest;
+    u16 len;
+    u16 check;
+} PACKED;
 
 struct ieee80211_hdr {
     u16 frame_control;
