@@ -249,6 +249,68 @@ stage: M3 (associated)
 
 **下一步**：WPA2-PSK 4-way（PBKDF2/PTK、EAPOL-Key msg2/msg4、装 CCMP
 key），然后 lwIP netdev + DHCP。
+
+**M4 已达成（2026-12-06）**：WPA2-PSK 4-way + CCMP 双向数据。
+
+真机串口（yeteng-AAA1，AID=2）：
+
+```
+[mlme] msg1: key_info=0x008a replay=1 -> msg2 tx=0
+[mlme] GTK KDE: idx=1 len=16
+[mlme] install PTK key idx=0 len=16 -> 0 hw_idx=0
+[mlme] install GTK key idx=1 len=16 -> 0 hw_idx=2
+[mlme] msg3: key_info=0x13ca replay=2 -> msg4 tx=0
+[mlme] 4-way: state=4 msg1=1 msg2_tx=1 msg3_rx=1 mic_ok=1 mic_bad=0 msg4_tx=1
+[mlme] encrypted ARP probe tx -> 0 (sec_cam=0 keyid=0)
+[mlme] ARP: op=2 sha=ac:00:33:aa:96:33 spa=192.168.100.1 tpa=192.168.100.50
+[mlme] encrypted DHCP discover tx -> 0 xid=0x7485a9ad
+[mlme] IPv4: 192.168.1.1 -> 255.255.255.255 proto=17 len=302
+[mlme] UDP: 67 -> 68 len=282
+[mlme] DHCP: xid=0x7485a9ad
+stage: M4 (4-way done, CCMP data ok)
+```
+
+结论：**加密 ARP 拿到了网关 192.168.100.1 的回复，DHCP Discover
+拿到了 192.168.1.1 的 Offer**（192.168.100.1 是 AP 上的另一台设备/
+代理 ARP；AP 的 LAN 实际是 192.168.1.0/24）。两条回复都是加密单播/
+加密广播，RX 侧都正确解出了 LLC/ARP/IPv4，说明：
+① PTK/GTK 已经装进硬件 sec CAM；
+② TX 方向 CCMP 加密被 AP 接受并转发；
+③ RX 方向硬件解密（PTK 单播 + GTK 组播）正常。
+
+### M4 的四个关键坑（都只在真机上现形）
+
+1. **地址 CAM / MAC port 没配 → 硬件不 ACK 单播管理帧**。
+   绕过 mac80211 后只做了 MAC/BB/RF 初始化；`addr_cam` 里没有 SMA，
+   MAC 不替我们 ACK auth/assoc response，AP 只能反复重传（串口里
+   auth/assoc response 各 7~8 次），也不会启动 4-way。
+   修法：构造最小 `struct ieee80211_vif` + `struct rtw89_vif`
+   （mac_id/addr/bssid/port=0/net_type），调用
+   `rtw89_mac_add_vif()` → `rtw89_mac_vif_init()`（port cfg +
+   `rtw89_fw_h2c_cam` 写地址 CAM）；关联后再 `port_update` + join/cam
+   H2C 切到 INFRA/AID。修完后 auth/assoc response 各只收 1 次。
+2. **EAPOL-Key 的 key_info 是大端**，一开始按小端读，msg1 的
+   0x008a 被读成 0x8a00，ACK/MIC 位全错，msg1 一直计 0。
+3. **RX 路径带 4 字节 FCS**（QoS Null 是 26+4=30 字节）。EAPOL MIC
+   必须按 EAPOL 自己的 length 字段截断，不能把 FCS 算进去，否则
+   msg3 MIC 一定 mismatch。
+4. **8852B 的 `hw_sec_hdr=false`**，`rtw89_cam_sec_key_add()` 会给
+   key 置 `IEEE80211_KEY_FLAG_GENERATE_IV`：主机必须自己把 8 字节
+   CCMP 头（含 PN）插到 802.11 头和 LLC 之间，硬件只负责加密。
+   不插 CCMP 头就发加密帧，AP 会静默丢弃。PN 对每个 PTK 单调递增。
+
+**下一步（M5）**：把 WiFi 接到 lwIP，拿到 IP、ping 通网关，最终
+`wget` 下载。当前 `net/netdev.c` 是单网卡（`g_default_netdev`），
+`net/net.c` 只 `netif_add` 了一个 `g_lwip_netif`，需要：
+1. `netdev.c` 改成设备表/按名字查找，`netdev_send/recv` 增加 dev 参数
+   （或给 WiFi 一个独立的 send/recv 入口）；
+2. `net.c` 加第二个 lwIP netif：`linkoutput` → `mlme_tx_ccmp()`，
+   `netif->input` ← WiFi RX 里剥掉 802.11 头/LLC/SNAP 后的以太网帧；
+3. DHCP client（lwIP 自带，当前 `LWIP_DHCP 0`）或先用静态
+   192.168.1.x（AP LAN 是 192.168.1.0/24，网关 192.168.1.1）；
+4. 路由默认网卡选择：有线优先，WiFi 作为 backup 或按 metric；
+5. 验收：`ping 192.168.1.1`，再 `wget http://...`。
+
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；
 - M1b：写 `driver/wifi/rtw89_port/` 的 Linux 兼容层，先让 `pci.c` +

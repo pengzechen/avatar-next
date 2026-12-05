@@ -267,3 +267,52 @@ stage: M3 (associated)
 
 **下一步（M4）**：WPA2-PSK 4-way——用 assoc 时拿到的 RSN IE 做
 PBKDF2/PTK，收 EAPOL-Key，发 msg2/msg4，最后装 CCMP key。
+
+## M4 达成：WPA2-PSK 4-way + CCMP 双向通信（2026-12-06）
+
+真机 `cat /proc/wifi`：
+
+```
+wpa: state=4 msg2_tx=1 msg3_rx=1 msg4_tx=1 mic_ok=1 mic_bad=0
+data: to_me=4 protected=2 llc_ok=11 llc_bad=0
+stage: M4 (4-way done, CCMP data ok)
+```
+
+串口证据（yeteng-AAA1）：
+
+```
+[mlme] msg1: key_info=0x008a replay=1 -> msg2 tx=0
+[mlme] GTK KDE: idx=1 len=16
+[mlme] install PTK key idx=0 len=16 -> 0 hw_idx=0
+[mlme] install GTK key idx=1 len=16 -> 0 hw_idx=2
+[mlme] msg3: key_info=0x13ca replay=2 -> msg4 tx=0
+[mlme] 4-way: state=4 msg1=1 msg2_tx=1 msg3_rx=1 mic_ok=1 mic_bad=0 msg4_tx=1
+[mlme] encrypted ARP probe tx -> 0 (sec_cam=0 keyid=0)
+[mlme] ARP: op=2 sha=ac:00:33:aa:96:33 spa=192.168.100.1 tpa=192.168.100.50
+[mlme] encrypted DHCP discover tx -> 0 xid=0x7485a9ad
+[mlme] IPv4: 192.168.1.1 -> 255.255.255.255 proto=17 len=302
+[mlme] UDP: 67 -> 68 len=282
+[mlme] DHCP: xid=0x7485a9ad
+```
+
+加密 ARP 得到回复、DHCP Discover 收到 192.168.1.1 的 Offer，证明
+PTK/GTK 已经装进硬件 sec CAM，TX 加密被 AP 接受，RX 单播/组播
+解密都正常。
+
+实现文件：
+
+| 文件 | 内容 |
+|---|---|
+| `mlme.c` | 最小 vif + `rtw89_mac_add_vif`、port/CAM H2C、4-way 状态机、msg2/msg4、CCMP TX、ARP/DHCP 自检 |
+| `wpa.c` | PBKDF2 / HMAC-SHA1 / PTK（按 hostap `sha1_prf` 的 label+0x00+data+counter 构造）、AES-128、RFC3394 unwrap |
+| `wpa.h` | WPA 密码学接口 |
+| `include/net/mac80211.h` | `ieee80211_key_conf.cipher` 改成 u32（u8 永远匹配不上 `WLAN_CIPHER_SUITE_CCMP`） |
+| `include/rtw89_os.h` | `find_next_zero_bit` / `skb_put_zero` / `atomic64_*` shim |
+
+四个真机坑：① 地址 CAM/MAC port 没配 → 不 ACK 单播管理帧，
+`rtw89_mac_add_vif()` 修好；② EAPOL key_info 是大端；③ RX 带 4 字节
+FCS，EAPOL MIC 必须按 EAPOL length 截断；④ 8852B `hw_sec_hdr=false`，
+主机要自己插 8 字节 CCMP 头（含单调递增 PN）。
+
+**下一步（M5）**：WiFi 接 lwIP（第二个 netif + DHCP + ping）；详见
+`docs/wifi/RTL8852BE.md` 的 M4/M5 小节。

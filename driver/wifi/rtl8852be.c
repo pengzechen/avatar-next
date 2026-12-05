@@ -650,9 +650,11 @@ int wifi_status_dump(char *buf, size_t len)
         extern bool rtw89_port_started(void);
         extern uint32_t rtw89_rx_beacons;
         extern uint32_t rtw89_assoc_ok;
+        extern uint32_t rtw89_wpa_state;
         n += rtw89_port_status_dump(buf + n, (size_t)(cap - n));
         n += wifi_printf(buf + n, cap - n, "stage: %s\n",
-                         rtw89_assoc_ok ? "M3 (associated)"
+                         rtw89_wpa_state >= 4 ? "M4 (4-way done, CCMP data ok)"
+                         : rtw89_assoc_ok ? "M3 (associated)"
                          : rtw89_rx_beacons ? "M2b (beacon rx)"
                          : rtw89_port_started() ? "M2 (MAC/BB/RF up)"
                          : rtw89_port_ok() ? "M1 (fw downloaded, efuse read)"

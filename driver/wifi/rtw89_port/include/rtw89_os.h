@@ -71,6 +71,21 @@ typedef struct {
     int64_t counter;
 } atomic64_t;
 
+static inline int64_t atomic64_read(const atomic64_t *v)
+{
+    return v->counter;
+}
+
+static inline void atomic64_set(atomic64_t *v, int64_t i)
+{
+    v->counter = i;
+}
+
+static inline int64_t atomic64_inc_return(atomic64_t *v)
+{
+    return ++v->counter;
+}
+
 #ifndef ETH_ALEN
 #define ETH_ALEN 6
 #endif
@@ -515,6 +530,14 @@ void kfree_skb(struct sk_buff *skb);
 #define dev_kfree_skb(s) kfree_skb(s)
 #define consume_skb(s) kfree_skb(s)
 unsigned char *skb_put(struct sk_buff *skb, unsigned int len);
+static inline unsigned char *skb_put_zero(struct sk_buff *skb, unsigned int len)
+{
+    unsigned char *p = skb_put(skb, len);
+
+    if (p)
+        memset(p, 0, len);
+    return p;
+}
 unsigned char *skb_push(struct sk_buff *skb, unsigned int len);
 unsigned char *skb_pull(struct sk_buff *skb, unsigned int len);
 void skb_reserve(struct sk_buff *skb, int len);
@@ -723,6 +746,15 @@ static inline unsigned int bitmap_weight(const unsigned long *src, unsigned int 
 static inline unsigned long find_first_zero_bit(const unsigned long *addr, unsigned long size)
 {
     for (unsigned long i = 0; i < size; i++)
+        if (!test_bit((int)i, addr))
+            return i;
+    return size;
+}
+
+static inline unsigned long find_next_zero_bit(const unsigned long *addr, unsigned long size,
+                                               unsigned long offset)
+{
+    for (unsigned long i = offset; i < size; i++)
         if (!test_bit((int)i, addr))
             return i;
     return size;

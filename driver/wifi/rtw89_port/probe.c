@@ -235,9 +235,26 @@ int rtw89_port_status_dump(char *buf, size_t len)
         extern u8 rtw89_rx_ssid[33];
         extern u32 rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid;
         extern u32 rtw89_wpa_ok, rtw89_eapol_rx, rtw89_eapol_msg1, rtw89_rx_data_frames;
+        extern u32 rtw89_auth_rx, rtw89_assoc_rx;
+        extern u32 rtw89_eapol_msg2_tx, rtw89_eapol_msg3_rx, rtw89_eapol_msg4_tx;
+        extern u32 rtw89_eapol_mic_ok, rtw89_eapol_mic_bad, rtw89_wpa_state;
+        extern u32 rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad;
+        extern u32 rtw89_vif_ok, rtw89_vif_rc, rtw89_vif_port_cfg, rtw89_vif_cam_ctrl;
+        extern u32 rtw89_vif_mac_id, rtw89_vif_assoc_rc;
         extern u8 rtw89_mlme_bssid[6], rtw89_mlme_ssid[33];
-        n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u data_frames=%u\n", rtw89_eapol_rx,
-                       rtw89_eapol_msg1, rtw89_rx_data_frames);
+        n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u data_frames=%u auth_rx=%u assoc_rx=%u\n",
+                       rtw89_eapol_rx, rtw89_eapol_msg1, rtw89_rx_data_frames, rtw89_auth_rx,
+                       rtw89_assoc_rx);
+        n += rt_printf(buf + n, cap - n,
+                       "wpa: state=%u msg2_tx=%u msg3_rx=%u msg4_tx=%u mic_ok=%u mic_bad=%u\n",
+                       rtw89_wpa_state, rtw89_eapol_msg2_tx, rtw89_eapol_msg3_rx,
+                       rtw89_eapol_msg4_tx, rtw89_eapol_mic_ok, rtw89_eapol_mic_bad);
+        n += rt_printf(buf + n, cap - n, "data: to_me=%u protected=%u llc_ok=%u llc_bad=%u\n",
+                       rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad);
+        n += rt_printf(buf + n, cap - n,
+                       "vif: ok=%u add_rc=%u assoc_rc=%u mac_id=%u port_cfg=0x%08x cam_ctrl=0x%08x\n",
+                       rtw89_vif_ok, rtw89_vif_rc, rtw89_vif_assoc_rc, rtw89_vif_mac_id,
+                       rtw89_vif_port_cfg, rtw89_vif_cam_ctrl);
         n += rt_printf(buf + n, cap - n, "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
                        rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid, rtw89_mlme_bssid[0],
                        rtw89_mlme_bssid[1], rtw89_mlme_bssid[2], rtw89_mlme_bssid[3],

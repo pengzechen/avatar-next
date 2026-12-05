@@ -462,7 +462,7 @@ struct ieee80211_rx_status {
 struct ieee80211_key_conf {
     s8 keyidx;
     u8 keylen;
-    u8 cipher;
+    u32 cipher;    /* Linux 里是 u32；用 u8 会让 WLAN_CIPHER_SUITE_CCMP 永远不匹配 */
     u16 flags;
     u8 hw_key_idx;
     u64 tx_pn;
