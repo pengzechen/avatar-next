@@ -2000,17 +2000,12 @@ static uint32_t g_exit_count[MAX_VMS * MAX_VCPUS];
 
 static int vmx_exit_handler(vcpu_t *vcpu)
 {
-    /*
-       VM-exit 后、进入 C handler 的第一件事：确认 current VMCS 仍是本
-       vCPU 的。VM-entry 前的 KLOG/中断可能让同核另一颗 vCPU 先
-       VMPTRLD 了自己的表；不先重装就读 EXI_REASON，会把另一块 VMCS
-       的旧值当成本次退出原因(vm2 曾被误判成 triple fault)。
-    */
-    if (vmcs_activate(vcpu) != 0) {
-        KLOG_ERROR("[VMX] vmptrld failed at exit entry (vcpu%d)\n", vcpu->vcpu_id);
-        return EL2_EXIT;
-    }
-    uint32_t reason = (uint32_t)(vmcs_read(EXI_REASON) & 0xff);
+    /* vmm_arch_enter_guest 已在关中断、current VMCS 确定是自己的时候
+       抓好了现场快照；这里直接用快照，不再依赖当前 VMCS。 */
+    uint32_t reason = (uint32_t)(vcpu->exit_reason & 0xff);
+    uint64_t guest_rip = vcpu->exit_rip;
+    uint64_t inst_len = vcpu->exit_inst_len;
+    uint64_t exit_qual = vcpu->exit_qual;
 
     {
         int id = (int)vcpu_slot(vcpu);
@@ -2027,25 +2022,22 @@ static int vmx_exit_handler(vcpu_t *vcpu)
         */
         if (ecount <= 10) {
             KLOG_INFO("[VMX-DBG] vcpu%d exit#%u reason=%u rip=0x%llx intr_info=0x%llx\n", vcpu->vcpu_id, ecount, reason,
-                      (unsigned long long)vmcs_read(GUEST_RIP), (unsigned long long)vmcs_read(EXI_INTR_INFO));
+                      (unsigned long long)guest_rip, (unsigned long long)vcpu->exit_intr_info);
         }
     }
 
-    /* 上面的 KLOG 可能被抢占；重新装载本 vCPU 的 VMCS 再读/写字段。 */
+    /* 处理代码需要写 VMCS(GUEST_RIP 等)；重新装载本 vCPU 的表。 */
     if (vmcs_activate(vcpu) != 0) {
         KLOG_ERROR("[VMX] vmptrld failed in exit handler (vcpu%d)\n", vcpu->vcpu_id);
         return EL2_EXIT;
     }
-
-    uint64_t guest_rip = vmcs_read(GUEST_RIP);
-    uint64_t inst_len = vmcs_read(EXI_INST_LEN);
 
     /* 环形记录(见 g_exit_trace 的注释)—— 只在 triple fault 时才回放 */
     {
         int id = (int)vcpu_slot(vcpu);
         uint32_t k = g_exit_trace_n[id];
         g_exit_trace[id][k].reason = reason;
-        g_exit_trace[id][k].intr = (uint32_t)vmcs_read(EXI_INTR_INFO);
+        g_exit_trace[id][k].intr = (uint32_t)vcpu->exit_intr_info;
         g_exit_trace[id][k].rip = guest_rip;
         g_exit_trace_n[id] = (k + 1) % VMM_EXIT_TRACE_MAX;
     }
@@ -2145,8 +2137,8 @@ static int vmx_exit_handler(vcpu_t *vcpu)
            qualification 位：0=读,1=写,2=取指,3=读权限,4=写权限,5=取指权限,
                              6=因 EPT 页表项无效(vs 权限不足)。
         */
-        uint64_t gpa = vmcs_read(GUEST_PHYS_ADDR);
-        uint64_t qual = vmcs_read(EXI_QUALIFICATION);
+        uint64_t gpa = vcpu->exit_guest_phys;
+        uint64_t qual = exit_qual;
         int is_write = (int)((qual >> 1) & 1);
         x86_chipset_state_t *chip = chipset_of(vcpu);
 
@@ -2347,7 +2339,7 @@ static int vmx_exit_handler(vcpu_t *vcpu)
            qualification 低 4 位 = CR 编号, bits 5:4 = 访问类型(0=写CR,
            1=读CR, 2=写CR8 hmm 见 SDM), 不是 CR4 就原样放行。
         */
-        uint64_t qual = vmcs_read(EXI_QUALIFICATION);
+        uint64_t qual = exit_qual;
         uint32_t cr = (uint32_t)(qual & 0xf);
         uint32_t type = (uint32_t)((qual >> 4) & 0x3);
 
@@ -2368,7 +2360,7 @@ static int vmx_exit_handler(vcpu_t *vcpu)
         /* IN/OUT：I/O bitmap 全拦, 所以 guest 每次端口访问都到这里。
            qualification 给端口号/方向/宽度, 指令长度由 VMCS 提供。
         */
-        uint64_t qual = vmcs_read(EXI_QUALIFICATION);
+        uint64_t qual = exit_qual;
         uint32_t port = VMX_IO_QUAL_PORT(qual);
         int is_in = (qual & VMX_IO_QUAL_IN) != 0;
         uint32_t sz = VMX_IO_QUAL_SIZE(qual);
@@ -2432,7 +2424,7 @@ static int vmx_exit_handler(vcpu_t *vcpu)
 
     case VMX_REASON_TRIPLE_FAULT:
         KLOG_ERROR("[VMX] guest triple fault (vcpu%d) rip=0x%llx rsp=0x%llx\n", vcpu->vcpu_id,
-                   (unsigned long long)guest_rip, (unsigned long long)vmcs_read(GUEST_RSP));
+                   (unsigned long long)guest_rip, (unsigned long long)vcpu->exit_rsp);
 
         /* 回放最近 VMM_EXIT_TRACE_MAX 次退出(最旧在前)。triple fault
            往往是"前面某个异常没被正确处理"的终点, 这一段比终点本身有用。
@@ -3152,8 +3144,22 @@ int vmm_arch_enter_guest(vcpu_t *vcpu)
     /* vmx_run.S 会在 VMLAUNCH 前再用这个 PA 做一次 vmptrld，封住
        C 与汇编之间被抢占的窗口。 */
     vcpu->vmcs_pa = virt_to_phys((vmcs_t *)g_vmcs_storage[vcpu_slot(vcpu)]);
-
     int ret = vmx_enter_guest(vcpu);
+    if (ret) {
+        /*
+           此刻仍在 vcpu_task_fn 的关中断区间里, current VMCS 必然是
+           本 vCPU 的。把 exit 现场抓成快照；exit handler 里即使被抢占,
+           也不会再读到别的 vCPU 的 VMCS。
+        */
+        vcpu->exit_reason = vmcs_read(EXI_REASON);
+        vcpu->exit_rip = vmcs_read(GUEST_RIP);
+        vcpu->exit_inst_len = vmcs_read(EXI_INST_LEN);
+        vcpu->exit_qual = vmcs_read(EXI_QUALIFICATION);
+        vcpu->exit_guest_phys = vmcs_read(GUEST_PHYS_ADDR);
+        vcpu->exit_intr_info = vmcs_read(EXI_INTR_INFO);
+        vcpu->exit_rsp = vmcs_read(GUEST_RSP);
+        vcpu->exit_valid = 1;
+    }
     if (!ret) {
         /*
            vmlaunch/vmresume 早期失败。VMCS 此刻还装载着, 可以直接读出

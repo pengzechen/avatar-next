@@ -597,6 +597,17 @@ struct task *vcpu_task_create(vcpu_t *vcpu, uint8_t priority)
     */
     uint32_t ncpu = g_num_cpus ? g_num_cpus : 1U;
     uint32_t want = (uint32_t)(((uint32_t)vcpu->vm->slot + (uint32_t)vcpu->vcpu_id) % ncpu);
+#if ARCH_X86_64
+    /*
+       超分（vCPU > pCPU）时不要让非 BSP 的 AP 和 BSP 挤在 cpu0：
+       vcpu4 在 8vCPU/4pCPU 下按原公式落到 cpu0，和 BSP 共用 VMCS
+       现场，VM-entry 会拿到 BSP 的状态（reason=33）。BSP 独占 cpu0，
+       AP 在 1..ncpu-1 上轮转；ncpu==1 时保持原行为（真正的单核超分
+       仍需 per-vCPU VMCS 现场，另行处理）。
+    */
+    if (ncpu > 1 && vcpu->vcpu_id > 0)
+        want = 1U + ((uint32_t)vcpu->vcpu_id % (ncpu - 1U));
+#endif
 
     /*
        先记账, 再建任务：新任务可能在 task_create 返回前就在另一颗核上

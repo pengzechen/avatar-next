@@ -300,6 +300,20 @@ typedef struct vcpu {
     uint64_t vmcs_pa;
 
     /*
+       ── 本次 VM-exit 的现场快照(在 vmm_arch_enter_guest 里、宿主
+          IRQ 仍关闭且 current VMCS 确定是自己时抓) ─────────────
+        exit_handler 后续可能被抢占；不要再依赖 vmcs_read()。
+    */
+    uint64_t exit_reason;
+    uint64_t exit_rip;
+    uint64_t exit_inst_len;
+    uint64_t exit_qual;
+    uint64_t exit_guest_phys;
+    uint64_t exit_intr_info;
+    uint64_t exit_rsp;
+    uint64_t exit_valid;
+
+    /*
        ── x86 虚拟 MSR 影子 ─────────────────────────────────────
 
        MSR bitmap 把所有 MSR 访问都陷入 VMM(vmx.c 的 msr_bitmap_init),
