@@ -52,6 +52,16 @@ HOSTS
 if [ -f "apps/busybox-$ARCH" ]; then
     cp "apps/busybox-$ARCH" "$ROOTFS_STAGE/busybox"
     chmod +x "$ROOTFS_STAGE/busybox"
+
+    # 运行期不需要调试符号：带 debug 的 static-PIE busybox 约 6 MiB，
+    # strip 后约 1.2 MiB。内核 ELF loader 目前会把整个文件读进内存
+    # （见 kernel/linux/exec/elf_loader.c），每次 exec 都要从 SD 读这个
+    # 大小；RK3588 实测 /bin/busybox true 从 0.64s 降到 0.12s。
+    # 原件 apps/busybox-$ARCH 保持带符号，只 strip 装进镜像的副本。
+    if command -v "${ARCH}-linux-musl-strip" >/dev/null 2>&1; then
+        "${ARCH}-linux-musl-strip" --strip-unneeded "$ROOTFS_STAGE/busybox" 2>/dev/null || true
+    fi
+
     # 硬链接而不是 cp：busybox 每个架构 5-6 MiB，15 份副本要白吃 ~75-86 MiB
     # 镜像空间（实测 aarch64 的 /bin 里光这一项就 86 MiB）。硬链接共享同一个
     # inode，mkfs.ext4 -d 会原样保留（已验证），busybox 靠 argv[0] 认 applet，
