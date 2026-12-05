@@ -221,9 +221,21 @@ tables）与 `rtw89_port/linux_rt.c`、`stubs.c` 一起链进内核，289 个
 运行期已实现：PCI config/BAR2、DMA 恒等区 0xED000000、skb、固件读取、
 ktime/random/napi/bh。
 
-**下一步**：最小 `ieee80211_alloc_hw` + `rtw89_pci_probe`（或手填
-`rtw89_dev` 直接调 `rtw89_mac_partial_init`）→ power-on → HCI 环 →
-FWDL，等 `B_AX_FWDL_PATH_RDY` / `FWDL_OK`。
+**M1 已达成（2026-12-06）**：`rtw89_pci_probe()` 在真机上全程跑通，
+固件 **0.27.32.1** 下载成功，`chip_id=0x1 cv=1`、`efuse=1`、`rfe_type=1`：
+
+```
+probe: rc=0 chip_id=0x1 cv=1 efuse=1
+stage: M1 (fw downloaded, efuse read)
+```
+
+三个关键修复：① 返回指针/64-bit 的运行期 API 必须显式声明（否则
+0xed000000 被符号扩展成 0xffffffffed000000）；② skb 数据必须来自
+0xED000000 恒等 DMA 区（否则 FWDL security fail）；③ `my_vsnprintf`
+收 va_list，不能直接当 printf 调用。
+
+**下一步**：`rtw89_core_start()` 的 MAC/BB/RF 初始化（`rtw89_mac_init` +
+`rtw89_phy_init_bb_reg/rf_reg`），然后收 beacon / 自研 MLME。
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；
 - M1b：写 `driver/wifi/rtw89_port/` 的 Linux 兼容层，先让 `pci.c` +

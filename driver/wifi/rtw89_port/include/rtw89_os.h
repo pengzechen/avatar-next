@@ -293,7 +293,7 @@ void os_vfree(const void *ptr);
 #define kmalloc(sz, g) os_kmalloc(sz)
 #define kzalloc(sz, g) os_kzalloc(sz)
 #define kcalloc(n, sz, g) os_kzalloc((n) * (sz))
-#define kmemdup(p, sz, g) NULL
+void *kmemdup(const void *src, size_t len, gfp_t gfp);
 #define kfree(p) os_kfree(p)
 #define vmalloc(sz) os_vmalloc(sz)
 #define vfree(p) os_vfree(p)
@@ -345,9 +345,6 @@ void os_vfree(const void *ptr);
 #define PCI_IRQ_MSI BIT(1)
 #define PCI_IRQ_MSIX BIT(2)
 #define PCI_IRQ_ALL_TYPES (PCI_IRQ_LEGACY | PCI_IRQ_MSI | PCI_IRQ_MSIX)
-#define pci_alloc_irq_vectors(p, mn, mx, f) (-1)
-#define pci_free_irq_vectors(p) do { } while (0)
-#define pci_irq_vector(p, n) (0)
 #define pci_irq_get_affinity(p, n) NULL
 #define IRQ_HANDLED 1
 #define IRQ_NONE 0
@@ -397,6 +394,7 @@ struct pci_dev {
     struct pci_bus *bus;
     uintptr_t cfg_base; /* 内核里指向 config 窗口的 VA，由 port 层设置 */
     uintptr_t bar[6];   /* BAR 的 CPU VA（由 port 层设置） */
+    void *drvdata;
     unsigned int irq;
     u16 vendor;
     u16 device;
@@ -424,8 +422,8 @@ struct pci_dev {
 #define pci_resource_len(p, b) 0UL
 #define pci_resource_flags(p, b) 0UL
 #define IORESOURCE_MEM 0x200
-#define pci_set_drvdata(p, d) ((void)(p), (void)(d))
-#define pci_get_drvdata(p) ((void *)(p))
+#define pci_set_drvdata(p, d) ((p)->drvdata = (d))
+#define pci_get_drvdata(p) ((p)->drvdata)
 #define pci_name(p) "rtw89"
 
 struct device_driver {
@@ -565,7 +563,6 @@ struct completion {
 #define devm_ioremap(dev, addr, len) ((void *)(uintptr_t)(addr))
 #define devm_ioremap_resource(dev, res) NULL
 #define devm_request_irq(...) (-1)
-#define devm_free_irq(...) do { } while (0)
 #define request_irq(...) (-1)
 #define free_irq(...) do { } while (0)
 #define enable_irq(...) do { } while (0)
@@ -780,6 +777,10 @@ static inline u16 u16_replace_bits(u16 v, u16 val, u16 mask)
 {
     return (u16)((v & ~mask) | FIELD_PREP(mask, val));
 }
+static inline u8 u8_encode_bits(u8 v, u8 mask)
+{
+    return (u8)((v << __builtin_ctz((unsigned)mask)) & mask);
+}
 static inline u64 u64_encode_bits(u64 v, u64 mask)
 {
     return (v << __builtin_ctzll(mask)) & mask;
@@ -788,5 +789,44 @@ static inline u32 le64_get_bits(__le64 v, u32 mask)
 {
     return (u32)(((u64)v & mask) >> __builtin_ctzll(mask));
 }
+
+
+/* ── 运行期函数原型（返回指针/64-bit 的必须显式声明）──────────
+   否则调用点按隐式 int 处理，返回值会被截断成 32 位再符号扩展：
+   0xffff0000ed000000 -> 0xffffffffed000000，正好是 M1d 第一次
+   上板时 rtw89_pci_probe 里 dma_alloc_coherent 的崩溃地址。 */
+
+void *pci_iomap(struct pci_dev *pdev, int bar, unsigned long maxlen);
+void pci_iounmap(struct pci_dev *pdev, void *addr);
+int pci_enable_device(struct pci_dev *pdev);
+void pci_disable_device(struct pci_dev *pdev);
+void pci_set_master(struct pci_dev *pdev);
+void pci_clear_master(struct pci_dev *pdev);
+int pci_request_regions(struct pci_dev *pdev, const char *name);
+void pci_release_regions(struct pci_dev *pdev);
+int pci_read_config_dword(struct pci_dev *pdev, int where, u32 *val);
+int pci_read_config_byte(struct pci_dev *pdev, int where, u8 *val);
+int pci_write_config_byte(struct pci_dev *pdev, int where, u8 val);
+int pci_write_config_dword(struct pci_dev *pdev, int where, u32 val);
+int pcie_capability_read_word(struct pci_dev *pdev, int pos, u16 *val);
+int pci_find_ext_capability(struct pci_dev *pdev, int cap);
+
+void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *dma_handle, gfp_t flag);
+void dma_free_coherent(struct device *dev, size_t size, void *cpu_addr, dma_addr_t dma_handle);
+dma_addr_t dma_map_single(struct device *dev, void *ptr, size_t size, enum dma_data_direction dir);
+void dma_unmap_single(struct device *dev, dma_addr_t addr, size_t size, enum dma_data_direction dir);
+void dma_sync_single_for_cpu(struct device *dev, dma_addr_t addr, size_t size,
+                             enum dma_data_direction dir);
+void dma_sync_single_for_device(struct device *dev, dma_addr_t addr, size_t size,
+                                enum dma_data_direction dir);
+int dma_mapping_error(struct device *dev, dma_addr_t addr);
+int dma_set_mask(struct device *dev, u64 mask);
+int dma_set_coherent_mask(struct device *dev, u64 mask);
+void *vzalloc(unsigned long size);
+
+s64 ktime_get_ns(void);
+u32 get_random_u32(void);
+void get_random_mask_addr(u8 *addr, const u8 *addr_mask, const u8 *mask);
+int init_dummy_netdev(struct net_device *dev);
 
 #endif /* RTW89_OS_H */

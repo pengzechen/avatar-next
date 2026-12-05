@@ -152,3 +152,31 @@ kernel 从 782 KB 长到 1.36 MB；真机启动正常，`/proc/wifi` 的
 用 `rtw89_pci_probe` 走 `rtw89_core_init → chip_info_setup → pci_basic_cfg
 → mac_partial_init → FWDL`；或者绕开 probe，自己填 `rtw89_dev` 后直接调
 `rtw89_mac_partial_init()`。
+
+## M1 达成：固件下载成功（2026-12-06）
+
+真机 `/proc/wifi`：
+
+```
+pci: 10ec:b852 bus=0x20 bar2=0xf2200000 link=1 ltssm=0x00030011
+fw: /lib/firmware/rtw89/rtw8852b_fw.bin size=1035232 mfw=1 nr=4 normal=2
+port: smoke=1 iso=0x51dcfee1 cfg1=0x0c491d3d
+probe: rc=0 chip_id=0x1 cv=1 efuse=1
+stage: M1 (fw downloaded, efuse read)
+```
+
+`rtw89_pci_probe()` 全程跑通：`core_init → pci claim/setup → chip_info_setup
+→ mac_partial_init → FWDL 0.27.32.1 → efuse 读取`，`chip_id=0x1`（8852B）、
+`cv=1`（CA）、`rfe_type=1`。
+
+### 这一阶段真踩的三个坑
+
+1. **隐式声明截断指针**：`dma_alloc_coherent`/`pci_iomap`/`dma_map_single`
+   没有原型，调用点按 `int` 处理，0xffff0000ed000000 被符号扩展成
+   0xffffffffed000000，在 `rtw89_pci_probe+0x3a0` 翻译故障。
+   所有返回指针/64-bit 的运行期函数都必须在 shim 里显式声明。
+2. **FWDL "fw security fail"**：skb 数据缓冲原来用 kmalloc 的普通内存，
+   设备读到的固件数据不对；改成从 0xED000000 恒等 DMA 区分配后通过。
+3. **`my_vsnprintf` 收的是 va_list**，不是变参：在 `rtw89_port_status_dump`
+   里直接当 printf 用，把参数当 va_list 解引用，导致整机 FD 耗尽、读
+   `/proc/wifi` 挂死。加了一层 `rt_printf(va_list)` 包装。

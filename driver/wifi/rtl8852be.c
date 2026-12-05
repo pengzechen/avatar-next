@@ -587,6 +587,10 @@ static int rtl8852be_probe(const device_t *dev)
     /* 验证上游 rtw89 的 struct/hci_ops/MMIO 路径已能在内核里跑 */
     extern void rtw89_port_smoke_test(uintptr_t mmio_va);
     rtw89_port_smoke_test(device_mmio(RTL8852BE_MMIO_PA));
+
+    /* 走上游 rtw89_pci_probe()（core_init/chip_info_setup/资源映射） */
+    extern int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va);
+    (void)rtw89_port_probe(g_w.cfg, device_mmio(RTL8852BE_MMIO_PA));
 #endif
 
     /*
@@ -640,9 +644,16 @@ int wifi_status_dump(char *buf, size_t len)
         n += wifi_printf(buf + n, cap - n, "port: smoke=%u iso=0x%08x cfg1=0x%08x\n", rtw89_smoke_ok ? 1U : 0U,
                          rtw89_smoke_iso, rtw89_smoke_cfg1);
     }
+    {
+        extern int rtw89_port_status_dump(char *buf, size_t len);
+        extern bool rtw89_port_ok(void);
+        n += rtw89_port_status_dump(buf + n, (size_t)(cap - n));
+        n += wifi_printf(buf + n, cap - n, "stage: %s\n",
+                         rtw89_port_ok() ? "M1 (fw downloaded, efuse read)" : "M0 (probe failed)");
+    }
+#else
+    n += wifi_printf(buf + n, cap - n, "stage: M0 (no rtw89 port)\n");
 #endif
-
-    n += wifi_printf(buf + n, cap - n, "stage: M0 (firmware not downloaded)\n");
 
     if (n > cap)
         n = cap;

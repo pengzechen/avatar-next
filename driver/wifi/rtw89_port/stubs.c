@@ -15,6 +15,7 @@
 */
 
 #include "rtw89_os.h"
+#include "net/mac80211.h"
 
 /* cfg80211 */
 int cfg80211_bss_iter(void) { return 0; }
@@ -37,7 +38,6 @@ int ieee80211_is_trigger(void) { return 0; }
 /* 生命周期/队列：不跑，返回成功 */
 int ieee80211_register_hw(void) { return 0; }
 int ieee80211_unregister_hw(void) { return 0; }
-int ieee80211_free_hw(void) { return 0; }
 int ieee80211_restart_hw(void) { return 0; }
 int ieee80211_scan_completed(void) { return 0; }
 int ieee80211_stop_queues(void) { return 0; }
@@ -68,3 +68,9 @@ int rtw89_regd_init(void) { return 0; }
 int rtw89_regd_notifier(void) { return 0; }
 
 const unsigned char rtw89_sar_capa[256] = {0};
+
+/*
+   core.h 里 extern 的 ops 表。上游定义在 mac80211.c（我们没编），
+   probe 只需要一个非 NULL 的 ops 拷贝；真正的 start/tx 回调在 M1 不走。
+*/
+const struct ieee80211_ops rtw89_ops = {0};

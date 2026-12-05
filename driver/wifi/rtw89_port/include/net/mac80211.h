@@ -565,6 +565,9 @@ struct ieee80211_hw {
     u8 uapsd_max_sp_len;
 };
 
+struct ieee80211_hw *ieee80211_alloc_hw(size_t priv_data_len, const struct ieee80211_ops *ops);
+void ieee80211_free_hw(struct ieee80211_hw *hw);
+
 struct ieee80211_ops {
     int dummy;
     void (*hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif,

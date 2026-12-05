@@ -16,6 +16,7 @@
 */
 
 #include "rtw89_os.h"
+#include "net/mac80211.h"
 
 #include "mmio.h"
 #include "mm/mm_vm.h"
@@ -59,10 +60,44 @@ u32 get_random_u32(void)
     return g_rand_state;
 }
 
-void get_random_mask_addr(u8 *addr, const u8 *mask)
+void get_random_mask_addr(u8 *addr, const u8 *addr_mask, const u8 *mask)
 {
     for (int i = 0; i < ETH_ALEN; i++)
-        addr[i] = get_random_u32() & mask[i];
+        addr[i] = (addr_mask[i] & mask[i]) | (get_random_u32() & ~mask[i]);
+}
+
+/* ── 内存/ieee80211 hw 分配 ──────────────────────────────────── */
+void *kmemdup(const void *src, size_t len, gfp_t gfp)
+{
+    (void)gfp;
+    void *p = os_kmalloc(len);
+    if (p)
+        memcpy(p, src, len);
+    return p;
+}
+
+struct ieee80211_hw *ieee80211_alloc_hw(size_t priv_data_len, const struct ieee80211_ops *ops)
+{
+    struct ieee80211_hw *hw = os_kzalloc(sizeof(*hw) + priv_data_len);
+    if (!hw)
+        return NULL;
+
+    hw->ops = (struct ieee80211_ops *)ops;
+    hw->priv = (u8 *)hw + sizeof(*hw);
+    hw->wiphy = os_kzalloc(sizeof(struct wiphy));
+    if (!hw->wiphy) {
+        os_kfree(hw);
+        return NULL;
+    }
+    return hw;
+}
+
+void ieee80211_free_hw(struct ieee80211_hw *hw)
+{
+    if (!hw)
+        return;
+    os_kfree(hw->wiphy);
+    os_kfree(hw);
 }
 
 /* ── PCI config / BAR ─────────────────────────────────────────── */
@@ -134,12 +169,38 @@ int pci_find_ext_capability(struct pci_dev *pdev, int cap)
     return 0;
 }
 
+int pci_alloc_irq_vectors(struct pci_dev *pdev, unsigned int min_vecs, unsigned int max_vecs,
+                          unsigned int flags)
+{
+    (void)pdev;
+    (void)min_vecs;
+    (void)max_vecs;
+    (void)flags;
+    return 1;
+}
+
+void pci_free_irq_vectors(struct pci_dev *pdev) { (void)pdev; }
+int pci_irq_vector(struct pci_dev *pdev, unsigned int nr) { (void)pdev; (void)nr; return 0; }
+
+int devm_request_threaded_irq(struct device *dev, unsigned int irq, void *handler, void *thread_fn,
+                              unsigned long irqflags, const char *devname, void *dev_id)
+{
+    (void)dev; (void)irq; (void)handler; (void)thread_fn;
+    (void)irqflags; (void)devname; (void)dev_id;
+    return 0;
+}
+
+void devm_free_irq(struct device *dev, unsigned int irq, void *dev_id)
+{
+    (void)dev; (void)irq; (void)dev_id;
+}
+
 int dma_set_mask(struct device *dev, u64 mask) { (void)dev; (void)mask; return 0; }
 int dma_set_coherent_mask(struct device *dev, u64 mask) { (void)dev; (void)mask; return 0; }
 
 /* ── DMA ──────────────────────────────────────────────────────── */
 #define RTW_DMA_PA 0xED000000UL
-#define RTW_DMA_SZ 0x00400000UL
+#define RTW_DMA_SZ 0x00800000UL
 
 static u32 g_dma_off;
 
@@ -203,16 +264,31 @@ void dma_sync_single_for_device(struct device *dev, dma_addr_t addr, size_t size
 int dma_mapping_error(struct device *dev, dma_addr_t addr) { (void)dev; (void)addr; return 0; }
 
 /* ── skb ──────────────────────────────────────────────────────── */
+/*
+   skb 的数据缓冲必须让设备 DMA 读得到。第一版用 kmalloc 的普通 RAM，
+   在 8852BE 上 FWDL 报 "fw security fail" —— 怀疑 inbound 窗口/cache
+   属性不对。这里改成从 0xED000000 恒等 DMA 区分配（和 TX/RX 环同一块、
+   uncached、PA==VA-KERNEL_VMA），先验证 H2C 数据是否被设备正确读到。
+*/
 struct sk_buff *alloc_skb(unsigned int size, gfp_t gfp)
 {
     (void)gfp;
-    struct sk_buff *skb = os_kzalloc(sizeof(*skb) + size);
+
+    struct sk_buff *skb = os_kzalloc(sizeof(*skb));
     if (!skb)
         return NULL;
-    skb->head = (u8 *)(skb + 1);
-    skb->data = skb->head;
-    skb->tail = skb->head;
-    skb->end = skb->head + size;
+
+    dma_addr_t pa = 0;
+    u8 *data = dma_alloc_coherent(NULL, size, &pa, 0);
+    if (!data) {
+        os_kfree(skb);
+        return NULL;
+    }
+
+    skb->head = data;
+    skb->data = data;
+    skb->tail = data;
+    skb->end = data + size;
     skb->len = 0;
     return skb;
 }
@@ -227,6 +303,7 @@ struct sk_buff *dev_alloc_skb(unsigned int size)
 
 void kfree_skb(struct sk_buff *skb)
 {
+    /* data 来自 0xED 恒等区的 bump 分配，不做回收（M1 只跑 FWDL，量有界） */
     if (skb)
         os_kfree(skb);
 }
@@ -376,8 +453,16 @@ int request_firmware_nowait(struct module *module, bool uevent, const char *name
 int request_partial_firmware_into_buf(const struct firmware **fw, const char *name, struct device *dev,
                                       void *buf, size_t size, size_t offset)
 {
-    (void)fw;
     (void)dev;
+
+    /* Linux 的 partial 版本也会给 *fw 一个可 release 的对象（data 为空） */
+    struct firmware *f = os_kzalloc(sizeof(*f));
+    if (!f)
+        return -ENOMEM;
+    f->size = 0;
+    f->data = NULL;
+    if (fw)
+        *fw = f;
 
     int n = rt_fw_read(name, buf, size, offset);
     return n < 0 ? n : 0;
