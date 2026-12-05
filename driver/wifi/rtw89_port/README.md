@@ -340,6 +340,7 @@ auth/assoc，固件还在切 MACID/port 状态时可能把 assoc request 丢掉�
 stage: M5 (wl0 up ip=192.168.1.200 gw=192.168.1.1)
 
 ping -c 2 192.168.1.1  ->  2 packets transmitted, 2 received, 0% loss
+wget http://192.168.1.1/  ->  4468 B HTML, 100%
 ```
 
 - `net/lwip_port/netif_wifi.c`：wl0 的 netif/linkoutput/input，

@@ -75,6 +75,9 @@ u32 rtw89_rx_to_stack;
 u32 rtw89_rx_arp;
 u32 rtw89_tx_eth_ok;
 u32 rtw89_tx_eth_err;
+u32 rtw89_tx_eth_enomem;
+u32 rtw89_tx_eth_enospc;
+u32 rtw89_tx_eth_eother;
 u32 rtw89_eapol_msg1;
 u32 rtw89_auth_rx;
 u32 rtw89_assoc_rx;
@@ -1354,7 +1357,13 @@ int rtw89_mlme_send_eth(const u8 *eth, size_t len)
 
     if (ret) {
         rtw89_tx_eth_err++;
-        if (rtw89_tx_eth_err <= 8)
+        if (ret == -ENOMEM)
+            rtw89_tx_eth_enomem++;
+        else if (ret == -ENOSPC)
+            rtw89_tx_eth_enospc++;
+        else
+            rtw89_tx_eth_eother++;
+        if (rtw89_tx_eth_err <= 32)
             KLOG_WARN("[mlme] tx eth ERR %d type=0x%04x len=%u\n", ret,
                       (eth[12] << 8) | eth[13], (unsigned)len);
     } else {

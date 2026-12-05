@@ -337,7 +337,13 @@ stage: M5 (wl0 up ip=192.168.1.200 gw=192.168.1.1)
 64 bytes from 192.168.1.1: seq=0 ttl=128 time=65.958 ms
 64 bytes from 192.168.1.1: seq=1 ttl=128 time=70.001 ms
 2 packets transmitted, 2 packets received, 0% packet loss
+
+/ # wget -O /tmp/ap.html http://192.168.1.1/
+ap.html              100% |********************************|  4468  0:00:00 ETA
+'/tmp/ap.html' saved
 ```
+
+TCP 也通了（AP 管理页面 4468 B，`wget` 100%）。
 
 实现：
 
@@ -367,6 +373,9 @@ stage: M5 (wl0 up ip=192.168.1.200 gw=192.168.1.1)
 - 默认路由/双网卡：av0 仍是默认；访问 AP LAN 以外的地址需要
   切换默认网卡或加 metric。
 - TCP 吞吐、DHCP lease 续约、netlink/ifconfig 暴露 wl0。
+- 长跑/大流量下 DMA 区压力：RX 环按 11460 B × 256 × 2 个环 ≈ 5.7 MB
+  占用 8 MB 恒等区。已加 `tx_err` 分类（mem/nospc/other）便于观察；
+  后续可以缩小 RX buffer（本驱动只需 1500 MTU）或扩大恒等区。
 
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；

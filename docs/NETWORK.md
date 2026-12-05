@@ -299,6 +299,7 @@ make PLATFORM=rk3588-aarch64 WIFI=none kernel -j8          # 关掉
 ```
 [net] wl0 up ip=192.168.1.200/255.255.255.0 gw=192.168.1.1
 / # ping -c 2 192.168.1.1     # 0% packet loss
+/ # wget -O /tmp/a.html http://192.168.1.1/   # 4468 B, 100%
 ```
 
 有线 `av0` 仍是默认网卡；访问 AP LAN 以外的地址需要切换默认网卡。

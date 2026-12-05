@@ -239,6 +239,7 @@ int rtw89_port_status_dump(char *buf, size_t len)
         extern u32 rtw89_eapol_mic_ok, rtw89_eapol_mic_bad, rtw89_wpa_state;
         extern u32 rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad;
         extern u32 rtw89_rx_to_stack, rtw89_rx_arp, rtw89_tx_eth_ok, rtw89_tx_eth_err;
+        extern u32 rtw89_tx_eth_enomem, rtw89_tx_eth_enospc, rtw89_tx_eth_eother;
         extern u32 rtw89_vif_ok, rtw89_vif_rc, rtw89_vif_port_cfg, rtw89_vif_cam_ctrl;
         extern u32 rtw89_vif_mac_id, rtw89_vif_assoc_rc;
         extern u8 rtw89_mlme_bssid[6], rtw89_mlme_ssid[33];
@@ -255,8 +256,9 @@ int rtw89_port_status_dump(char *buf, size_t len)
                        rtw89_rx_to_stack);
         n += rt_printf(buf + n, cap - n, "mgmt: rx=%u auth_rx=%u assoc_rx=%u deauth_rx=%u\n",
                        rtw89_mgmt_rx, rtw89_auth_rx, rtw89_assoc_rx, rtw89_deauth_rx);
-        n += rt_printf(buf + n, cap - n, "eth: tx_ok=%u tx_err=%u rx_arp=%u\n",
-                       rtw89_tx_eth_ok, rtw89_tx_eth_err, rtw89_rx_arp);
+        n += rt_printf(buf + n, cap - n, "eth: tx_ok=%u tx_err=%u (mem=%u nospc=%u other=%u) rx_arp=%u\n",
+                       rtw89_tx_eth_ok, rtw89_tx_eth_err, rtw89_tx_eth_enomem,
+                       rtw89_tx_eth_enospc, rtw89_tx_eth_eother, rtw89_rx_arp);
         {
             uint8_t wip[4], wmask[4], wgw[4];
             if (wifi_netif_get_ip(wip, wmask, wgw) == 0)
