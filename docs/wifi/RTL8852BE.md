@@ -299,6 +299,30 @@ stage: M4 (4-way done, CCMP data ok)
    CCMP 头（含 PN）插到 802.11 头和 LLC 之间，硬件只负责加密。
    不插 CCMP 头就发加密帧，AP 会静默丢弃。PN 对每个 PTK 单调递增。
 
+### 偶发 assoc timeout（2026-12-06 修复）
+
+现象：偶发首启 `auth rsp status=0` 正常，但 `assoc tx -> 0` 之后
+完全收不到 assoc response，1s 后超时；下一次启动又正常。
+
+推断根因：`rtw89_mac_add_vif()` 里的 role_maintain / join_info / cam
+都是**异步 H2C**。旧代码在它返回后立刻发 auth/assoc，固件可能还在
+处理 H2C，assoc request 在 MACID/port 状态切换期间被丢掉；auth 有时
+能挤过去，所以表现为"auth 成功、assoc 没回"。
+
+修复（`mlme.c`）：
+
+1. 把 PMK 推导（约 100ms）移到 `mlme_vif_add()` **之后**，天然形成
+   settle delay；收到 msg1 前 PMK 已经准备好，不影响 4-way。
+2. auth response 后多等 40ms 再发 assoc。
+3. 最多 3 次 auth+assoc 重试；失败时发 deauth (reason 3) 清 AP 侧旧
+   关联状态，重新 `set_channel` 后再试。每次重试用新的 sequence number。
+4. 失败日志带上 `rx/mgmt/assoc_rx/deauth` 增量：
+   `assoc timeout attempt N status=... rx=... mgmt=... assoc_rx=... deauth=...`
+   下次再偶发可以直接区分"AP 根本没回" / "回了 deauth" / "RX 没收到"。
+
+验证：连续 **8 次冷启动，8/8 都是 `4-way: state=4`**，无 timeout。
+`/proc/wifi` 新增 `mgmt: rx=... auth_rx=... assoc_rx=... deauth_rx=...`。
+
 **下一步（M5）**：把 WiFi 接到 lwIP，拿到 IP、ping 通网关，最终
 `wget` 下载。当前 `net/netdev.c` 是单网卡（`g_default_netdev`），
 `net/net.c` 只 `netif_add` 了一个 `g_lwip_netif`，需要：

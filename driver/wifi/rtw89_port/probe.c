@@ -236,6 +236,7 @@ int rtw89_port_status_dump(char *buf, size_t len)
         extern u32 rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid;
         extern u32 rtw89_wpa_ok, rtw89_eapol_rx, rtw89_eapol_msg1, rtw89_rx_data_frames;
         extern u32 rtw89_auth_rx, rtw89_assoc_rx;
+        extern u32 rtw89_mgmt_rx, rtw89_deauth_rx;
         extern u32 rtw89_eapol_msg2_tx, rtw89_eapol_msg3_rx, rtw89_eapol_msg4_tx;
         extern u32 rtw89_eapol_mic_ok, rtw89_eapol_mic_bad, rtw89_wpa_state;
         extern u32 rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad;
@@ -251,6 +252,8 @@ int rtw89_port_status_dump(char *buf, size_t len)
                        rtw89_eapol_msg4_tx, rtw89_eapol_mic_ok, rtw89_eapol_mic_bad);
         n += rt_printf(buf + n, cap - n, "data: to_me=%u protected=%u llc_ok=%u llc_bad=%u\n",
                        rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad);
+        n += rt_printf(buf + n, cap - n, "mgmt: rx=%u auth_rx=%u assoc_rx=%u deauth_rx=%u\n",
+                       rtw89_mgmt_rx, rtw89_auth_rx, rtw89_assoc_rx, rtw89_deauth_rx);
         n += rt_printf(buf + n, cap - n,
                        "vif: ok=%u add_rc=%u assoc_rc=%u mac_id=%u port_cfg=0x%08x cam_ctrl=0x%08x\n",
                        rtw89_vif_ok, rtw89_vif_rc, rtw89_vif_assoc_rc, rtw89_vif_mac_id,

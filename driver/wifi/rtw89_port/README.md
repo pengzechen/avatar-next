@@ -314,5 +314,21 @@ PTK/GTK 已经装进硬件 sec CAM，TX 加密被 AP 接受，RX 单播/组播
 FCS，EAPOL MIC 必须按 EAPOL length 截断；④ 8852B `hw_sec_hdr=false`，
 主机要自己插 8 字节 CCMP 头（含单调递增 PN）。
 
+### 偶发 assoc timeout（已修，2026-12-06）
+
+`mlme_vif_add()` 的 role/join/cam H2C 是异步的。旧代码紧跟着就发
+auth/assoc，固件还在切 MACID/port 状态时可能把 assoc request 丢掉，
+表现为 auth 正常、`assoc tx -> 0` 但 AP 不回，1s 后超时；下次启动又正常。
+
+修复：
+
+- PMK 推导（~100ms）挪到 `mlme_vif_add()` 之后当 settle delay；
+- auth response 后多等 40ms 再发 assoc；
+- 最多 3 次 auth+assoc 重试；失败时 deauth(reason 3) + 重新 set_channel；
+- 失败日志带 `rx/mgmt/assoc_rx/deauth` 增量。
+
+连续 8 次冷启动 8/8 成功（`4-way: state=4`）。`/proc/wifi` 新增
+`mgmt: rx=... auth_rx=... assoc_rx=... deauth_rx=...`。
+
 **下一步（M5）**：WiFi 接 lwIP（第二个 netif + DHCP + ping）；详见
 `docs/wifi/RTL8852BE.md` 的 M4/M5 小节。

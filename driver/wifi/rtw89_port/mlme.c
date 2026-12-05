@@ -56,6 +56,7 @@ static struct ieee80211_channel g_chan;
 static struct cfg80211_chan_def g_chandef;
 
 u32 rtw89_rx_frames;
+u32 rtw89_mgmt_rx;
 u32 rtw89_rx_beacons;
 u32 rtw89_rx_probe_resp;
 u32 rtw89_auth_ok;
@@ -72,6 +73,7 @@ u32 rtw89_rx_llc_bad;
 u32 rtw89_eapol_msg1;
 u32 rtw89_auth_rx;
 u32 rtw89_assoc_rx;
+u32 rtw89_deauth_rx;
 u8 rtw89_rx_bssid[6];
 u8 rtw89_rx_ssid[33];
 u8 rtw89_mlme_bssid[6];
@@ -854,6 +856,8 @@ void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
     u8 subtype = (u8)((fc >> 4) & 0xf);
 
     rtw89_rx_frames++;
+    if (type == 0)
+        rtw89_mgmt_rx++;
 
     if (type == 2) {
         mlme_rx_data(p, len);
@@ -866,6 +870,17 @@ void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
         break;
     case 5: /* probe response */
         mlme_note_ap(p, len, true);
+        break;
+    case 12: /* deauth */
+    case 10: /* disassoc */
+        if (len >= 26 && memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0) {
+            u16 reason = (u16)(p[24] | (p[25] << 8));
+            rtw89_deauth_rx++;
+            if (rtw89_deauth_rx <= 4)
+                KLOG_WARN("[mlme] %s from %02x:%02x:%02x:%02x:%02x:%02x reason=%u\n",
+                          subtype == 12 ? "deauth" : "disassoc", p[10], p[11], p[12], p[13],
+                          p[14], p[15], reason);
+        }
         break;
     case 11: /* auth */
         if (len >= 30 && memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0) {
@@ -964,6 +979,75 @@ static int mlme_send_assoc(const struct mlme_ap *ap)
     }
 
     return mlme_tx(f, (size_t)(p - f));
+}
+
+static int mlme_send_deauth(const u8 *bssid)
+{
+    u8 f[26];
+    u8 *p = f;
+
+    *p++ = 0xc0; *p++ = 0x00; *p++ = 0; *p++ = 0;
+    memcpy(p, bssid, 6); p += 6;
+    memcpy(p, g_mlme_dev->efuse.addr, 6); p += 6;
+    memcpy(p, bssid, 6); p += 6;
+    *p++ = (u8)((g_seq << 4) & 0xff);
+    *p++ = (u8)(((g_seq << 4) >> 8) & 0xff);
+    g_seq++;
+    *p++ = 3; *p++ = 0; /* reason 3: STA leaving */
+    return mlme_tx(f, (size_t)(p - f));
+}
+
+/*
+   一次完整的 auth + assoc。auth/assoc 都可能偶发丢帧（尤其是刚上电、
+   AP 还留着上一次关联状态时），调用方会重试；每次重试用新的
+   sequence number。
+*/
+static int mlme_try_auth_assoc(const struct mlme_ap *ap, int attempt)
+{
+    u32 rx0, mgmt0;
+    int ret;
+
+    rtw89_auth_ok = 0;
+    rtw89_assoc_ok = 0;
+    rtw89_auth_status = 0xffff;
+    rtw89_assoc_status = 0xffff;
+
+    rx0 = rtw89_rx_frames;
+    mgmt0 = rtw89_mgmt_rx;
+    ret = mlme_send_auth(ap->bssid);
+    KLOG_INFO("[mlme] auth tx (attempt %d) -> %d\n", attempt, ret);
+    if (ret)
+        return ret;
+
+    for (int i = 0; i < 25 && !rtw89_auth_ok; i++)
+        mlme_poll(20);
+    if (!rtw89_auth_ok) {
+        KLOG_WARN("[mlme] auth timeout attempt %d status=0x%x rx=%u mgmt=%u\n", attempt,
+                  rtw89_auth_status, rtw89_rx_frames - rx0, rtw89_mgmt_rx - mgmt0);
+        return -ETIMEDOUT;
+    }
+
+    /* auth response 之后给 AP 的 auth 状态机/本机 H2C 一点时间 */
+    mlme_poll(20);
+    mlme_poll(20);
+
+    rx0 = rtw89_rx_frames;
+    mgmt0 = rtw89_mgmt_rx;
+    ret = mlme_send_assoc(ap);
+    KLOG_INFO("[mlme] assoc tx (attempt %d) -> %d\n", attempt, ret);
+    if (ret)
+        return ret;
+
+    /* 750ms：AP 正常几毫秒就回；给重传/调度留余量 */
+    for (int i = 0; i < 38 && !rtw89_assoc_ok; i++)
+        mlme_poll(20);
+    if (!rtw89_assoc_ok) {
+        KLOG_WARN("[mlme] assoc timeout attempt %d status=0x%x rx=%u mgmt=%u assoc_rx=%u deauth=%u\n",
+                  attempt, rtw89_assoc_status, rtw89_rx_frames - rx0, rtw89_mgmt_rx - mgmt0,
+                  rtw89_assoc_rx, rtw89_deauth_rx);
+        return -ETIMEDOUT;
+    }
+    return 0;
 }
 
 /*
@@ -1113,10 +1197,22 @@ int rtw89_mlme_connect(void)
     memcpy(rtw89_mlme_ssid, ap->ssid, 33);
     rtw89_mlme_set_channel(ap->ch);
 
-    /* 4-way 用的 RSN IE 与 PMK 提前准备好，收到 msg1 时只做 HMAC */
+    /* 4-way 用的 RSN IE 先备好 */
     g_ap_rsn_len = ap->rsn_len;
     if (g_ap_rsn_len)
         memcpy(g_ap_rsn, ap->rsn, g_ap_rsn_len);
+
+    /* 先把 MAC 地址/BSSID/port 交给硬件，否则单播帧不会被 ACK */
+    int vret = mlme_vif_add(ap);
+    if (vret)
+        KLOG_ERROR("[mlme] vif setup failed: %d (ACK may stay broken)\n", vret);
+
+    /*
+       vif_add 里的 role/join/cam H2C 是异步的；紧接着发 auth/assoc
+       偶尔会和固件处理撞车（现象：auth 正常，assoc tx 返回 0 但 AP
+       不回 assoc response）。PMK 推导约 100ms，正好当 settle delay，
+       放到 vif_add 之后，而不是之前。
+    */
     if (!g_wpa.pmk_ready) {
         u64 t0 = (u64)ktime_get_ns();
         rtw89_wpa_derive_pmk(rtw89_wpa_ssid, rtw89_wpa_psk, g_wpa.pmk);
@@ -1125,33 +1221,23 @@ int rtw89_mlme_connect(void)
                   (unsigned long long)(((u64)ktime_get_ns() - t0) / 1000));
     }
 
-    /* 先把 MAC 地址/BSSID/port 交给硬件，否则单播帧不会被 ACK */
-    int vret = mlme_vif_add(ap);
-    if (vret)
-        KLOG_ERROR("[mlme] vif setup failed: %d (ACK may stay broken)\n", vret);
-
-    int ret = mlme_send_auth(ap->bssid);
-    KLOG_INFO("[mlme] auth tx -> %d\\n", ret);
-    if (ret)
-        return ret;
-
-    for (int i = 0; i < 25 && !rtw89_auth_ok; i++)
-        mlme_poll(20);
-    if (!rtw89_auth_ok) {
-        KLOG_ERROR("[mlme] auth timeout (status=0x%x)\n", rtw89_auth_status);
-        return -ETIMEDOUT;
+    /* auth/assoc 都可能偶发丢帧；失败时 deauth 清 AP 侧旧状态再重试 */
+    int ret = -ETIMEDOUT;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+        ret = mlme_try_auth_assoc(ap, attempt);
+        if (!ret)
+            break;
+        if (attempt == 3)
+            break;
+        KLOG_WARN("[mlme] connect attempt %d failed, deauth + retry\n", attempt);
+        mlme_send_deauth(ap->bssid);
+        for (int i = 0; i < 10; i++)
+            mlme_poll(20);
+        rtw89_mlme_set_channel(ap->ch);
     }
-
-    ret = mlme_send_assoc(ap);
-    KLOG_INFO("[mlme] assoc tx -> %d\\n", ret);
-    if (ret)
+    if (ret) {
+        KLOG_ERROR("[mlme] connect failed after retries\n");
         return ret;
-
-    for (int i = 0; i < 50 && !rtw89_assoc_ok; i++)
-        mlme_poll(20);
-    if (!rtw89_assoc_ok) {
-        KLOG_ERROR("[mlme] assoc timeout (status=0x%x)\n", rtw89_assoc_status);
-        return -ETIMEDOUT;
     }
 
     KLOG_INFO("[mlme] associated: ssid=%s aid=%u\n", ap->ssid, rtw89_assoc_aid);
