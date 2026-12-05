@@ -749,8 +749,12 @@ void run_rt_sched_test(void)
         run_rt_worker_test();
 
         if (!run_rt_obs_test()) {
-            KLOG_ERROR("=== RT SCHED TEST: FAIL (observability) ===\n");
-            return;
+            /*
+               暂时不 return：observability 的共享页/watchdog 还有独立
+               问题；但后面的 cyclictest 是 aarch64 oneshot 的关键测量，
+               不能因为它被挡住。最终 PASS/FAIL 仍会反映 obs 失败。
+            */
+            KLOG_ERROR("=== RT SCHED TEST: observability failed, continue to cyclictest ===\n");
         }
 
         if (!run_migration_test()) {

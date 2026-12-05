@@ -223,3 +223,23 @@ python3 tools/plot_cyclictest.py ... --dark \
 - `include/time/hrtimer.h` / `kernel/time/hrtimer.c` —— oneshot/回退睡眠；
 - `docs/realtime/RT_DEMO_RESULTS.md`、`R0_BASELINE.md` —— 相关调度/IRQ
   延迟基线。
+
+
+## 4. aarch64 真机：RK3588 + CNTP oneshot
+
+2026-12-05。`VNPU=0`，SMP=8，`RT_TEST=1` 首次在真机上跑 1ms 周期：
+
+```text
+=== CYCLICTEST: PASS period=1000000 warmup=100 cycles=2000 samples=2000     min=2916 avg=3100 p50=3041 p99=3750 p999=3750 max=3750     stddev=203 jitter=834 drift=208 overrun_ppm=0     irq_n=2000 irq_min=291 irq_avg=416 irq_p99=541 irq_max=541     overruns=0 early=0 hog=1 hog_iters=425752523     hist=0/0/2000/0/0/0/0/0 ===
+```
+
+- 周期从 tick 回退的 10ms 降到 **1ms**；hrtimer 用 CNTP_CVAL/PPI 26；
+- 全部 2000 个样本落在 **2–5µs** 桶；p99/max 约 **3.75µs**；
+- timer ISR 入口 0.29–0.54µs，剩余是唤醒 RT 线程的调度时间；
+- `overruns=0`；
+- 同一次运行 OSLAT：`avg=85ns max=3500ns over_10us=0`。
+
+同一次 `RT_TEST=1` 里还有几个非 cyclictest 的小项没有收掉：
+`RT WORKER TEST` 的共享页 `shm->ticks` 只看到 20/200ms（worker 本身按
+1ms 醒）、`RT OBS TEST` 的 watchdog、`RT EVENT TEST` 的 event-sync。
+cyclictest/OSLAT 走 hrtimer + 调度路径，不依赖这些共享页计数。
