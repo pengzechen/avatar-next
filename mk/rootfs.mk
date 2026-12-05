@@ -188,14 +188,17 @@ ifeq ($(ARCH),x86_64)
 # rootfs 里仍落名 initrd —— 必须和 guest_loader.h 的 GUEST_LINUX_INITRD_PATH 一致。
 GUEST_LINUX_FILES := imgs/guests/x86_64/bzImage imgs/guests/x86_64/initrd.gz
 else ifeq ($(ARCH),aarch64)
-GUEST_LINUX_FILES := imgs/guests/aarch64/linux.bin $(GUEST_LINUX_DTB_SRC) \
+# $(sort ...) 去重：GUEST_LINUX_DTB_SRC / BASE_DTB_SRC / MULTI_DTBS 在默认
+# GICv3 配置下会同时包含 linux-gicv3.dtb，重复的同一目标会让 make 报
+# "target ... given more than once in the same rule"。
+GUEST_LINUX_FILES := $(sort imgs/guests/aarch64/linux.bin $(GUEST_LINUX_DTB_SRC) \
                      $(GUEST_LINUX_BASE_DTB_SRC) $(GUEST_LINUX_MULTI_DTBS) \
-                     imgs/guests/aarch64/initrd.gz
+                     imgs/guests/aarch64/initrd.gz)
 else
 # RISC-V 的 guest 镜像（DTB 是 imgs/guests/rv64/linux.dts 用 dtc 生成的，见该文件头；
 # linux-smpN.dtb 由 tools/gen_rv64_smp_dtb.py 生成，运行期 -c N 按 N 选）
-GUEST_LINUX_FILES := imgs/guests/rv64/linux.bin imgs/guests/rv64/linux.dtb \
-                     $(RISCV_GUEST_SMP_DTBS) imgs/guests/rv64/initrd.gz
+GUEST_LINUX_FILES := $(sort imgs/guests/rv64/linux.bin imgs/guests/rv64/linux.dtb \
+                     $(RISCV_GUEST_SMP_DTBS) imgs/guests/rv64/initrd.gz)
 endif
 else
 GUEST_LINUX_FILES :=

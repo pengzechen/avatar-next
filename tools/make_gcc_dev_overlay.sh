@@ -41,7 +41,7 @@ fi
 if [ ! -x "$APK_STATIC" ]; then
     tmp=$(mktemp -d /tmp/apk-tools-XXXXXX)
     echo "==> downloading apk-tools-static $APK_TOOLS_VER"
-    curl -fL --max-time 120 -o "$tmp/apk.apk" \
+    curl -4 -fL --max-time 120 -o "$tmp/apk.apk" \
         "https://dl-cdn.alpinelinux.org/alpine/$ALPINE_BRANCH/main/x86_64/apk-tools-static-$APK_TOOLS_VER.apk"
     tar -xzf "$tmp/apk.apk" -C "$tmp" sbin/apk.static
     install -m 0755 "$tmp/sbin/apk.static" "$APK_STATIC"
@@ -62,7 +62,8 @@ printf '%s\n' \
 echo "==> installing Alpine musl gcc/g++/binutils/make for $ARCH"
 update_ok=0
 for i in 1 2 3; do
-    if "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted -U update \
+    # 加超时：IPv6 黑洞时 apk 自己不会超时，会让 make 无限期停住。
+    if timeout 180 "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted -U update \
         >/tmp/gcc-dev-apk-update-$ARCH.log 2>&1; then
         update_ok=1
         break
@@ -76,18 +77,11 @@ if [ "$update_ok" != 1 ]; then
     exit 1
 fi
 
-# --no-scripts：跨架构安装，不能真的 chroot 进去跑 post-install
-add_ok=0
-for i in 1 2 3; do
-    if "$APK_STATIC" --root "$OUT" --arch "$ARCH" --allow-untrusted --no-scripts \
-        add $GCC_PKGS >/tmp/gcc-dev-apk-add-$ARCH.log 2>&1; then
-        add_ok=1
-        break
-    fi
-    echo "    apk add failed (attempt $i/3), retrying..." >&2
-    sleep 2
-done
-if [ "$add_ok" != 1 ]; then
+# 不用 `apk add` 直接下包：apk 会优先连 IPv6，遇到黑洞时会卡死在大包上
+# （实测 gcc 44 MiB，6 分钟无进展）。apk_local_install.sh 用 curl -4 逐个
+# 下载，再 --no-network 从本地文件安装。
+if ! timeout 1800 "$ROOT/tools/apk_local_install.sh" "$ARCH" "$OUT" $GCC_PKGS \
+        >/tmp/gcc-dev-apk-add-$ARCH.log 2>&1; then
     echo "ERROR: apk add failed, see /tmp/gcc-dev-apk-add-$ARCH.log" >&2
     tail -30 /tmp/gcc-dev-apk-add-$ARCH.log >&2
     exit 1
