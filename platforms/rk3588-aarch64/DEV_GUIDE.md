@@ -134,6 +134,11 @@ sudo cp build/rk3588-aarch64/kernel_aarch64.bin /mnt/
 sudo umount /mnt
 ```
 
+```bash
+# C. 卡在笔记本时，只更新 p1 内核/boot.scr + p2 rootfs（保留 p3）
+sudo tools/update_sd_rootfs.sh --device /dev/sda
+```
+
 ```text
 # B. 在 U-Boot 里用 TFTP 取，再 fatwrite 回 p1（不要直接 go）
 setenv ipaddr 192.168.100.2
@@ -167,3 +172,38 @@ reset
 | p3 数据区 | 已格式化但内核不自动挂载；需要时再补 `/dev` + mount 支持 |
 
 U-Boot 版本：`U-Boot 2025.04`（SPI Flash）。它不保存环境，网络参数每次都要设。
+
+
+## 7. SD 性能现状（实测）
+
+RK3588 的 dwmmc 驱动已经在 ACMD6 之后用 **CMD6 (SWITCH_FUNC)** 把卡切到
+**High Speed 50 MHz**。同一张卡、4K ext4 rootfs 的实测：
+
+| 项目 | 25 MHz | 50 MHz HS |
+|------|--------|-----------|
+| 文件顺序读（4 MiB dd） | 5.5 MB/s | **9.0 MB/s** |
+| 文件写（4 MiB dd） | 386 KB/s | **442 KB/s** |
+| 驱动 raw 1 MiB 写 | 5.9 MB/s | 5.9 MB/s |
+| 驱动 raw 256 KiB 写 | 5.7 MB/s | 5.7 MB/s |
+| 驱动 raw 64 KiB 写 | 4.6 MB/s | 4.6 MB/s |
+| 驱动 raw 4 KiB 写 | 0.76 MB/s | 0.76 MB/s |
+
+**瓶颈不在驱动的顺序吞吐**：raw 1 MiB 能到 5.9 MB/s。问题在文件系统路径：
+
+- lwext4 把 1 MiB 文件写拆成上千个 **2–4 KiB** 的 bwrite，且 LBA **不连续**
+  （journal / 元数据和数据交错），每次小写都要等卡编程；
+- 卡对小随机写的延迟约 5 ms，这是 **卡本身的随机写性能**；
+- 试过 32 KiB ext4：lwext4 拆成 2 KiB 且 LBA 不连续，写反而降到
+  0.21 MB/s；64 KiB ext4 能挂载但文件访问失败（QEMU 里 `/bin/sh` ENOMEM），
+  所以 rootfs 保持 **4 KiB 块**；
+- 试过 256 KiB 写合并缓存：因为 bwrite 的 LBA 本身不连续，缓存只能按
+  2–4 KiB 刷，吞吐没有提升，已移除（避免错误的掉电语义）。
+
+**建议**：
+1. 写密集型场景换 **A1/A2 规格的 SD 卡**——随机写差距最大，这是当前最有效
+   的提升；
+2. 读已经通过 50 MHz HS 提升到 9 MB/s；后续可加 IDMAC DMA（顺序读写还能
+   再提高）；
+3. 如果以后接受掉电一致性风险，可以做 **journal-aware write-back cache**
+   （按 LBA 合并、journal 前强制 flush），不要把普通 reorder cache 用在
+   ext4 journal 上。

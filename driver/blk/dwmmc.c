@@ -157,6 +157,7 @@
 /* 目标速度 */
 #define DWMMC_INIT_HZ 400000U
 #define DWMMC_WORK_HZ 25000000U
+#define DWMMC_HS_HZ 50000000U
 
 /* 编译期开关：1=注册为根块设备；0=只做初始化/读自检（Bring-up 用） */
 #ifndef DWMMC_ROOT
@@ -630,6 +631,51 @@ static int dwmmc_parse_csd(const uint32_t resp[4])
 
 /* ── 卡初始化 ──────────────────────────────────────────────────────── */
 
+/*
+   CMD6 (SWITCH_FUNC) 把卡切到 High Speed 模式，然后把卡时钟提到 50 MHz。
+   返回 0 表示已经切到 50 MHz；-1 表示 CMD6/切换失败（调用方保持 25 MHz）。
+
+   CMD6 的参数：mode=1 (set)，group1 (access mode) = 1 (high speed)，
+   其余 function group 置 0xF 表示不改变：
+       0x80FFFFF1
+   返回 64 字节 switch status；status[13] bit1 表示支持 high speed。
+*/
+static int dwmmc_switch_high_speed(void)
+{
+    uint8_t status[64];
+    uint32_t resp[4];
+
+    dwmmc_wr(DWMMC_BLKSIZ, 64);
+    dwmmc_wr(DWMMC_BYTCNT, 64);
+    dwmmc_clear_irq();
+
+    uint32_t flags = SDMMC_CMD_R1 | CMD_DAT_EXP | CMD_PRV_DAT_WAIT;
+    if (dwmmc_send_cmd(6, 0x80FFFFF1U, flags, resp) != 0) {
+        KLOG_WARN("[dwmmc] CMD6 (switch high-speed) failed\n");
+        dwmmc_wr(DWMMC_BLKSIZ, DWMMC_BLOCK_SIZE);
+        return -1;
+    }
+    if (dwmmc_pio_transfer(status, sizeof(status), true) != 0) {
+        KLOG_WARN("[dwmmc] CMD6 switch status read failed\n");
+        dwmmc_wr(DWMMC_BLKSIZ, DWMMC_BLOCK_SIZE);
+        return -1;
+    }
+    dwmmc_wr(DWMMC_BLKSIZ, DWMMC_BLOCK_SIZE);
+
+    if (!(status[13] & 0x02U)) {
+        KLOG_INFO("[dwmmc] card does not advertise high-speed mode, stay 25 MHz\n");
+        return -1;
+    }
+
+    if (dwmmc_set_clock(DWMMC_HS_HZ) != 0) {
+        KLOG_WARN("[dwmmc] failed to set 50 MHz, stay 25 MHz\n");
+        return -1;
+    }
+
+    KLOG_INFO("[dwmmc] high-speed mode: 50 MHz\n");
+    return 0;
+}
+
 static int dwmmc_card_init(void)
 {
     uint32_t resp[4] = { 0 };
@@ -738,18 +784,20 @@ static int dwmmc_card_init(void)
     /* CMD16: SET_BLOCKLEN=512（SDHC 固定 512，失败不致命） */
     dwmmc_send_cmd(16, DWMMC_BLOCK_SIZE, SDMMC_CMD_R1, NULL);
 
-    /* 切 4-bit 和 25 MHz 工作时钟 */
+    /* 切 4-bit；先尝试 CMD6 高速模式，失败则回退 25 MHz。 */
     dwmmc_wr(DWMMC_CTYPE, CTYPE_4BIT);
-    if (dwmmc_set_clock(DWMMC_WORK_HZ) != 0) {
-        KLOG_ERROR("[dwmmc] failed to set 25 MHz\n");
-        return -1;
+    if (dwmmc_switch_high_speed() != 0) {
+        if (dwmmc_set_clock(DWMMC_WORK_HZ) != 0) {
+            KLOG_ERROR("[dwmmc] failed to set 25 MHz\n");
+            return -1;
+        }
     }
 
     g_dwmmc.initialized = true;
 
     KLOG_INFO("[dwmmc] SD card: %llu MiB, CSD v%u.0, RCA=0x%08x, 4-bit @ %u Hz\n",
               (unsigned long long)(g_dwmmc.capacity >> 20), (unsigned)(g_dwmmc.csd_structure + 1), g_dwmmc.rca,
-              (unsigned)DWMMC_WORK_HZ);
+              (unsigned)(dwmmc_rd(DWMMC_CLKDIV) == 0 ? DWMMC_HS_HZ : DWMMC_WORK_HZ));
     if (!sdhc && g_dwmmc.csd_structure == 0)
         KLOG_DEBUG("[dwmmc] SDSC card: CMD arguments are byte addresses\n");
 
