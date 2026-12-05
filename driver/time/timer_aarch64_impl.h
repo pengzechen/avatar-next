@@ -99,10 +99,14 @@ void timer_arch_program_oneshot_ns(uint64_t deadline_ns)
     uint64_t ticks = (deadline_ns / 1000000000ULL) * freq +
                      ((deadline_ns % 1000000000ULL) * freq) / 1000000000ULL;
     uint64_t now = READ_CNTPCT_EL0();
-    if (ticks <= now)
-        ticks = now + 1;
+    uint64_t delta = (ticks > now) ? (ticks - now) : 1;
 
-    WRITE_CNTP_CVAL_EL0(ticks);
+    /*
+       用 CNTP_TVAL 的相对值，而不是 CNTP_CVAL 绝对比较值。两者硬件
+       等价，但 TVAL 和 100Hz tick 走完全相同的写路径，避免某些状态下
+       CVAL 写入与已使能的 timer 竞争导致 oneshot 在中途丢触发。
+    */
+    WRITE_CNTP_TVAL_EL0(delta);
     WRITE_CNTP_CTL_EL0(CNTV_CTL_ENABLE);
 }
 
