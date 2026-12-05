@@ -84,9 +84,11 @@ wait_count() {
 GST='Linux (none) 6.2.15'
 # 宿主 busybox 提示符。原来等的是 "Launching busybox shell" 这句 banner，
 # 但它已经从内核里删掉了（grep 不到任何打印点），脚本会一直误报「宿主没起来」。
-# 与 vmm_helper_regress.sh 用同一条判据：提示符可能是 `~ #` 也可能是 `/ #`，
-# 且不一定带换行，所以用正则 + 行尾锚点。
-HOST='[~/] # $'
+# 与 vmm_helper_regress.sh 用同一条判据：提示符可能是 `~ #` 也可能是 `/ #`。
+# 不要加行尾锚点 `$`：内核的 SMP/Preemptive 日志可能在提示符之后同一行里
+# 继续输出（实测 `/ # [INFO][C0] kernel/main.c:324: ...`），锚定行尾会一直
+# 等不到 —— 提示符出现就说明 shell 已经能读命令了。
+HOST='[~/] #'
 PASS=0; FAIL=0
 ok()   { echo "   ✓ $*"; PASS=$((PASS + 1)); }
 bad()  { echo "   ❌ $*"; FAIL=$((FAIL + 1)); }

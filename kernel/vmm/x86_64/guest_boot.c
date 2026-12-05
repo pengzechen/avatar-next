@@ -124,8 +124,9 @@ static void *gpa_ptr(vm_t *vm, uint64_t gpa)
      "APIC: ACPI MADT or MP tables are not detected"
      "Switch to virtual wire mode setup with no configuration"
    于是 Local APIC 未被正常启用, 中断起不来(`Attempted to kill the idle
-   task` panic)。只提供 LAPIC + ISA 中断源, 不提供 IOAPIC(本 VMM 未
-   实现 IOAPIC, 声明了内核会去用然后失败)。
+   task` panic)。表里提供 LAPIC + ISA/PCI 总线 + IOAPIC 桩 + 与 Linux
+   默认值一致的 type-3 中断源映射；IOAPIC 的重定向表由 guest 自己写,
+   VMM 在注入时按它决定向量/目的地(见 vmm_arch_irq_raise)。
    ================================================================
 */
 #define MP_TABLE_GPA 0x9F800ULL
@@ -167,7 +168,6 @@ static void build_mptable(vm_t *vm)
     uint32_t o = 44; /* 条目紧跟在 44 字节头之后 */
     uint16_t nent = 0;
     int nr_cpu = vm->cfg.nr_vcpus;
-    static const uint8_t irq[5] = { 0, 1, 3, 4, 14 };
 
     if (nr_cpu < 1)
         nr_cpu = 1;
@@ -188,7 +188,7 @@ static void build_mptable(vm_t *vm)
          [3]    CPU flags: bit0 enabled, bit1 BSP(只能有一个)
          [4..7] CPUID signature(EAX of leaf 1)
          [8..11] feature flags(EDX of leaf 1)
-       0x800 的缓冲区在 12 颗 CPU 时用 44 + 12*20 + 24 = 308 字节,
+       0x800 的缓冲区在 12 颗 CPU 时用 44 + 12*20 + 3*8 + 16*8 = 436 字节,
        离 +0x400 的浮点指针结构还远。
     */
     for (int i = 0; i < nr_cpu; i++) {
@@ -221,12 +221,44 @@ static void build_mptable(vm_t *vm)
     nent++;
 
     /*
-       不写 type-3(ISA 中断源)条目：写了内核会判定为 symmetric I/O
-       模式并依赖 IOAPIC 投递中断, 而本 VMM 没有 IOAPIC 实体 ⇒ 中断全无 ⇒
-       `Attempted to kill the idle task`。只留 LAPIC + 总线, 内核走
-       virtual-wire(LAPIC 直连), 我们的 vLAPIC 定时器才起作用。
+       ── type-3(ISA 中断源)条目：必须显式写 ──────────────────────
+
+       没有 type-3 条目时 Linux 会打
+         "BIOS bug, no explicit IRQ entries, using default mptable.
+          (tell your hw vendor)"
+       然后自己合成一份默认映射（`construct_default_ioirq_mptable`：
+       IRQ0→INTIN2、IRQ n→INTIN n(n≠2)、再加一条 8259A→INTIN0 的 ExtINT）。
+       我们现在写的**就是同一份映射**，所以行为不变，只是不再触发那条
+       pr_err —— 它会把「VMM 交付的 MP 表」说得像一块坏主板。
+
+       为什么可以写：IO-APIC 虽然只是寄存器桩，但 guest 写进来的重定向表
+       是 VMM 的权威来源 —— `vmm_arch_irq_raise()` 按 RT 项决定向量/目的地，
+       再由 vLAPIC 投递（串口 IRQ4 走的就是这条路）。真正不能做的是
+       "声明了 IO-APIC 却完全忽略 guest 的重定向表"，那才会中断全无。
     */
-    (void)irq;
+    for (int i = 0; i < 16; i++) {
+        if (i == 2)
+            continue;                    /* IRQ2 是 8259A 级联线, 不映射 */
+        t[o] = 3;                        /* MP_INTSRC */
+        t[o + 1] = 0;                    /* mp_INT */
+        mp_w(t, o + 2, 0, 2);            /* irqflag: 默认(edge, active high) */
+        t[o + 4] = 0;                    /* srcbus = ISA (bus 0) */
+        t[o + 5] = (uint8_t)i;           /* srcbusirq */
+        t[o + 6] = 0;                    /* dstapic = IOAPIC 0 */
+        t[o + 7] = (uint8_t)(i ? i : 2); /* IRQ0 -> INTIN2 */
+        o += 8;
+        nent++;
+    }
+    /* 8259A → INTIN0 的 ExtINT 条目(默认表里的最后一条) */
+    t[o] = 3;
+    t[o + 1] = 3; /* mp_ExtINT */
+    mp_w(t, o + 2, 0, 2);
+    t[o + 4] = 0;
+    t[o + 5] = 0;
+    t[o + 6] = 0;
+    t[o + 7] = 0;
+    o += 8;
+    nent++;
 
     memcpy(t, "PCMP", 4);
     mp_w(t, 4, o, 2);

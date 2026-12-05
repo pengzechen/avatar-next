@@ -236,7 +236,13 @@ extern volatile uint64_t g_guest_entry_x0;
      nox2apic                     本 VMM 不做 x2APIC, 正好与实现一致
      no_timer_check               跳过对 PIT/LAPIC 的时钟校验(桩设备不产生中断)
      irqpoll                      没有外部设备中断时的兜底轮询
-     pci=conf1 pci=nomsi          我们没做 PCI 配置空间(桩返回全 1)
+
+   注意： **不要再加 `pci=conf1 pci=nomsi`**。guest 内核现在按最小配置
+   构建为 `CONFIG_PCI=n`(没有 PCI 设备, 也不需要扫总线)；CONFIG_PCI=n 时
+   `pci=` 参数没有注册, 内核会把它当未知参数打一行
+   "Unknown kernel command line parameters"。之前那行 `PCI: Fatal: No config
+   space access function found` 正是 PCI 在空总线上探测失败产生的, 关掉 PCI
+   后自然消失。
 
    注意： 不要再加 `tsc=unstable`：guest 的 TSC 就是宿主的 TSC(嵌套 VMX,
       我们没写 TSC_OFFSET), 而 CPUID 0x15/0x16 是透传宿主真值的,
@@ -246,7 +252,7 @@ extern volatile uint64_t g_guest_entry_x0;
 #define GUEST_LINUX_BOOTARGS \
     "quiet console=ttyS0 earlycon=uart8250,io,0x3f8 earlyprintk=serial,ttyS0,115200 " \
     "rdinit=/init ibt=off " \
-    "no_timer_check pci=conf1 pci=nomsi " \
+    "no_timer_check " \
     "lapic panic_on_warn=0 oops=panic "
 
 /* x86 没有 DTB, 也不需要摘节点 */

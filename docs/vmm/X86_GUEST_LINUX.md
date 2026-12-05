@@ -874,9 +874,9 @@ LOC:       1597   Local timer interrupts
 字节会永久丢失（`GUEST_CONSOLE.md` §2 记了这条隐患）。实测一次灌 55 字符的
 长命令行会被拆散（`interecho: not found`）；短命令没问题。
 
-### 10.1 ⚠️ `CONFIG_SERIAL_8250_DETECT_IRQ` **必须保持 =y**
+### 10.1 ★ `CONFIG_SERIAL_8250_DETECT_IRQ` 现在是 **=n**（0xFF 探测字节已消失）
 
-开机时串口上会出现**一个游离的 `0xFF`** 字节，位置固定在：
+历史上开机时串口上会出现**一个游离的 `0xFF`** 字节，位置固定在：
 
 ```
 Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled\r\r\n <0xFF> [    1.62] serial8250: ttyS0 at I/O 0x3f8 ...
@@ -891,19 +891,72 @@ IRQ 线** —— 先 `IER=0x0f` 打开全部中断，再故意往 THR 写一个 
 `UPF_AUTO_IRQ`）。真机有 ACPI，端口由 `serial8250_pnp` 认领、flags 里没有
 `UPF_AUTO_IRQ`，所以看不到。
 
-**试过把它去掉，结论是去不掉**：关掉 `CONFIG_SERIAL_8250_DETECT_IRQ` 后探测不再
-发生，但 `STD_COMX_FLAGS` 里那个 `UPF_AUTO_IRQ` 一没，驱动就会**保留**
+**曾经"去不掉"的原因**：关掉 `CONFIG_SERIAL_8250_DETECT_IRQ` 后探测不再发生，
+但 `STD_COMX_FLAGS` 里那个 `UPF_AUTO_IRQ` 一没，驱动就会**保留**
 `SERIAL_PORT_DFNS` 表里写死的 `irq = 4`，于是改为等 IRQ 4 的 RX 中断 ——
-而我们的 PIC / IO-APIC 桩**永远不产生中断**，RX 就此死掉。
-实测：`/init` 跑到 `busybox/mount/grep` 之后**卡死，键盘输入没有任何反应**。
+而当时 §10.0 的 IRQ4 投递链还没接上（PIC / IO-APIC 桩不产生中断），
+RX 就此死掉。实测：`/init` 跑到 `busybox/mount/grep` 之后**卡死**。
 
-**现在的状态（§10.0 之后）**：探测**成功**了 —— `irq = 4`、IRQ4 真在投中断
-（`/proc/interrupts` 里 `4: 124 IO-APIC 4-edge ttyS0`）。那个 `0xFF` 字节**仍然
-在**（探测照样往 THR 写它），但驱动认领了 IRQ4 走中断路径，输入不再依赖 8ms
-轮询。也就是 §10.0 里说的"正道"已经做了。
+**现在可以关了**：§10.0 把 IRQ4 真正接上之后，`irq = 4` 这条路径是通的 ——
+VMM 在每次 entry 按 guest 自己编的 IO-APIC `RT[4]` 抬线，vLAPIC 投 vector。
+所以当前 guest 内核按 `CONFIG_SERIAL_8250_DETECT_IRQ=n` 重建，`autoconfig_irq()`
+不再执行，那个 `0xFF` 也就不再出现。判据（`/proc/interrupts`）仍然是：
 
-> 历史：探测失败时 `port->irq = (irq > 0) ? irq : 0;` → 0 → 驱动退化成定时器
-> 轮询 —— 输入能用的代价是 8ms 延迟 + 驱动永远停在退化路径上。
+```
+  4:        124   IO-APIC   4-edge      ttyS0
+LOC:       1597   Local timer interrupts
+```
+
+> 别把 `DETECT_IRQ` 改回 `=y`：0xFF 会立刻回来，而且它只是探测的副产物，
+> 对功能没有任何帮助。
+
+### 10.2 最小 guest 配置（重建 `bzImage` 的命令）
+
+仓库里的 `imgs/guests/x86_64/bzImage` 是从 `~/kbuild/linux-def` 用 **musl 交叉
+编译器**重建的 defconfig + 以下最小改动：
+
+```bash
+cd ~/kbuild/linux-def
+./scripts/config --disable SERIAL_8250_DETECT_IRQ \
+                 --disable PTP_1588_CLOCK_KVM \
+                 --disable X86_MCE \
+                 --disable PCI
+make olddefconfig
+cp .config /tmp/guest-x86.config
+
+# 换编译器必须全量重来（见 CLAUDE.md 的变体/头文件依赖说明）
+make mrproper
+cp /tmp/guest-x86.config .config && make olddefconfig
+export PATH=$PATH:$HOME/Desktop/Software/compiler/x86_64-linux-musl-cross/bin
+make ARCH=x86_64 CROSS_COMPILE=x86_64-linux-musl- -j8 bzImage
+cp arch/x86/boot/bzImage <repo>/imgs/guests/x86_64/bzImage
+```
+
+四项各自消掉一条开机噪声：
+
+| 配置 | 消掉的日志 | 原因 |
+|---|---|---|
+| `SERIAL_8250_DETECT_IRQ=n` | 游离的 `0xFF` | 不再跑 `autoconfig_irq()`；IRQ4 已由 §10.0 真正投递 |
+| `PCI=n` | `PCI: Fatal: No config space access function found` | 本 guest 没有 PCI 设备；空总线上 conf1 探测必然失败 |
+| `PTP_1588_CLOCK_KVM=n` | `fail to initialize ptp_kvm` | 没有 KVM hypervisor；`-ENODEV` 路径仍会 `pr_err` |
+| `X86_MCE=n` | `mce: Unable to init MCE device (rc: -5)` | CPUID 不报 MCE；`mce_available()` 为假，设备初始化必然失败 |
+
+`/bin/sh: can't access tty; job control turned off` **不是 VMM 的问题**，也
+不建议再折腾：PID 1 已经是会话/进程组领头，`setsid` 必然失败，busybox 的
+`cttyhack` 同样无效（2026-09 实测）。initrd 里的 `/init` 有完整说明
+（`imgs/guests/initrd-common/init`）。
+
+配套的两处 VMM/引导侧改动：
+
+- x86 的 `GUEST_LINUX_BOOTARGS` 去掉了 `pci=conf1 pci=nomsi`：`PCI=n` 时
+  `pci=` 参数没有注册，留着会多一行
+  `Unknown kernel command line parameters`。
+- `build_mptable()` 现在显式写 type-3 IRQ 条目（与 Linux
+  `construct_default_ioirq_mptable()` 的默认映射逐项一致：IRQ0→INTIN2、
+  IRQ n→INTIN n、8259A→INTIN0）。不写时内核会打
+  `BIOS bug, no explicit IRQ entries, using default mptable. (tell your hw vendor)`
+  —— 明明是我们自己合成的表，却像一块坏主板。写与不写行为完全一致，
+  因为写的就是内核本来要合成的那一份。
 
 ## 11. 同内核多 VM（每 VM 一份 EPT + 按需分页）
 
