@@ -61,10 +61,18 @@ void net_init(void)
     mutex_init(&g_net_core_mutex);
     g_net_core_ready = true;
 
+#if defined(PLATFORM_RK3588)
+    /* 真机：PC 网口 192.168.100.1/24，板子 .2 */
+    IP4_ADDR(&ipaddr, 192, 168, 100, 2);
+    IP4_ADDR(&netmask, 255, 255, 255, 0);
+    IP4_ADDR(&gw, 192, 168, 100, 1);
+    IP4_ADDR(&lease, 192, 168, 100, 1);
+#else
     IP4_ADDR(&ipaddr, 192, 168, 7, 1);
     IP4_ADDR(&netmask, 255, 255, 255, 0);
     IP4_ADDR(&gw, 192, 168, 7, 2); /* QEMU user-net 的宿主/网关 */
     IP4_ADDR(&lease, 192, 168, 7, 2);
+#endif
 
     lwip_init();
 
@@ -101,8 +109,13 @@ void net_init(void)
        真正唤醒 net-poll 的钩子。
     */
 
-    KLOG_INFO("[net] IPv4 addr=192.168.7.1 mask=255.255.255.0 gw=192.168.7.2\n");
+    KLOG_INFO("[net] IPv4 addr=%u.%u.%u.%u mask=%u.%u.%u.%u gw=%u.%u.%u.%u\n",
+              ip4_addr1(&ipaddr), ip4_addr2(&ipaddr), ip4_addr3(&ipaddr), ip4_addr4(&ipaddr),
+              ip4_addr1(&netmask), ip4_addr2(&netmask), ip4_addr3(&netmask), ip4_addr4(&netmask),
+              ip4_addr1(&gw), ip4_addr2(&gw), ip4_addr3(&gw), ip4_addr4(&gw));
+#if !defined(PLATFORM_RK3588)
     dhcp_server_init(&ipaddr, &netmask, &lease);
+#endif
     tcp_echo_init();
     bwtest_init();
 #if defined(RUN_NGINX_TEST)

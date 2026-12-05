@@ -17,8 +17,15 @@ else ifeq ($(ETH),cvitek)
     else
         $(error ETH=cvitek is only supported on ARCH=riscv64)
     endif
+else ifeq ($(ETH),r8169)
+    ifeq ($(ARCH),aarch64)
+        DRIVER_SRCS_CFLAGS += driver/eth/r8169.c
+        CFLAGS             += -DDRIVER_ETH_R8169=1
+    else
+        $(error ETH=r8169 is only supported on ARCH=aarch64)
+    endif
 else ifeq ($(ETH),none)
 else ifeq ($(ETH),)
 else
-    $(error Invalid ETH. Use: none, virtio or cvitek)
+    $(error Invalid ETH. Use: none, virtio, cvitek or r8169)
 endif

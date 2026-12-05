@@ -17,6 +17,10 @@ setenv netmask 255.255.255.0
 
 echo "Avatar OS: SD kernel + SD rootfs"
 
+# 板载 RTL8125 在 PCIe 上；内核的 r8169 驱动直接用 U-Boot 枚举好的
+# I/O BAR（0xf3100000），所以必须先跑 pci enum。
+pci enum
+
 # 正常路径：内核从 SD p1 读，rootfs 从 SD p2 挂。
 # 这样不依赖网络，冷启动也最快；改了内核就 fatwrite 回 p1。
 if fatload mmc 1:1 0x400000 kernel_aarch64.bin; then

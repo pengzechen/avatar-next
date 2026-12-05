@@ -17,3 +17,8 @@
 - TFTP 只用于取内核再 `fatwrite` 回 p1；`tftpwindowsize=1`（32 会错块），
   不要 tftp 后直接 `go`
 - U-Boot 不保存环境，网络参数每次都要设
+
+- 以太网：板载 RTL8125（PCIe），`driver/eth/r8169.c`，纯轮询；
+  `boot.scr` 先 `pci enum`，I/O BAR `0xf3100000`；板子 IP
+  `192.168.100.2/24`，PC `192.168.100.1`
+- SSH 目前能建 TCP 连接但 dropbear banner 卡住；ping/TCP echo/HTTP 正常

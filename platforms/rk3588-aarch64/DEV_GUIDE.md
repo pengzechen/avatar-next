@@ -207,3 +207,24 @@ RK3588 的 dwmmc 驱动已经在 ACMD6 之后用 **CMD6 (SWITCH_FUNC)** 把卡�
 3. 如果以后接受掉电一致性风险，可以做 **journal-aware write-back cache**
    （按 LBA 合并、journal 前强制 flush），不要把普通 reorder cache 用在
    ext4 journal 上。
+
+
+## 8. 以太网（板载 RTL8125）
+
+板载 2.5G 口是 PCIe 的 RTL8125，驱动在
+[`driver/eth/r8169.c`](../../driver/eth/r8169.c)，纯轮询（不注册 INTx）。
+
+- `boot.scr` 在 `go` 之前执行 **`pci enum`**；U-Boot 把 RTL8125 的
+  I/O BAR 映射到 CPU 物理地址 **`0xf3100000`**（实测 8/16/32-bit 访问都
+  正常），内核 r8169 直接用它。
+- DMA 描述符/缓冲在 **`0xEC000000`**：这段在 `0xC0000000-0xFFFFFFFF`
+  的 Device 映射里，PMM 不用，CPU/NIC 天然一致，不需要 cache 维护。
+- 板子 IP：**`192.168.100.2/24`**，网关/PC 是 `192.168.100.1`。
+  改 `net/net.c` 里的 `PLATFORM_RK3588` 分支。
+- 实测（`ping` 56/800/1400 字节、kernel TCP echo `:1234`、HTTP `:80`）
+  全部正常；host 侧 USB 网卡是 100M，所以链路协商到 100M full。
+- 如果网线插在另一个 RTL8125 口上，I/O BAR 可能是 `0xf4100000`，
+  改 `platform.conf` 的 `eth.base` 即可。
+- **SSH 已知问题**：22 端口能建立 TCP 连接，但 dropbear 的 SSH banner
+  卡住；TCP/HTTP/ping 正常，属于 dropbear/网络栈（不是网卡驱动）的后续
+  问题。
