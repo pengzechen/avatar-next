@@ -56,28 +56,45 @@ ip route
 ip neigh        # 空表（没有导出 lwIP ARP 表）
 ```
 
-**只读**：`ip addr add/del`、`ip route add`、`ip link set` 等配置类请求没有
-实现，会返回 `Operation not supported`。Avatar 目前有一个静态 `av0` 和一个
-回环 `lo`，改地址仍然走 `net/net.c` 的 `net_init()`。
+**可写部分**：只支持切换 default route（用于在 `av0` / `wl0` 之间选默认
+通路）。busybox `ip` 的 `dev wl0` 依赖 `if_nametoindex()` /
+`SIOCGIFINDEX`，内核还没实现，所以要用 `via X`，由内核按网关所在
+子网自动选网卡：
 
-`ip addr` 现在同时 dump 两个接口（顺序与 Linux 一致，`lo` 是 ifindex 1）：
+```bash
+ip route replace default via 192.168.1.1    # 走 WiFi（wl0）
+ip route replace default via 192.168.100.1  # 走有线（av0）
+```
+
+`ip addr add/del`、`ip link set`、非 default 的 `ip route add` 仍然
+`Operation not supported`；地址本身还是 `net_init()` / DHCP 配。
+
+`ip addr` 会同时 dump `lo`、`av0`、`wl0`（顺序与 Linux 一致，lo 是 1）：
 
 ```text
 1: lo: <LOOPBACK,UP> mtu 65536 state UP qlen 1000
     link/loopback
     inet 127.0.0.1/8 scope host lo
 2: av0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP qlen 1000
-    link/ether 52:54:00:12:34:56
-    inet 192.168.7.1/24 brd 192.168.7.255 scope global av0
+    link/ether c0:74:2b:fa:92:04
+    inet 192.168.100.2/24 brd 192.168.100.255 scope global av0
+3: wl0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP qlen 1000
+    link/ether d0:39:57:60:e4:b1
+    inet 192.168.1.200/24 brd 192.168.1.255 scope global wl0
 ```
 
-`ip route` 会多出一条内核路由：
+`ip route` 默认仍然是有线优先：
 
 ```text
-default via 192.168.7.2 dev av0  src 192.168.7.1
-192.168.7.0/24 dev av0 scope link  src 192.168.7.1
+default via 192.168.100.1 dev av0  src 192.168.100.2
+192.168.100.0/24 dev av0 scope link  src 192.168.100.2
+192.168.1.0/24 dev wl0 scope link  src 192.168.1.200
 127.0.0.0/8 dev lo scope host
 ```
+
+所以 **默认 `ping baidu` 走 eth（av0）**。如果有线侧没有 NAT/外网，
+它会 100% 丢包；执行 `ip route replace default via 192.168.1.1` 后
+default 变成 wl0，`ping baidu` 才走 WiFi（实测 2/2，50–290 ms）。
 
 ### 回环接口 lo（2026-12）
 

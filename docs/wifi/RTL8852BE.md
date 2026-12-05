@@ -345,6 +345,21 @@ ap.html              100% |********************************|  4468  0:00:00 ETA
 
 TCP 也通了（AP 管理页面 4468 B，`wget` 100%）。
 
+netlink 现在同时列出三块网卡，默认路由仍是 eth：
+
+```
+ip addr   ->  lo / av0 (192.168.100.2) / wl0 (192.168.1.200)
+ip route  ->  default via 192.168.100.1 dev av0
+              192.168.100.0/24 dev av0
+              192.168.1.0/24 dev wl0
+```
+
+所以**默认 `ping baidu` 走 eth**；有线侧没有 NAT/外网时会 100% 丢包。
+用 `ip route replace default via 192.168.1.1` 把 default 切到 wl0 后，
+`ping baidu.com` 实测 2/2（50–290 ms）。切回：
+`ip route replace default via 192.168.100.1`。
+`dev wl0` 语法还不支持（缺 `SIOCGIFINDEX`），要用 `via X`。
+
 实现：
 
 - `net/lwip_port/netif_wifi.c`：wl0 的 lwIP netif。TX 把 pbuf 拼成
@@ -370,8 +385,9 @@ TCP 也通了（AP 管理页面 4468 B，`wget` 100%）。
 **下一步**：
 - 速率控制：现在数据帧固定 CCK1（2.4G），ping RTT 40~100ms；
   后续接 rtw89 的 RA/rate 表或至少按信号选 6/12/24M。
-- 默认路由/双网卡：av0 仍是默认；访问 AP LAN 以外的地址需要
-  切换默认网卡或加 metric。
+- 默认路由/双网卡：av0 仍是默认；`ip route replace default via X`
+  可以切到 wl0。缺少 `SIOCGIFINDEX`，所以 `ip ... dev wl0` 名称解析
+  还不行，`ifconfig wl0` 也还不支持。
 - TCP 吞吐、DHCP lease 续约、netlink/ifconfig 暴露 wl0。
 - DMA 区已减压：`RTW89_PCI_RX_BUF_SIZE` 从 11460 降到 **4096**
   （`pci.h` 加了 `#ifndef` 守卫，`drivers.mk` 覆盖；我们不做 A-MPDU）。

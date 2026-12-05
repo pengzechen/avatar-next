@@ -157,17 +157,64 @@ static void fill_net_info(struct netif *n, net_info_t *out, const char *name, bo
 
 int net_get_info(net_info_t *out)
 {
-    struct netif *n = netif_default;
+    struct netif *n = &g_lwip_netif;
 
-    if (!out || !g_net_ready || !n)
+    if (!out || !g_net_ready || !netif_is_up(n))
         return -1;
 
     /*
-       名字固定成 "av0"，不从 n->num 拼：加入 lo 之后 lwIP 给 av0 的
-       num 变成 1，拼出来会是 "av1"。av0 这个名字是 rootfs/文档/测试里
-       已经用熟的稳定名字，而网卡本身始终是唯一的物理 netif。
+       固定返回有线 av0，而不是 netif_default：默认网卡可以切到 wl0
+       （`ip route replace default via 192.168.1.1`），但 `ip addr` /
+       `ip link` 仍然要同时列出 av0 和 wl0。
     */
     fill_net_info(n, out, "av0", false);
+    return 0;
+}
+
+int net_get_wifi_info(net_info_t *out)
+{
+    struct netif *n = wifi_netif_get();
+
+    if (!out || !n || !g_net_ready)
+        return -1;
+    if (ip4_addr_isany_val(*netif_ip4_addr(n)))
+        return -1;
+
+    fill_net_info(n, out, "wl0", false);
+    return 0;
+}
+
+int net_get_default_info(net_info_t *out)
+{
+    struct netif *wl;
+
+    if (!out || !g_net_ready || !netif_default)
+        return -1;
+
+    wl = wifi_netif_get();
+    if (netif_default == &g_lwip_netif)
+        fill_net_info(netif_default, out, "av0", false);
+    else if (wl && netif_default == wl)
+        fill_net_info(netif_default, out, "wl0", false);
+    else
+        fill_net_info(netif_default, out, "net", false);
+    return 0;
+}
+
+int net_set_default_by_index(int index)
+{
+    struct netif *wl;
+
+    if (!g_net_ready || index <= 0)
+        return -1;
+
+    wl = wifi_netif_get();
+    if (index == netif_get_index(&g_lwip_netif))
+        netif_set_default(&g_lwip_netif);
+    else if (wl && index == netif_get_index(wl))
+        netif_set_default(wl);
+    else
+        return -1;
     return 0;
 }
 

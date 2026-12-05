@@ -50,8 +50,17 @@ typedef struct {
     bool loop;
 } net_info_t;
 
-/* 返回 0 成功；-1 = 网络还没初始化 / 没有默认 netif */
+/* 有线 av0 的快照；返回 0 成功，-1 = 网络还没初始化 / av0 没起来 */
 int net_get_info(net_info_t *out);
+
+/* WiFi wl0 的快照；返回 0 表示已加入 lwIP 且拿到 IPv4 地址。 */
+int net_get_wifi_info(net_info_t *out);
+
+/* 当前默认 netif（av0 或 wl0）的快照，供 `ip route` 生成默认路由。 */
+int net_get_default_info(net_info_t *out);
+
+/* 按 lwIP interface index 切换默认 netif（只允许 av0 / wl0）。 */
+int net_set_default_by_index(int index);
 
 /*
    回环接口快照（127.0.0.1/8）。rtnetlink 用它把 lo 一起 dump 出来，

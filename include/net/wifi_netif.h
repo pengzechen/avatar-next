@@ -25,4 +25,8 @@ int wifi_netif_input(const uint8_t *frame, size_t len);
 /* 查询 wl0 的 IPv4 配置（网络字节序的 4 字节）。返回 0 表示已拿到地址。 */
 int wifi_netif_get_ip(uint8_t ip[4], uint8_t mask[4], uint8_t gw[4]);
 
+/* 取 wl0 的 lwIP netif 指针；没加入/没编 WiFi 时返回 NULL。 */
+struct netif;
+struct netif *wifi_netif_get(void);
+
 #endif /* NET_WIFI_NETIF_H */

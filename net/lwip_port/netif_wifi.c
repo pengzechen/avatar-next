@@ -195,6 +195,11 @@ int wifi_netif_get_ip(uint8_t ip[4], uint8_t mask[4], uint8_t gw[4])
     return 0;
 }
 
+struct netif *wifi_netif_get(void)
+{
+    return g_wifi_added ? &g_wifi_netif : NULL;
+}
+
 #else /* !DRIVER_WIFI_RTL8852BE */
 
 int wifi_netif_add(void)
@@ -219,6 +224,11 @@ int wifi_netif_get_ip(uint8_t ip[4], uint8_t mask[4], uint8_t gw[4])
     (void)mask;
     (void)gw;
     return -1;
+}
+
+struct netif *wifi_netif_get(void)
+{
+    return NULL;
 }
 
 #endif /* DRIVER_WIFI_RTL8852BE */

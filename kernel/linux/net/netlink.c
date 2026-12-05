@@ -5,19 +5,25 @@
 */
 
 /*
-   kernel/linux/net/netlink.c — 只读 rtnetlink（AF_NETLINK / NETLINK_ROUTE）
+   kernel/linux/net/netlink.c — rtnetlink（AF_NETLINK / NETLINK_ROUTE）
 
    目标：让 busybox 的 `ip addr` / `ip link` / `ip route` 能直接工作，而不是
-   自己维护一个私有的 ip 命令。当前只实现三个 dump 请求：
+   自己维护一个私有的 ip 命令。dump 请求：
 
-       RTM_GETLINK   → RTM_NEWLINK   (ifinfomsg + IFLA_*)
-       RTM_GETADDR   → RTM_NEWADDR   (ifaddrmsg + IFA_*)
-       RTM_GETROUTE  → RTM_NEWROUTE  (rtmsg + RTA_*)
+       RTM_GETLINK   → RTM_NEWLINK   (ifinfomsg + IFLA_*)  lo / av0 / wl0
+       RTM_GETADDR   → RTM_NEWADDR   (ifaddrmsg + IFA_*)   lo / av0 / wl0
+       RTM_GETROUTE  → RTM_NEWROUTE  (rtmsg + RTA_*)       默认 + 两条直连
 
-   不实现配置类请求（RTM_NEWADDR/DELADDR、RTM_NEWROUTE、RTM_NEWLINK set），
-   也不实现 netlink 组播/事件。地址来源是 net_get_info()（lwIP 的 av0）
-   和 net_get_loop_info()（lo）；Avatar 只有一个静态 IPv4 接口、一个回环
-   接口和对应的路由。
+   配置类请求只支持 **default route**（RTM_NEWROUTE / RTM_DELROUTE）：
+   用来在 av0 / wl0 之间切默认网卡。busybox `ip` 的 `dev wl0` 依赖
+   SIOCGIFINDEX（内核还没实现），所以按 RTA_GATEWAY 所在子网推断网卡：
+
+       ip route replace default via 192.168.1.1     # -> wl0
+       ip route replace default via 192.168.100.1   # -> av0
+
+   RTM_NEWADDR/DELADDR、RTM_NEWLINK set、其它路由、netlink 组播/事件
+   都不实现。地址来源是 net_get_info()（av0）、net_get_wifi_info()（wl0）
+   和 net_get_loop_info()（lo）。
 
    响应一次生成到 netlink_sock_t.buf，带 NLM_F_MULTI，最后一条是
    NLMSG_DONE —— 这正是 busybox libnetlink 的 rtnl_dump_filter() 期望的形状。
@@ -33,7 +39,7 @@
 #define AF_INET 2
 #endif
 
-#define NL_BUF_SIZE 2048U
+#define NL_BUF_SIZE 4096U
 
 /* lwIP 里的 IPv4 地址/掩码是网络字节序；netlink 属性也用网络字节序，
    但算 prefix / network / broadcast 时要主机序。三个目标架构都是小端。 */
@@ -172,34 +178,45 @@ static bool build_addr(struct nl_builder *b, const net_info_t *ni)
     return true;
 }
 
-static bool build_route(struct nl_builder *b, const net_info_t *ni)
+static bool build_default_route(struct nl_builder *b, const net_info_t *ni)
+{
+    uint32_t gw_be = ni->gw;
+    uint32_t ip_be = ni->ip;
+    uint32_t oif = ni->index;
+
+    if (gw_be == 0)
+        return true;
+
+    struct nlmsghdr *h = b_msg(b, RTM_NEWROUTE, NLM_F_MULTI, sizeof(struct rtmsg));
+    if (!h)
+        return false;
+    struct rtmsg *rtm = (struct rtmsg *)NLMSG_DATA(h);
+    memset(rtm, 0, sizeof(*rtm));
+    rtm->rtm_family = AF_INET;
+    rtm->rtm_dst_len = 0;
+    rtm->rtm_table = RT_TABLE_MAIN;
+    rtm->rtm_protocol = RTPROT_BOOT;
+    rtm->rtm_scope = RT_SCOPE_UNIVERSE;
+    rtm->rtm_type = RTN_UNICAST;
+    if (!b_attr(b, h, RTA_GATEWAY, &gw_be, sizeof(gw_be)))
+        return false;
+    if (!b_attr(b, h, RTA_OIF, &oif, sizeof(oif)))
+        return false;
+    if (!b_attr(b, h, RTA_PREFSRC, &ip_be, sizeof(ip_be)))
+        return false;
+    return true;
+}
+
+static bool build_prefix_route(struct nl_builder *b, const net_info_t *ni)
 {
     int prefix = mask_prefix(ni->netmask);
     uint32_t ip_be = ni->ip;
     uint32_t mask_be = ni->netmask;
     uint32_t net_be = nl_bswap32(nl_bswap32(ip_be) & nl_bswap32(mask_be));
-    uint32_t gw_be = ni->gw;
     uint32_t oif = ni->index;
 
-    if (gw_be != 0) {
-        struct nlmsghdr *h = b_msg(b, RTM_NEWROUTE, NLM_F_MULTI, sizeof(struct rtmsg));
-        if (!h)
-            return false;
-        struct rtmsg *rtm = (struct rtmsg *)NLMSG_DATA(h);
-        memset(rtm, 0, sizeof(*rtm));
-        rtm->rtm_family = AF_INET;
-        rtm->rtm_dst_len = 0;
-        rtm->rtm_table = RT_TABLE_MAIN;
-        rtm->rtm_protocol = RTPROT_BOOT;
-        rtm->rtm_scope = RT_SCOPE_UNIVERSE;
-        rtm->rtm_type = RTN_UNICAST;
-        if (!b_attr(b, h, RTA_GATEWAY, &gw_be, sizeof(gw_be)))
-            return false;
-        if (!b_attr(b, h, RTA_OIF, &oif, sizeof(oif)))
-            return false;
-        if (!b_attr(b, h, RTA_PREFSRC, &ip_be, sizeof(ip_be)))
-            return false;
-    }
+    if (ip_be == 0)
+        return true;
 
     struct nlmsghdr *h = b_msg(b, RTM_NEWROUTE, NLM_F_MULTI, sizeof(struct rtmsg));
     if (!h)
@@ -256,6 +273,95 @@ static void nl_free_buf(netlink_sock_t *nl)
     nl->pos = 0;
 }
 
+static int nl_reply_ack(netlink_sock_t *nl, const struct nlmsghdr *req, int error)
+{
+    nl_free_buf(nl);
+    nl->buf = (uint8_t *)kmalloc(NL_BUF_SIZE);
+    if (!nl->buf)
+        return -105;
+
+    struct nl_builder b = { .buf = nl->buf, .cap = NL_BUF_SIZE, .off = 0, .seq = req->nlmsg_seq };
+    struct nlmsghdr *h = b_msg(&b, NLMSG_ERROR, 0, sizeof(struct nlmsgerr));
+    if (!h) {
+        nl_free_buf(nl);
+        return -105;
+    }
+
+    struct nlmsgerr *e = (struct nlmsgerr *)NLMSG_DATA(h);
+    memset(e, 0, sizeof(*e));
+    e->error = error;
+    memcpy(&e->msg, req, sizeof(*req));
+    nl->len = b.off;
+    nl->pos = 0;
+    return 0;
+}
+
+static bool nl_addr_in_subnet(uint32_t addr_be, uint32_t ip_be, uint32_t mask_be)
+{
+    return (addr_be & mask_be) == (ip_be & mask_be);
+}
+
+/*
+   配置类请求只支持 default route，用来在 av0 / wl0 之间切换默认网卡：
+     ip route replace default via 192.168.1.1 dev wl0
+     ip route replace default via 192.168.100.1 dev av0
+   RTA_GATEWAY 不解析：网关用 netif 上已有的（DHCP/静态配置）。
+*/
+static int nl_handle_route_update(netlink_sock_t *nl, const struct nlmsghdr *nh)
+{
+    const struct rtmsg *rtm;
+    const uint8_t *p, *end;
+    uint32_t oif = 0;
+    uint32_t gw_be = 0;
+
+    if (!nh || nh->nlmsg_len < NLMSG_LENGTH(sizeof(struct rtmsg)))
+        return nl_reply_ack(nl, nh, -22);
+
+    rtm = (const struct rtmsg *)NLMSG_DATA(nh);
+    if (rtm->rtm_family != AF_INET || rtm->rtm_dst_len != 0)
+        return nl_reply_ack(nl, nh, -95);
+
+    if (nh->nlmsg_type == RTM_DELROUTE) {
+        net_info_t av0;
+        if (net_get_info(&av0) != 0)
+            return nl_reply_ack(nl, nh, -19);
+        return nl_reply_ack(nl, nh, net_set_default_by_index(av0.index) == 0 ? 0 : -19);
+    }
+
+    p = (const uint8_t *)rtm + NLMSG_ALIGN(sizeof(*rtm));
+    end = (const uint8_t *)nh + nh->nlmsg_len;
+    while (p + sizeof(struct rtattr) <= end) {
+        const struct rtattr *a = (const struct rtattr *)p;
+        if (a->rta_len < sizeof(*a) || p + a->rta_len > end)
+            break;
+        if (a->rta_type == RTA_OIF && RTA_PAYLOAD(a) >= 4)
+            memcpy(&oif, RTA_DATA(a), sizeof(oif));
+        else if (a->rta_type == RTA_GATEWAY && RTA_PAYLOAD(a) >= 4)
+            memcpy(&gw_be, RTA_DATA(a), sizeof(gw_be));
+        p += RTA_ALIGN(a->rta_len);
+    }
+
+    /*
+       busybox `ip` 用 if_nametoindex() 解析 "dev wl0"，而本内核还没有
+       SIOCGIFINDEX，所以它只能走 `ip route replace default via X`。
+       这里按网关所在子网自动选 av0 / wl0。
+    */
+    if (oif == 0 && gw_be != 0) {
+        net_info_t av0, wl;
+
+        if (net_get_info(&av0) == 0 &&
+            nl_addr_in_subnet(gw_be, av0.ip, av0.netmask))
+            oif = av0.index;
+        else if (net_get_wifi_info(&wl) == 0 &&
+                 nl_addr_in_subnet(gw_be, wl.ip, wl.netmask))
+            oif = wl.index;
+    }
+
+    if (oif == 0)
+        return nl_reply_ack(nl, nh, -22);
+    return nl_reply_ack(nl, nh, net_set_default_by_index((int)oif) == 0 ? 0 : -19);
+}
+
 int netlink_bind(netlink_sock_t *nl, uint32_t pid)
 {
     if (!nl)
@@ -271,8 +377,13 @@ int netlink_send(netlink_sock_t *nl, const void *buf, size_t len)
 
     struct nlmsghdr req;
     memcpy(&req, buf, sizeof(req));
-    if (req.nlmsg_len < sizeof(req))
+    if (req.nlmsg_len < sizeof(req) || req.nlmsg_len > len)
         return -22;
+
+    if (req.nlmsg_type == RTM_NEWROUTE || req.nlmsg_type == RTM_DELROUTE) {
+        int rc = nl_handle_route_update(nl, (const struct nlmsghdr *)buf);
+        return rc == 0 ? (int)len : rc;
+    }
 
     nl_free_buf(nl);
     nl->buf = (uint8_t *)kmalloc(NL_BUF_SIZE);
@@ -280,22 +391,27 @@ int netlink_send(netlink_sock_t *nl, const void *buf, size_t len)
         return -105;
 
     struct nl_builder b = { .buf = nl->buf, .cap = NL_BUF_SIZE, .off = 0, .seq = req.nlmsg_seq };
-    net_info_t ni;
-    net_info_t lo;
+    net_info_t ni, lo, wl, def;
     bool has_lo = (net_get_loop_info(&lo) == 0);
+    bool has_av0 = (net_get_info(&ni) == 0);
+    bool has_wl = (net_get_wifi_info(&wl) == 0);
+    bool has_def = (net_get_default_info(&def) == 0);
     bool ok = true;
 
     switch (req.nlmsg_type) {
     case RTM_GETLINK:
-        /* 顺序与 Linux 一致：lo 在前（index 1），物理口在后（index 2）。
-           lo 万一不存在也不影响 av0 的 dump。 */
-        ok = (net_get_info(&ni) == 0) && (!has_lo || build_link(&b, &lo)) && build_link(&b, &ni);
+        /* 顺序：lo、av0、wl0。wl0 没加入/没 DHCP 地址时不显示。 */
+        ok = has_av0 && (!has_lo || build_link(&b, &lo)) && build_link(&b, &ni) &&
+             (!has_wl || build_link(&b, &wl));
         break;
     case RTM_GETADDR:
-        ok = (net_get_info(&ni) == 0) && (!has_lo || build_addr(&b, &lo)) && build_addr(&b, &ni);
+        ok = has_av0 && (!has_lo || build_addr(&b, &lo)) && build_addr(&b, &ni) &&
+             (!has_wl || build_addr(&b, &wl));
         break;
     case RTM_GETROUTE:
-        ok = (net_get_info(&ni) == 0) && build_route(&b, &ni);
+        ok = (!has_def || build_default_route(&b, &def)) &&
+             (!has_av0 || build_prefix_route(&b, &ni)) &&
+             (!has_wl || build_prefix_route(&b, &wl));
         if (ok && has_lo)
             ok = build_loop_route(&b, &lo);
         break;
