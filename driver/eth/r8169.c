@@ -104,6 +104,8 @@
 
 #define RTL_RX_BUF_SIZE 2048U
 #define RTL_TX_BUF_SIZE 2048U
+#define RTL_RX_DESC     16U
+#define RTL_TX_DESC     1U
 #define RTL_FRAME_MAX   1514U
 #define RTL_ETH_ZLEN    60U
 
@@ -111,9 +113,9 @@
    DMA 区：platform.conf 的 reserves 里保留 0xEC000000-0xEC0FFFFF。
    布局：
      0x0000  TX 描述符（64 字节对齐）
-     0x0040  RX 描述符（64 字节对齐）
+     0x0040  RX 描述符环（16 个，64 字节对齐）
      0x1000  TX 缓冲
-     0x2000  RX 缓冲
+     0x2000  RX 缓冲（16 * 2048）
 */
 #define RTL_DMA_PHYS 0xEC000000UL
 #define RTL_DMA_SIZE 0x00100000UL
@@ -132,6 +134,7 @@ static struct {
     struct rtl_desc *rx_desc;
     uint8_t *tx_buf;
     uint8_t *rx_buf;
+    uint32_t rx_cur;
     bool up;
 } g_rtl;
 
@@ -233,14 +236,18 @@ static void rtl_setup_desc(void)
     g_rtl.rx_desc = (struct rtl_desc *)(dma + 0x0040);
     g_rtl.tx_buf = dma + 0x1000;
     g_rtl.rx_buf = dma + 0x2000;
+    g_rtl.rx_cur = 0;
 
     g_rtl.tx_desc->status = 0;
     g_rtl.tx_desc->addr = RTL_DMA_PHYS + 0x1000;
     g_rtl.tx_desc->addr_hi = 0;
 
-    g_rtl.rx_desc->status = RTL_DESC_OWN | RTL_DESC_EOR | RTL_RX_BUF_SIZE;
-    g_rtl.rx_desc->addr = RTL_DMA_PHYS + 0x2000;
-    g_rtl.rx_desc->addr_hi = 0;
+    for (uint32_t i = 0; i < RTL_RX_DESC; i++) {
+        g_rtl.rx_desc[i].status = RTL_DESC_OWN | RTL_RX_BUF_SIZE |
+                                  ((i == RTL_RX_DESC - 1) ? RTL_DESC_EOR : 0);
+        g_rtl.rx_desc[i].addr = RTL_DMA_PHYS + 0x2000 + i * RTL_RX_BUF_SIZE;
+        g_rtl.rx_desc[i].addr_hi = 0;
+    }
 
     /* DMA 区在 0xEC000000，内核页表把 0xC0000000-0xFFFFFFFF 映射成
        Device 内存（非 cacheable），所以描述符/缓冲天然对 NIC 可见，
@@ -316,31 +323,39 @@ static int rtl_netdev_recv(void *ctx, uint8_t *frame, size_t maxlen)
     if (!g_rtl.up || !frame)
         return -1;
 
-    uint32_t st = g_rtl.rx_desc->status;
-    int len = 0;
-
+    uint32_t st = g_rtl.rx_desc[g_rtl.rx_cur].status;
     if (st & RTL_DESC_OWN)
         return 0;
 
-    if (st & RTL_DESC_RX_ERR) {
-        KLOG_WARN("[r8169] rx error status=0x%08x\n", st);
-        goto rearm;
+    int len = 0;
+    if (!(st & RTL_DESC_RX_ERR))
+        len = (int)(st & 0x1FFFU) - 4; /* 去掉 FCS */
+
+    if (len > 0 && (size_t)len <= maxlen && len <= (int)RTL_RX_BUF_SIZE) {
+        memcpy(frame, g_rtl.rx_buf + g_rtl.rx_cur * RTL_RX_BUF_SIZE, (size_t)len);
+    } else {
+        if (st & RTL_DESC_RX_ERR)
+            KLOG_WARN("[r8169] rx error status=0x%08x\n", st);
+        else if (len > 0)
+            KLOG_WARN("[r8169] rx bad length %d status=0x%08x\n", len, st);
+        len = 0;
     }
 
-    len = (int)(st & 0x1FFFU) - 4; /* 去掉 FCS */
-    if (len <= 0 || (size_t)len > maxlen || len > (int)RTL_RX_BUF_SIZE) {
-        KLOG_WARN("[r8169] rx bad length %d status=0x%08x\n", len, st);
-        goto rearm;
+    struct rtl_desc *d = &g_rtl.rx_desc[g_rtl.rx_cur];
+    d->addr = RTL_DMA_PHYS + 0x2000 + g_rtl.rx_cur * RTL_RX_BUF_SIZE;
+    d->addr_hi = 0;
+    d->status = RTL_DESC_OWN | RTL_RX_BUF_SIZE |
+                ((g_rtl.rx_cur == RTL_RX_DESC - 1) ? RTL_DESC_EOR : 0);
+    g_rtl.rx_cur = (g_rtl.rx_cur + 1) % RTL_RX_DESC;
+
+    /* 轮询 IntrStatus，清 RxFIFOOver/RxOverflow，避免单条错误把 RX 停住 */
+    uint16_t is = rtl_rd16(RTL_INTRSTATUS_8125);
+    if (is & 0x0052U) { /* RxFIFOOver | RxOverflow | RxErr */
+        KLOG_WARN("[r8169] rx status=0x%04x (overflow/error), clearing\n", is);
+        rtl_wr16(RTL_INTRSTATUS_8125, is);
     }
 
-    memcpy(frame, g_rtl.rx_buf, (size_t)len);
-
-rearm:
-    g_rtl.rx_desc->addr = RTL_DMA_PHYS + 0x2000;
-    g_rtl.rx_desc->addr_hi = 0;
-    g_rtl.rx_desc->status = RTL_DESC_OWN | RTL_DESC_EOR | RTL_RX_BUF_SIZE;
-
-    return len > 0 ? len : 0;
+    return len;
 }
 
 static netdev_t g_rtl_netdev = {

@@ -225,6 +225,11 @@ RK3588 的 dwmmc 驱动已经在 ACMD6 之后用 **CMD6 (SWITCH_FUNC)** 把卡�
   全部正常；host 侧 USB 网卡是 100M，所以链路协商到 100M full。
 - 如果网线插在另一个 RTL8125 口上，I/O BAR 可能是 `0xf4100000`，
   改 `platform.conf` 的 `eth.base` 即可。
-- **SSH 已知问题**：22 端口能建立 TCP 连接，但 dropbear 的 SSH banner
-  卡住；TCP/HTTP/ping 正常，属于 dropbear/网络栈（不是网卡驱动）的后续
-  问题。
+- **SSH**：dropbear 已可用。`ssh root@192.168.100.2` 能登录、分配 pty、
+  执行命令。之前卡在 `expecting SSH2_MSG_KEX_ECDH_REPLY` 的根因是 r8169
+  只有 1 个 RX 描述符：SSH KEX 的 TCP 突发把 RX 停住。现在 RX 环改成
+  16 个描述符，并会清 RxFIFOOver/RxOverflow。
+- rootfs 里没有 `scp`/`sftp`（dropbearmulti 不带 scp），需要传文件时
+  可以用 `ssh ... 'cat > ...'`；注意大流量 `cat` 目前仍有 dropbear/ksock
+  的流式数据问题（`nc`/内核 TCP 64 KiB 已 md5 校验通过，说明网卡和
+  TCP 路径正常）。

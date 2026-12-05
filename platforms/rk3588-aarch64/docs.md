@@ -21,4 +21,5 @@
 - 以太网：板载 RTL8125（PCIe），`driver/eth/r8169.c`，纯轮询；
   `boot.scr` 先 `pci enum`，I/O BAR `0xf3100000`；板子 IP
   `192.168.100.2/24`，PC `192.168.100.1`
-- SSH 目前能建 TCP 连接但 dropbear banner 卡住；ping/TCP echo/HTTP 正常
+- SSH 已可用（root 登录/pty/命令）；RX 环 16 描述符修复了 KEX 卡住；
+  rootfs 没有 scp/sftp，大流量 cat 仍有 dropbear/ksock 流式问题

@@ -8,6 +8,7 @@
 #define LWIP_ARCH_CC_H
 
 #include "types.h"
+#include "klog.h"
 
 typedef uint8_t u8_t;
 typedef int8_t s8_t;
@@ -37,8 +38,14 @@ typedef uintptr_t mem_ptr_t;
 #define LWIP_PLATFORM_DIAG(x) \
     do { \
     } while (0)
+/*
+   不能是静默死循环：lwIP 的 assert 在 net_core_lock 下触发，静默 spin
+   会让整机网络停摆而且没有任何线索。先打出来再停住。
+*/
 #define LWIP_PLATFORM_ASSERT(x) \
     do { \
-    } while (1)
+        KLOG_ERROR("[lwip] ASSERT: %s\n", x); \
+        for (;;) { } \
+    } while (0)
 
 #endif /* LWIP_ARCH_CC_H */

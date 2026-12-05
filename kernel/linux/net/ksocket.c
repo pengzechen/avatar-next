@@ -68,6 +68,7 @@ typedef struct ksock {
     struct pbuf *recv_head;
     struct pbuf *recv_tail;
     uint32_t recv_count;
+    uint32_t recv_bytes; /* 未读字节数；pbuf 链 tot_len 是 u16，>64K 会回绕 */
     uint16_t recv_offset;
     bool recv_eof;
 
@@ -587,7 +588,12 @@ static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, 
         return ERR_OK;
     }
 
-    if (sk->recv_count >= KSOCK_RECV_QMAX) {
+    /*
+       recv_head 链的 tot_len 是 u16。64 个 1460 字节的 pbuf 就是 93 KB，
+       超过 65535 后 tot_len 回绕，应用 read 会算错 avail，表现为 SSH/SCP
+       大文件多出/丢掉几 KB。按字节数限制未读队列，保证链 < 60000 字节。
+    */
+    if (sk->recv_count >= KSOCK_RECV_QMAX || sk->recv_bytes + p->tot_len > 60000U) {
         return ERR_MEM;
     }
 
@@ -602,6 +608,7 @@ static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, 
     while (sk->recv_tail->next)
         sk->recv_tail = sk->recv_tail->next;
     sk->recv_count++;
+    sk->recv_bytes += p->tot_len;
 
     /*
        不要把 tcp_recved() 放在这里。
@@ -1228,6 +1235,10 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
         uint16_t to_copy = (uint16_t)((len < avail) ? len : avail);
         uint16_t copied = pbuf_copy_partial(sk->recv_head, buf, to_copy, sk->recv_offset);
         sk->recv_offset += copied;
+        if (copied > sk->recv_bytes)
+            sk->recv_bytes = 0;
+        else
+            sk->recv_bytes -= copied;
         if (copied && sk->tcp_pcb)
             tcp_recved(sk->tcp_pcb, copied);
 
@@ -1251,6 +1262,7 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
         if (!sk->recv_head) {
             sk->recv_tail = NULL;
             sk->recv_count = 0;
+            sk->recv_bytes = 0;
             sk->recv_offset = 0;
         }
 
