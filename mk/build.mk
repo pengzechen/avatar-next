@@ -349,7 +349,21 @@ $(KERNEL_IMAGE): $(KERNEL_BIN)
 	$(Q)dd if=$< of=$@ bs=512 conv=notrunc
 
 clean:
-	rm -rf $(BUILD_DIR)
+	@case " $(PLATFORM_NAMES) " in \
+	  *" $(PLATFORM) "*) ;; \
+	  *) echo "ERROR: PLATFORM='$(PLATFORM)' is not a known platform;" \
+	          "refusing to delete '$(BUILD_DIR)'" >&2; exit 1 ;; \
+	esac
+	rm -rf -- "$(BUILD_DIR)"
+
+# 只删 build/<已知平台>/。build/ 根目录下还有用户/工具放的缓存
+# （build/deps、build/k3-ai-deps、build/k3-images、build/gcc-dev-*、
+# build/python-dev-* 等），它们不是平台构建产物，clean-all 不能碰 ——
+# 之前的 `rm -rf $(BUILD_ROOT)/*` 会把 k3 依赖和 dev overlay 一起删掉。
+PLATFORM_NAMES := $(filter-out common,$(notdir $(wildcard $(PLATFORM_DIR)/*)))
 
 clean-all:
-	rm -rf $(BUILD_ROOT)/*
+	@dirs="$(addprefix $(BUILD_ROOT)/,$(PLATFORM_NAMES))"; \
+	if [ -z "$$dirs" ]; then echo "  CLEAN   (no platform dirs)"; exit 0; fi; \
+	printf '  CLEAN   %s\n' "$$dirs"; \
+	rm -rf -- $$dirs
