@@ -6,7 +6,7 @@ b896b6a365b20ac77dea00075b28c5957507bf5e5fe68f72c499b75a98a161ac 67108864 imgs/r
 29e56211d28c215c2dc54d6f6b88da63b9cb90022b197282c24efe2d5f3b0c5b 67108864 imgs/rootfs-x86_64.img imgs--rootfs-x86_64.img.gz
 76b2e252d8c4dde9191d08c7b21017b36ef8fd3bfa491f59433b362ef7074b19 38654464 imgs/guests/aarch64/linux.bin imgs--guests--aarch64--linux.bin.gz
 4c17ef6ee7d421b2a51e408d0b5739779322dff52b39d99ea756bed419da7105 19864064 imgs/guests/rv64/linux.bin imgs--guests--rv64--linux.bin
-41b6d3472d106058c6d8bcb067785fb90cd329da68b2d699c8a3e149e02e1162 11188160 imgs/guests/x86_64/bzImage imgs--guests--x86_64--bzImage
+39938f13ff863a73deb4647158cce62789d2b9ceb4a88127694576342de84ae5 8902176 imgs/guests/x86_64/bzImage imgs--guests--x86_64--bzImage
 4821df2581ac895a9df9f04e2034fe861a2d4637d6ad48dd246925abda4a3baa 9162500 imgs/guests/aarch64/initrd.gz imgs--guests--aarch64--initrd.gz
 3ba9a581e7ec1d1deba77bb18d7005cd5a49a2df06f209ed6185327758916cb1 6017216 apps/busybox-aarch64 apps--busybox-aarch64
 55c67e6471b9dd4bd32956b7e42e4a8695fcd2e3fc572fe34962f594dadab15f 5641520 apps/busybox-x86_64 apps--busybox-x86_64
