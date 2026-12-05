@@ -54,6 +54,7 @@ static struct rtw89_dev *g_rtwdev;
 
 u32 rtw89_port_chip_id;
 u8 rtw89_port_cv;
+u32 rtw89_wpa_ok;
 u8 rtw89_port_efuse_valid;
 
 int rtw89_mlme_set_channel(u8 ch);
@@ -194,6 +195,10 @@ int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va)
 
     /* M2b/M3：扫描 + 自研 auth/assoc */
     if (g_rtwdev && g_start_rc == 0) {
+        extern int rtw89_wpa_selftest(char *msg, size_t len);
+        char wmsg[160];
+        rtw89_wpa_ok = rtw89_wpa_selftest(wmsg, sizeof(wmsg)) ? 1U : 0U;
+        KLOG_INFO("[rtw89] %s", wmsg);
         rtw89_mlme_init(g_rtwdev);
         rtw89_port_rx_probe();
     }
@@ -218,7 +223,7 @@ int rtw89_port_status_dump(char *buf, size_t len)
 
     n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc,
                    rtw89_port_chip_id, rtw89_port_cv, rtw89_port_efuse_valid);
-    n += rt_printf(buf + n, cap - n, "start: rc=%d\n", g_start_rc);
+    n += rt_printf(buf + n, cap - n, "start: rc=%d wpa_selftest=%u\n", g_start_rc, rtw89_wpa_ok);
     {
         extern u32 rtw89_rx_frames;
         extern u32 rtw89_rx_beacons;
@@ -226,6 +231,7 @@ int rtw89_port_status_dump(char *buf, size_t len)
         extern u8 rtw89_rx_bssid[6];
         extern u8 rtw89_rx_ssid[33];
         extern u32 rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid;
+        extern u32 rtw89_wpa_ok;
         extern u8 rtw89_mlme_bssid[6], rtw89_mlme_ssid[33];
         n += rt_printf(buf + n, cap - n, "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
                        rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid, rtw89_mlme_bssid[0],
