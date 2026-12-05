@@ -583,6 +583,12 @@ static int rtl8852be_probe(const device_t *dev)
     rtl8852be_check_mmio();
     rtl8852be_fw_probe();
 
+#ifdef DRIVER_WIFI_RTW89_PORT
+    /* 验证上游 rtw89 的 struct/hci_ops/MMIO 路径已能在内核里跑 */
+    extern void rtw89_port_smoke_test(uintptr_t mmio_va);
+    rtw89_port_smoke_test(device_mmio(RTL8852BE_MMIO_PA));
+#endif
+
     /*
        一行事实。详细寄存器在 LOG=debug + LOG_MODULES=driver 下可见。
        这里刻意不写 "up"：M0 只是"看得见"，WiFi 远没有起来。
@@ -625,6 +631,16 @@ int wifi_status_dump(char *buf, size_t len)
     } else {
         n += wifi_printf(buf + n, cap - n, "fw: not loaded\n");
     }
+
+#ifdef DRIVER_WIFI_RTW89_PORT
+    {
+        extern uint32_t rtw89_smoke_iso;
+        extern uint32_t rtw89_smoke_cfg1;
+        extern bool rtw89_smoke_ok;
+        n += wifi_printf(buf + n, cap - n, "port: smoke=%u iso=0x%08x cfg1=0x%08x\n", rtw89_smoke_ok ? 1U : 0U,
+                         rtw89_smoke_iso, rtw89_smoke_cfg1);
+    }
+#endif
 
     n += wifi_printf(buf + n, cap - n, "stage: M0 (firmware not downloaded)\n");
 

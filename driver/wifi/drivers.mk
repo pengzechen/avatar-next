@@ -10,7 +10,10 @@ WIFI ?= $(DEV_WIFI_TYPE)
 ifeq ($(WIFI),rtl8852be)
     ifeq ($(ARCH),aarch64)
         DRIVER_SRCS_CFLAGS += driver/wifi/rtl8852be.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/rt.c
         CFLAGS             += -DDRIVER_WIFI_RTL8852BE=1
+        CFLAGS             += -DDRIVER_WIFI_RTW89_PORT=1
+        CFLAGS             += -Idriver/wifi/rtw89_port/include -Idriver/wifi/rtw89
     else
         $(error WIFI=rtl8852be is only supported on ARCH=aarch64)
     endif

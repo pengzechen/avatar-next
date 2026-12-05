@@ -87,7 +87,27 @@ mac.c        OK        rtw8852b.c   OK
 `struct rtw89_dev` / `struct ieee80211_*` 的占位类型基本够用。剩下的
 都是 mac80211/cfg80211 的常量和小字段，按 error 逐个补即可。
 
-下一步顺序不变：先把 `fw.c`/`mac.c` 补到 0 error，再把
-`pci.c + mac.c + fw.c + efuse.c + rtw8852b.c` 编进内核（`WIFI=rtw89`），
-最后实现 `rtw89_read32/write32`、DMA、skb、workqueue 这些**运行期**函数
-（现在只有声明）。
+## 运行期（M1c，2026-12-06）
+
+`rt.c` 已经实现第一版运行期函数并编进内核：
+
+- `readl/writel/readb/writeb/readw/writew` → 项目 `mmio.h`；
+- `os_kmalloc/os_kzalloc/os_kfree/os_vmalloc/os_vfree` → 内核 `kmalloc`；
+- 一个最小 `struct rtw89_hci_ops`，把上游的 `rtw89_read32()` 内联函数
+  接到 BAR2（0xf2200000）。
+
+真机 `/proc/wifi`：
+
+```
+pci: 10ec:b852 bus=0x20 bar2=0xf2200000 link=1 ltssm=0x00030011
+fw: /lib/firmware/rtw89/rtw8852b_fw.bin size=1035232 mfw=1 nr=4 normal=2
+port: smoke=1 iso=0x51dcfee1 cfg1=0x0c491d3d
+stage: M0 (firmware not downloaded)
+```
+
+`iso/cfg1` 是 `R_AX_SYS_ISO_CTRL / R_AX_SYS_CFG1`，非 0xffffffff，说明
+**上游 rtw89 的 `struct rtw89_dev` + `hci.ops` + `rtw89_read32` 这条路径
+在 Avatar 内核里真的跑起来了**，不只是语法通过。
+
+下一步：把 `pci.c` 的 TX/RX BD 环、`mac.c` 的 power-on/DMAC pre-init、
+`fw.c` 的 H2C/FWDL 接进来；PCI/DMA/skb 运行期函数按链接错误逐个补。
