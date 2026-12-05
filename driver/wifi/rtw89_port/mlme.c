@@ -21,6 +21,10 @@
 #include "chan.h"
 #include "pci.h"
 
+/* M4 配置：yeteng-AAA1 / 1234567890 */
+const char rtw89_wpa_ssid[] = "yeteng-AAA1";
+const char rtw89_wpa_psk[] = "1234567890";
+
 #define MLME_MAX_AP 16
 #define MLME_RSN_MAX 96
 
@@ -215,9 +219,9 @@ static void mlme_note_ap(const u8 *p, unsigned int len, bool probe_resp)
         memcpy(ap->rsn, rsn, rsn_len);
     ap->valid = true;
 
-    if (ssid_len && (rtw89_rx_beacons + rtw89_rx_probe_resp) <= 3)
-        KLOG_INFO("[mlme] AP %02x:%02x:%02x:%02x:%02x:%02x ch%u ssid=%s rsn=%u\\n", bssid[0],
-                  bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], ch, ap->ssid, rsn_len);
+    if (ssid_len && slot == g_ap_count - 1)
+        KLOG_INFO("[mlme] found AP %s (%02x:%02x:%02x:%02x:%02x:%02x) ch%u rsn=%u\n", ap->ssid,
+                  bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], ch, rsn_len);
 }
 
 void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
@@ -352,9 +356,9 @@ int rtw89_mlme_connect(void)
         return -1;
     }
 
-    KLOG_INFO("[mlme] connecting to %s (%02x:%02x:%02x:%02x:%02x:%02x) ch%u rsn=%u\\n", ap->ssid,
-              ap->bssid[0], ap->bssid[1], ap->bssid[2], ap->bssid[3], ap->bssid[4], ap->bssid[5],
-              ap->ch, ap->rsn_len);
+    KLOG_INFO("[mlme] connecting: ssid=%s bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u rsn=%u\n",
+              ap->ssid, ap->bssid[0], ap->bssid[1], ap->bssid[2], ap->bssid[3], ap->bssid[4],
+              ap->bssid[5], ap->ch, ap->rsn_len);
 
     memcpy(rtw89_mlme_bssid, ap->bssid, 6);
     memcpy(rtw89_mlme_ssid, ap->ssid, 33);
@@ -384,6 +388,6 @@ int rtw89_mlme_connect(void)
         return -ETIMEDOUT;
     }
 
-    KLOG_INFO("[mlme] ASSOCIATED aid=%u ssid=%s\n", rtw89_assoc_aid, ap->ssid);
+    KLOG_INFO("[mlme] associated: ssid=%s aid=%u\n", ap->ssid, rtw89_assoc_aid);
     return 0;
 }
