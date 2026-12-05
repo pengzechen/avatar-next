@@ -357,8 +357,12 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
   释放 skb。
 - **RX buffer 减压**：`RTW89_PCI_RX_BUF_SIZE` 从上游的 11460 覆盖为
   **4096**（`pci.h` 的 `#ifndef` 守卫 + `drivers.mk -D`；STA 不做
-  A-MPDU）。RX 环从 ~5.7 MB 降到 ~2 MB，8 MB 恒等区剩余 ~6 MB；
-  20 次 1000 B ping + 3 次 TCP 下载后 `tx_ok=100 tx_err=0`。
+  A-MPDU）。RX 环从 ~5.7 MB 降到 ~2 MB，8 MB 恒等区剩余 ~6 MB。
+- **RX skb 泄漏**：`ieee80211_rx_napi` 桩原来只调 `rtw89_mlme_rx_mgmt`，
+  不释放 skb。RX 环每帧（含 beacon）分配 ~4 KB，几分钟耗尽 DMA 区，
+  TX `alloc_skb` 返回 NULL（`tx eth ERR -12` / sendto ENOBUFS）。
+  现在解析完 `kfree_skb(skb)`；60 次 1000 B ping + pip 下载后
+  `tx_ok=135 tx_err=0`。
 
 **下一步**：速率控制（现在固定 CCK1，RTT 40~100ms）、默认路由/
 双网卡选择、TCP 吞吐、netlink 暴露 wl0。

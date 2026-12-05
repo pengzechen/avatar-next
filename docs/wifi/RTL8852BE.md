@@ -392,8 +392,13 @@ ip route  ->  default via 192.168.100.1 dev av0
 - DMA 区已减压：`RTW89_PCI_RX_BUF_SIZE` 从 11460 降到 **4096**
   （`pci.h` 加了 `#ifndef` 守卫，`drivers.mk` 覆盖；我们不做 A-MPDU）。
   RX 环占用从 ~5.7 MB 降到 ~2 MB，8 MB 恒等区剩余 ~6 MB。
-  20 次 1000 B ping + 3 次 TCP 下载后 `tx_ok=100 tx_err=0`；
-  之前跑一会儿就 `tx_err=-ENOMEM`（`alloc_skb` 失败）的问题消失。
+- **RX skb 泄漏**：`ieee80211_rx_napi` 桩只把帧交给 MLME，没有像
+  mac80211 那样释放 skb。RX 环每收一帧（含 beacon）就漏一个 ~4 KB
+  的 DMA skb，beacon ~10/s，几分钟就把剩余 DMA 区吃光，表现为
+  `tx eth ERR -12` / `ping: sendto: No buffer space available`。
+  修复：`ieee80211_rx_napi` 处理完同步调用 `kfree_skb(skb)`。
+  实测 60 次 1000 B ping + `pip download six` 后 `tx_ok=135
+  tx_err=0`，不再出现 -ENOMEM。
   `/proc/wifi` 的 `eth:` 行保留 `mem/nospc/other` 分类便于长期观察。
 
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，

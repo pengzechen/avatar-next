@@ -92,8 +92,20 @@ void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
     (void)sta;
     (void)napi;
 
-    if (skb && skb->data && skb->len >= 24)
+    if (!skb)
+        return;
+
+    if (skb->data && skb->len >= 24)
         rtw89_mlme_rx_mgmt(skb->data, skb->len);
+
+    /*
+        mac80211 的 ieee80211_rx_napi() 会接管并释放 skb；我们只做同步
+        MLME 解析，必须自己归还。否则 RX 环每收一帧就漏一个 ~4 KB 的
+       DMA skb（beacon 每秒 ~10 个），几分钟后 TX alloc_skb() 就会
+       -ENOMEM，表现为 `tx eth ERR -12` / `ping: sendto: No buffer space
+       available`。
+    */
+    kfree_skb(skb);
 }
 
 /* regd/sar：regd.c 和 sar.c 没编进来（法规/功率特性），先占位 */
