@@ -958,6 +958,26 @@ cp arch/x86/boot/bzImage <repo>/imgs/guests/x86_64/bzImage
   —— 明明是我们自己合成的表，却像一块坏主板。写与不写行为完全一致，
   因为写的就是内核本来要合成的那一份。
 
+**资产发布（改完 bzImage 必须做）**：`imgs/guests/x86_64/bzImage` 被
+`.gitignore` 忽略，实际发布在
+<https://github.com/pengzechen/avatar-bins> 的 `bins-20261203` release，
+资产名 `imgs--guests--x86_64--bzImage`。重建后：
+
+```bash
+# release 资产名是 imgs--guests--x86_64--bzImage（不是本地文件名 bzImage），
+# gh 用上传文件的 basename 作为资产名，所以先按资产名复制一份再传。
+tmp=$(mktemp -d)
+cp imgs/guests/x86_64/bzImage "$tmp/imgs--guests--x86_64--bzImage"
+gh release upload bins-20261203 "$tmp/imgs--guests--x86_64--bzImage" \
+   --clobber --repo pengzechen/avatar-bins
+rm -rf "$tmp"
+# 然后把新的 sha256 / size 写进 tools/bins.manifest 的对应行
+tools/fetch_bins.sh --check                  # 该资产不应再报缺失/损坏
+```
+
+`fetch_bins.sh` 按 manifest 里的 sha256 校验；只上传不更新 manifest，或反过来，
+都会让新拉取的环境拿到旧镜像 / 校验失败。
+
 ## 11. 同内核多 VM（每 VM 一份 EPT + 按需分页）
 
 对着 aarch64（提交 `e284ce4`）与 riscv64 两份改造做的，三个架构现在**同构**：
