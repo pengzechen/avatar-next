@@ -46,13 +46,18 @@ SPDX 头改成 MIT，也不要删掉 Realtek 的版权行。
 ## 收编状态
 
 - [x] 源码落到本仓库、保留 SPDX/版权
-- [ ] `rtw89_port/` 的 Linux 兼容层（list/workqueue/skb/kref/timer…）
-- [ ] `pci.c` + `fw.c` 先编译通过
-- [ ] 固件下载在真机上跑通（M1）
-- [ ] MAC/PHY 初始化（M2）
-- [ ] 自研 scan/auth/assoc（M3）
-- [ ] WPA2-PSK 4-way（M4）
-- [ ] 接入 lwIP（M5）
+- [x] `rtw89_port/` 的 Linux 兼容层（list/workqueue/skb/kref/timer…）
+- [x] `pci.c` + `fw.c` 先编译通过
+- [x] 固件下载在真机上跑通（M1）
+- [x] MAC/PHY 初始化（M2）
+- [x] 自研 scan/auth/assoc（M3）
+- [x] WPA2-PSK 4-way（M4）
+- [x] 接入 lwIP（M5）
+
+> 本地对上游的唯一改动：`pci.h` 的 `RTW89_PCI_RX_BUF_SIZE` 加了
+> `#ifndef` 守卫，由 `driver/wifi/drivers.mk` 覆盖为 **4096**。
+> 我们不做 A-MPDU，11460 的 RX buffer 会让 256×2 个 RX skb 占掉
+> 8 MB 恒等 DMA 区的大部分，跑一段时间后 TX `alloc_skb()` 失败。
 
 路线、工作量、验收标准和风险见
 [`docs/wifi/RTL8852BE.md`](../../../docs/wifi/RTL8852BE.md)。

@@ -202,7 +202,7 @@ int dma_set_coherent_mask(struct device *dev, u64 mask) { (void)dev; (void)mask;
 #define RTW_DMA_PA 0xED000000UL
 #define RTW_DMA_SZ 0x00800000UL
 #define RTW_DMA_ALIGN 64
-#define RTW_DMA_FREE_MAX 1024
+#define RTW_DMA_FREE_MAX 4096
 
 /*
    恒等 DMA 区（0xED000000，8 MiB）原来只有 bump 分配、没有 free：
@@ -286,6 +286,8 @@ void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *handle, gf
     }
     if (!found) {
         if (g_dma_off + size > RTW_DMA_SZ) {
+            KLOG_WARN_ONCE("[rtw89] dma exhausted: req=%u used=%u free_blocks=%d\n",
+                           (unsigned)size, g_dma_off, g_dma_free_n);
             spin_unlock_irqrestore(&g_dma_lock, flags);
             return NULL;
         }

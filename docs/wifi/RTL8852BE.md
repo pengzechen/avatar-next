@@ -373,9 +373,12 @@ TCP 也通了（AP 管理页面 4468 B，`wget` 100%）。
 - 默认路由/双网卡：av0 仍是默认；访问 AP LAN 以外的地址需要
   切换默认网卡或加 metric。
 - TCP 吞吐、DHCP lease 续约、netlink/ifconfig 暴露 wl0。
-- 长跑/大流量下 DMA 区压力：RX 环按 11460 B × 256 × 2 个环 ≈ 5.7 MB
-  占用 8 MB 恒等区。已加 `tx_err` 分类（mem/nospc/other）便于观察；
-  后续可以缩小 RX buffer（本驱动只需 1500 MTU）或扩大恒等区。
+- DMA 区已减压：`RTW89_PCI_RX_BUF_SIZE` 从 11460 降到 **4096**
+  （`pci.h` 加了 `#ifndef` 守卫，`drivers.mk` 覆盖；我们不做 A-MPDU）。
+  RX 环占用从 ~5.7 MB 降到 ~2 MB，8 MB 恒等区剩余 ~6 MB。
+  20 次 1000 B ping + 3 次 TCP 下载后 `tx_ok=100 tx_err=0`；
+  之前跑一会儿就 `tx_err=-ENOMEM`（`alloc_skb` 失败）的问题消失。
+  `/proc/wifi` 的 `eth:` 行保留 `mem/nospc/other` 分类便于长期观察。
 
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；

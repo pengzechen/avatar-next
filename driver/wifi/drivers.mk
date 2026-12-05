@@ -24,6 +24,9 @@ ifeq ($(WIFI),rtl8852be)
                       rtw8852b rtw8852b_rfk rtw8852b_rfk_table rtw8852b_table
         DRIVER_SRCS_CFLAGS += $(addprefix driver/wifi/rtw89/,$(addsuffix .c,$(RTW89_SRCS)))
         CFLAGS             += -DDRIVER_WIFI_RTL8852BE=1
+        # STA 不启用 A-MPDU：RX buffer 从 11460 降到 4096，
+        # 否则 256×2 个 RX skb 会占掉 8 MB 恒等 DMA 区的大部分。
+        CFLAGS             += -DRTW89_PCI_RX_BUF_SIZE=4096
         CFLAGS             += -DDRIVER_WIFI_RTW89_PORT=1
         CFLAGS             += -Idriver/wifi/rtw89_port/include -Idriver/wifi/rtw89
     else

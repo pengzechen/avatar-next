@@ -355,6 +355,10 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
   ping 的 ARP 发不出去。现在 skb 记录 dma/dma_size、`kfree_skb()`
   归还，`dma_free_coherent()` 用带合并的 free list，TX 完成回调
   释放 skb。
+- **RX buffer 减压**：`RTW89_PCI_RX_BUF_SIZE` 从上游的 11460 覆盖为
+  **4096**（`pci.h` 的 `#ifndef` 守卫 + `drivers.mk -D`；STA 不做
+  A-MPDU）。RX 环从 ~5.7 MB 降到 ~2 MB，8 MB 恒等区剩余 ~6 MB；
+  20 次 1000 B ping + 3 次 TCP 下载后 `tx_ok=100 tx_err=0`。
 
 **下一步**：速率控制（现在固定 CCK1，RTT 40~100ms）、默认路由/
 双网卡选择、TCP 吞吐、netlink 暴露 wl0。
