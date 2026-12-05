@@ -1,46 +1,39 @@
-# Avatar OS - RK3588 TFTP boot script
+# Avatar OS - RK3588 TFTP kernel + SD rootfs
 #
-# 编译（生成 boot.scr）：
-#   tools/mk_bootscr.sh rk3588-aarch64
+# 编译：tools/mk_bootscr.sh rk3588-aarch64
+# 安装：SD 卡 p1 (FAT) 根目录。
 #
-# 安装：把 build/rk3588-aarch64/boot.scr 放到 SD 卡启动分区根目录。
-# U-Boot 的 bootcmd 是 `bootflow scan -lb`，boot_targets 里 mmc1 是 SD，
-# 所以上电后会优先执行本脚本；没有 SD 时才会落到 pxe/dhcp。
-#
-# TFTP 目录里需要有两个文件：
-#   kernel_aarch64.bin   （make PLATFORM=rk3588-aarch64 kernel 的产物）
-#   rootfs-aarch64.img   （make PLATFORM=rk3588-aarch64 rootfs 的产物）
+# 与旧版 boot.cmd 的区别：rootfs 不再从 TFTP 读进 RAM，而是由内核的
+# dwmmc 驱动从 SD 卡 p2 (ext4) 挂载。这样 rootfs 可写、重启后保留。
+# 内核仍然走 TFTP，方便改代码后只重启不重烧 SD；TFTP 失败时回退到
+# SD p1 上的 kernel_aarch64.bin（由 tools/make_sd_card.sh 放进去）。
 
 setenv tftpblocksize 1468
-setenv tftpwindowsize 32
+setenv tftpwindowsize 1
 setenv tftpdstp 69
 setenv ipaddr 192.168.100.2
 setenv serverip 192.168.100.1
 setenv netmask 255.255.255.0
 
-echo "Avatar OS: TFTP boot from ${serverip}"
+echo "Avatar OS: SD kernel + SD rootfs"
 
-# 板载 2.5G 网口是 PCIe 的 RTL8125（GMAC 在 U-Boot 的 DT 里是 disabled）。
-# 冷启动时 `Net: No ethernet found.`，必须先枚举 PCIe，再让 bootstd
-# 绑定 eth 设备；否则 tftp 会直接报 "No ethernet found"。
-pci enum
-bootdev hunt ethernet
-
-echo "Loading kernel from TFTP..."
-if tftp 0x400000 kernel_aarch64.bin; then
-    echo "  kernel loaded @ 0x00400000"
+# 正常路径：内核从 SD p1 读，rootfs 从 SD p2 挂。
+# 这样不依赖网络，冷启动也最快；改了内核就 fatwrite 回 p1。
+if fatload mmc 1:1 0x400000 kernel_aarch64.bin; then
+    echo "  kernel loaded from SD p1 @ 0x00400000"
 else
-    echo "ERROR: kernel TFTP failed (server ${serverip}, file kernel_aarch64.bin)"
-    exit
+    echo "  SD kernel missing; trying TFTP fallback..."
+    pci enum
+    bootdev hunt ethernet
+    # windowsize=1：实测 windowsize=32 时 U-Boot 的 TFTP 会丢/错块；
+    # 内核只有 ~730 KiB，单窗口足够快。
+    if tftp 0x400000 kernel_aarch64.bin; then
+        echo "  kernel loaded from TFTP @ 0x00400000"
+    else
+        echo "ERROR: no kernel (SD p1 and TFTP both failed)"
+        exit
+    fi
 fi
 
-echo "Loading rootfs from TFTP..."
-if tftp 0x10000000 rootfs-aarch64.img; then
-    echo "  rootfs loaded @ 0x10000000"
-else
-    echo "ERROR: rootfs TFTP failed (server ${serverip}, file rootfs-aarch64.img)"
-    exit
-fi
-
-echo "Starting Avatar OS..."
+echo "Starting Avatar OS (rootfs on SD p2)..."
 go 0x400000

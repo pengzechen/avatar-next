@@ -1,126 +1,169 @@
 # RK3588 真机开发环境
 
 本文件记录当前这台 RK3588（Orange Pi 5 Plus，8 GiB）的实测启动链路。
-已经跑通：**断电 → 上电 → SPI U-Boot → SD 卡 `boot.scr` → PCIe 网口 TFTP
-→ 内核 + rootfs → 8/8 核 busybox shell**。
+
+已经跑通：
+
+**断电 → 上电 → SPI U-Boot → SD p1 `boot.scr` → SD p1 内核 → RK3588
+dwmmc 驱动 → SD p2 ext4 rootfs（可写）→ 8/8 核 busybox shell**
+
+rootfs 里的 **gcc / g++ / python3 已实测可用**，重启后 `/persist-test`
+仍然存在（SD 卡持久化）。
 
 ```
+SD 卡布局（MBR）
+  p1  512 MiB  FAT32   boot.scr + kernel_aarch64.bin
+  p2  8 GiB    ext4    Avatar rootfs（GCC / Python，可写）
+  p3  剩余      ext4    data（内核暂不自动挂载）
+
 宿主机 (192.168.100.1)                       RK3588 (192.168.100.2)
   enx207bd2d4d4e9  ──── 网线 ────  2.5G 网口 (PCIe RTL8125)
-  tools/tftp-server.py              SPI U-Boot 2025.04
   /dev/ttyUSB0  ──── 调试串口 ────  UART2 1500000 8N1
   /dev/ttyUSB1  ──── 继电器 ──────  板子电源
 ```
 
 ## 1. 编译
 
+rootfs（含 GCC/Python）：
+
 ```bash
-make PLATFORM=rk3588-aarch64 kernel rootfs LOG=info SMP=8 -j$(nproc)
+make PLATFORM=rk3588-aarch64 ROOTFS=virtio ROOTFS_IMG_MB=4096 \
+     GCC_DEV=1 PYTHON_DEV=1 rootfs -j$(nproc)
 ```
 
-产物（TFTP 根目录直接用它）：
+> `ROOTFS=virtio` 只是为了绕过 ramblk 的 128 MiB 上限（`ROOTFS_IMG_MB=4096`），
+> 生成的仍是一张普通 ext4 rootfs，和内核用哪个块驱动无关。
+> GCC/Python overlay 缓存在 `build/gcc-dev-aarch64/`、`build/python-dev-aarch64/`。
 
-| 文件 | 加载地址 |
-|------|----------|
-| `build/rk3588-aarch64/kernel_aarch64.bin` | `0x00400000` |
-| `build/rk3588-aarch64/rootfs-aarch64.img` | `0x10000000`（128 MiB） |
-
-> ⚠️ `rootfs` 的镜像大小必须等于 `platform.conf` 里的 `rootfs.size`
-> （128 MiB）；ramblk 直接把这段物理内存当块设备，镜像多大就映射多大。
-
-## 2. 宿主机网络 + TFTP
+内核：
 
 ```bash
-tools/rk3588_tftp.sh
+make PLATFORM=rk3588-aarch64 kernel LOG=info SMP=8 -j$(nproc)
 ```
 
-脚本会把 `enx207bd2d4d4e9` 配成 `192.168.100.1/24`，然后以
-`build/rk3588-aarch64/` 为根启动 `tools/tftp-server.py`（需要 root：
-AF_PACKET 原始套接字）。这些默认值可用环境变量覆盖：
+`platform.conf` 里已经是 `block.driver = "dwmmc"`；产物：
+
+| 文件 | 去向 |
+|------|------|
+| `build/rk3588-aarch64/kernel_aarch64.bin` | SD p1 |
+| `build/rk3588-aarch64/rootfs-aarch64.img` | SD p2（dd + resize2fs） |
+| `build/rk3588-aarch64/boot.scr` | SD p1 |
+
+## 2. 制作 SD 卡
 
 ```bash
-RK3588_IFACE=eth0 RK3588_HOST_IP=192.168.100.1 tools/rk3588_tftp.sh
-tools/rk3588_tftp.sh --no-net      # 网口已配好，只起服务
+sudo tools/make_sd_card.sh --device /dev/sda --yes
 ```
 
-U-Boot 端用 `blksize=1468 + windowsize=32`，实测大文件约 **10 MiB/s**，
-128 MiB rootfs 约 13 秒。
+脚本会：
 
-## 3. U-Boot 脚本（SD 卡启动）
+1. 校验不是系统盘，卸载该盘所有分区；
+2. 清 GPT/MBR，建 MBR：p1 512 MiB FAT32、p2 8 GiB ext4、p3 剩余 ext4；
+3. p1 放 `boot.scr` + 内核（TFTP 失败时的回退）；
+4. p2 写入 4 GiB rootfs 镜像，然后 `e2fsck` + `resize2fs` 扩到 8 GiB；
+5. p3 格式化为 `data`。
 
-U-Boot 的 `bootcmd` 是 `bootflow scan -lb`，`boot_targets` 第一个是
-`mmc1`（SD）。所以只要 SD 启动分区根目录有 `boot.scr`，上电就会先执行它。
+⚠️ 会清空整张卡。只对读卡器里的 SD 卡执行，别传 `nvme0n1`。
 
-```bash
-# 1) 编译脚本
-tools/mk_bootscr.sh rk3588-aarch64
-#    输出 build/rk3588-aarch64/boot.scr（源文件 platforms/rk3588-aarch64/boot.cmd）
+## 3. 启动流程
 
-# 2) 装到 SD 卡启动分区（/mnt/sda1 是 p1 的挂载点）
-[ -f /mnt/sda1/boot.scr.orig ] || sudo cp /mnt/sda1/boot.scr /mnt/sda1/boot.scr.orig
-sudo cp build/rk3588-aarch64/boot.scr /mnt/sda1/boot.scr
-sync
-```
+`boot.scr`（[platforms/rk3588-aarch64/boot.cmd](platforms/rk3588-aarch64/boot.cmd)）
+先 `fatload mmc 1:1` 从 SD p1 读内核，再 `go 0x400000`。正常路径**不碰网络**。
 
-脚本做的事：
+内核里的 `driver/blk/dwmmc.c` 初始化 `0xfe2c0000` 的 DesignWare MMC：
 
-1. `pci enum` + `bootdev hunt ethernet` —— 板载 2.5G 口是 **PCIe RTL8125**，
-   U-Boot 冷启动时打印 `Net: No ethernet found.` 是正常的；GMAC 节点在
-   U-Boot 的 DT 里是 `disabled`，不要试图去开它。枚举 PCIe 后会出现
-   `eth_rtl8169` 设备。
-2. `tftp 0x400000 kernel_aarch64.bin`
-3. `tftp 0x10000000 rootfs-aarch64.img`
-4. `go 0x400000`
+- 复位控制器，识别时钟用最大分频（≈100–400 kHz）；
+- CMD0/CMD8/ACMD41/CMD2/CMD3/CMD9/CMD7/ACMD6，4-bit；
+- 工作时钟 25 MHz（SD 默认速度；50 MHz/HS 需要 CMD6 + 相位校准，后续再加）；
+- PIO 轮询，FIFO 数据口在 **0x200**（不是 0x100）；
+- 多块传输后等 Auto CMD12 完成，再用 `fs/init.c` 的 MBR 解析挂 p2 到 `/`、
+  p1 到 `/boot`。
 
-## 4. 串口、电源与自动重启
+## 4. 串口、电源、重启
 
 ```bash
-# 串口（单独占用 /dev/ttyUSB0；用 minicom 前先关掉其它占用者）
+# 串口
 minicom -D /dev/ttyUSB0 -b 1500000
-# 或者直接抓日志
+# 或
 stty -F /dev/ttyUSB0 1500000 raw -echo
-cat /dev/ttyUSB0 > res.txt &
+cat /dev/ttyUSB0
 
-# 电源：/dev/ttyUSB1 的 CH340 TX 接继电器控制端
+# 电源：/dev/ttyUSB1 的 CH340 TX 接继电器
 tools/rk3588_power.py status
 tools/rk3588_power.py off          # 后台进程保持 UART break，TX 低 = 断电
 tools/rk3588_power.py on           # 释放 break，TX 高 = 上电
-tools/rk3588_power.py cycle --wait 25
+tools/rk3588_power.py cycle
 ```
 
-> 关键点：断电不是发某个字节，而是**把 TX 拉低并保持住**（UART break）。
-> `off` 会 fork 一个常驻 holder 进程占着串口；holder 一退出串口关闭、TX
-> 回高，板子立即上电。所以 `on` 实际是发 SIGTERM 杀掉 holder。
-> 如果 `off` 之后手动 kill 了 holder，板子会自己上电，这是预期行为。
+> `off` 会 fork 一个常驻 holder 占着串口；holder 退出 = TX 回高 = 板子上电。
+> 手动 kill holder 会让板子自己上电，这是预期行为。
+> SD-first 启动不初始化 PCIe 网口，所以上电后 `status` 里 `carrier=down`
+> 是正常的；看串口提示符，不要用 `--wait` 等链路。
 
-一次完整的无人值守验证：
+验证持久化：
 
 ```bash
-tools/rk3588_power.py cycle --wait 25
-stty -F /dev/ttyUSB0 1500000 raw -echo
-timeout 40 cat /dev/ttyUSB0
-# 注意：切换板子电源可能让 CH340 短暂重枚举。如果 cat 抓到空文件，
-# 重新执行一次 cat（或直接用 minicom）即可；这不代表板子没启动。
+# 在板子 shell 里
+echo sd-persist-ok > /persist-test
+# rootfs 没有 sync 命令（内核也没实现 sync 系统调用）；
+# lwext4 的块写是同步落到 SD 的。
+
+tools/rk3588_power.py cycle --hold 2
+sleep 15  # 等内核 + busybox 起来
+# 再进 shell：
+cat /persist-test      # 应输出 sd-persist-ok
 ```
 
-看到下面两行就算成功：
+验证工具链：
 
-```
-[INFO][C0] kernel/main.c:324: [cpu] SMP: 8/8 CPU(s) online
-/ #
+```bash
+gcc --version
+g++ --version
+python3 --version
+cd /root/demo && make && ./hello && ./hello++
 ```
 
-## 5. 排错
+## 5. 更新内核
+
+正常路径内核在 SD p1，不自动走 TFTP。两种更新方式：
+
+```bash
+# A. 把卡插回笔记本
+sudo mount /dev/sda1 /mnt
+sudo cp build/rk3588-aarch64/kernel_aarch64.bin /mnt/
+sudo umount /mnt
+```
+
+```text
+# B. 在 U-Boot 里用 TFTP 取，再 fatwrite 回 p1（不要直接 go）
+setenv ipaddr 192.168.100.2
+setenv serverip 192.168.100.1
+setenv netmask 255.255.255.0
+setenv tftpwindowsize 1
+pci enum
+bootdev hunt ethernet
+tftp 0x400000 kernel_aarch64.bin
+crc32 0x400000 $filesize
+fatwrite mmc 1:1 0x400000 kernel_aarch64.bin $filesize
+reset
+```
+
+> **TFTP 的两个坑**：
+> ① `tftpwindowsize=32` 时实测会丢/错块，内核 CRC 对不上；必须用 `1`。
+> ② 用 `tftp` 直接加载内核再 `go` 目前会卡在 `## Starting application`
+> （SD `fatload` 同一镜像可以启动）。所以 TFTP 只用来取文件 + `fatwrite`，
+> 正常启动走 SD p1。
+
+## 6. 排错
 
 | 现象 | 原因 / 处理 |
 |------|-------------|
-| U-Boot 启动时 `Net: No ethernet found.` | 正常。脚本里的 `pci enum` + `bootdev hunt ethernet` 会绑定 PCIe RTL8125 |
-| `No partition table - mmc 1` | SD 没插 / p1 没有分区表；Avatar 的 `boot.scr` 在 p1 根目录 |
-| `*** ERROR: 'serverip' not set` | U-Boot 环境是 `Loading Environment from nowhere`，每次上电都是默认值；boot.scr 里必须自己 `setenv` |
-| TFTP 超时 | 宿主机没配 192.168.100.1、tftp-server 没起、或防火墙拦了 UDP 69 |
-| 只有 1/8 核 online | 从 U-Boot 长时间 warm 运行后直接 `go` 偶发；完整断电再上电后实测稳定 8/8。若冷启动仍复现，看 `kernel/task/aarch64/cpu_startup.c` 的 PSCI 日志 |
-| rootfs 挂载失败 | 镜像不是 128 MiB，或没有加载到 `0x10000000` |
+| `fs] root: MBR p2` 后挂载失败 | p2 不是 ext4 / rootfs 镜像没写进去；重跑 `tools/make_sd_card.sh` |
+| `no SD card detected` | 卡没插好，或 U-Boot 没给 SD 供电；先确认 U-Boot `mmc info` 能看到卡 |
+| `LBA0: sig=0xaa55 p1_type=0x0c` | 正常：MBR + FAT32 p1 |
+| g++ 链接时 `Unknown syscall: 216` | 内核缺 `mremap`；非致命，`hello++` 仍能生成并运行 |
+| `df: /: can't find mount point` | 当前 `/proc/mounts` 没暴露根挂载；不影响读写 |
+| `sync: not found` | rootfs 没装 sync applet，内核也没有 sync 系统调用；块写本身是同步的 |
+| p3 数据区 | 已格式化但内核不自动挂载；需要时再补 `/dev` + mount 支持 |
 
-U-Boot 版本：`U-Boot 2025.04`（SPI Flash，`Trying to boot from SPI`）。
-它不保存环境（`Loading Environment from nowhere`），所以所有网络参数都由
-`boot.scr` 设置，不要依赖 `saveenv`。
+U-Boot 版本：`U-Boot 2025.04`（SPI Flash）。它不保存环境，网络参数每次都要设。

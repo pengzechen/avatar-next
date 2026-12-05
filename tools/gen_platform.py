@@ -167,7 +167,7 @@ def parse_platform_conf(path):
             conf[f'DEV_NPU_{key.upper()}'] = val
 
     sdmmc = _extract_block(text, 'sdmmc')
-    for key in ('sd_base', 'top_base', 'top_off_pwrsw_ctrl'):
+    for key in ('sd_base', 'top_base', 'top_off_pwrsw_ctrl', 'bus_hz'):
         val = _find_num(sdmmc, key, '')
         if val:
             conf[f'DEV_SDMMC_{key.upper()}'] = val
@@ -311,7 +311,7 @@ def write_platform_static_c(conf, build_dir):
         value = conf.get(f'DEV_TPU_{key.upper()}')
         if value is not None:
             add('tpu', key, value)
-    for key in ('sd_base', 'top_base', 'top_off_pwrsw_ctrl'):
+    for key in ('sd_base', 'top_base', 'top_off_pwrsw_ctrl', 'bus_hz'):
         value = conf.get(f'DEV_SDMMC_{key.upper()}')
         if value is not None:
             add('sdmmc', key, value)
@@ -428,6 +428,14 @@ def write_platform_static_c(conf, build_dir):
             '};\n',
         ]
         devices.append('    { "sdblk0", DRV_STORAGE, &g_block_cfg },\n')
+    elif block_type == 'dwmmc':
+        lines += [
+            'static const block_cfg_t g_block_cfg = {\n',
+            f'    .sd_base = (uintptr_t)({conf.get("DEV_SDMMC_SD_BASE", "0")}),\n',
+            f'    .irq = (uint32_t)({conf.get("DEV_BLOCK_IRQ", "0")}),\n',
+            '};\n',
+        ]
+        devices.append('    { "dwmmc0", DRV_STORAGE, &g_block_cfg },\n')
 
     if eth_type and eth_type != 'none':
         eth_compat = {
