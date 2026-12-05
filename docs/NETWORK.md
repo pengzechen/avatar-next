@@ -276,8 +276,9 @@ tools/build_dropbear.sh x86_64
 ## 附：WiFi（RTL8852BE）
 
 板载 M.2 E-key 的 RTL8852BE 走 `pcie2x1l0`（`pcie@fe170000`），
-与有线网卡（`pcie2x1l1` / RTL8125）是两条独立链路。当前只实现了
-**M0 可见性探测**：不下载固件，只打印 PCI ID、BAR0 和 LTSSM 状态。
+与有线网卡（`pcie2x1l1` / RTL8125）是两条独立链路。2026-12 已跑到
+**M5**：固件下载、MAC/BB/RF、scan/auth/assoc、WPA2-PSK 4-way + CCMP、
+wl0 接入 lwIP、DHCP、ping 通 AP 网关。
 
 ```bash
 make PLATFORM=rk3588-aarch64 LOG=info SMP=8 kernel -j8     # 默认编入探测
@@ -293,5 +294,13 @@ make PLATFORM=rk3588-aarch64 WIFI=none kernel -j8          # 关掉
 完整路线（固件下载 / RF 校准 / WPA2 / lwIP 接入）、工作量与风险见
 [`docs/wifi/RTL8852BE.md`](wifi/RTL8852BE.md)。
 
-注意：WiFi 还没有注册 lwIP netif，`net_init()` 仍然只用有线 `av0`；
-M5 之前不要指望 `ifconfig wl0` 之类的东西。
+网卡名是 `wl0`，DHCP 拿到 AP LAN（192.168.1.0/24）的地址：
+
+```
+[net] wl0 up ip=192.168.1.200/255.255.255.0 gw=192.168.1.1
+/ # ping -c 2 192.168.1.1     # 0% packet loss
+```
+
+有线 `av0` 仍是默认网卡；访问 AP LAN 以外的地址需要切换默认网卡。
+`ip`/`ifconfig` 目前只暴露 `av0`/`lo`，wl0 的地址看 `cat /proc/wifi`
+（`netif:` / `stage: M5`）。

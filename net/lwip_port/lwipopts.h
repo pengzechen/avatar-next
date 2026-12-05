@@ -19,7 +19,9 @@
 #define LWIP_UDP      1
 #define LWIP_RAW      1
 
-#define LWIP_DHCP      0
+#define LWIP_DHCP      1
+/* 不做 ACD（地址冲突检测）：少一个 acd.c 依赖，DHCP 拿到 offer 直接绑定 */
+#define LWIP_DHCP_DOES_ACD_CHECK 0
 #define LWIP_DNS       0
 /* 允许 SO_REUSEADDR：python -m http.server 退出后立刻重启时，
    TIME_WAIT 的旧 pcb 不应把监听端口锁死（否则 bind 报 EADDRINUSE）。 */

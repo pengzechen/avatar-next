@@ -17,6 +17,7 @@
 #include "pci.h"
 #include "reg.h"
 #include "chan.h"
+#include "net/wifi_netif.h"
 
 #include <stdarg.h>
 
@@ -59,7 +60,6 @@ u8 rtw89_port_efuse_valid;
 
 int rtw89_mlme_set_channel(u8 ch);
 int rtw89_mlme_connect(void);
-void rtw89_mlme_service(void);
 void rtw89_mlme_init(struct rtw89_dev *rtwdev);
 
 void rtw89_port_rx_probe(void)
@@ -222,8 +222,6 @@ int rtw89_port_status_dump(char *buf, size_t len)
     int cap = (int)len;
     int n = 0;
 
-    rtw89_mlme_service();
-
     n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc,
                    rtw89_port_chip_id, rtw89_port_cv, rtw89_port_efuse_valid);
     n += rt_printf(buf + n, cap - n, "start: rc=%d wpa_selftest=%u\n", g_start_rc, rtw89_wpa_ok);
@@ -240,6 +238,7 @@ int rtw89_port_status_dump(char *buf, size_t len)
         extern u32 rtw89_eapol_msg2_tx, rtw89_eapol_msg3_rx, rtw89_eapol_msg4_tx;
         extern u32 rtw89_eapol_mic_ok, rtw89_eapol_mic_bad, rtw89_wpa_state;
         extern u32 rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad;
+        extern u32 rtw89_rx_to_stack, rtw89_rx_arp, rtw89_tx_eth_ok, rtw89_tx_eth_err;
         extern u32 rtw89_vif_ok, rtw89_vif_rc, rtw89_vif_port_cfg, rtw89_vif_cam_ctrl;
         extern u32 rtw89_vif_mac_id, rtw89_vif_assoc_rc;
         extern u8 rtw89_mlme_bssid[6], rtw89_mlme_ssid[33];
@@ -250,10 +249,24 @@ int rtw89_port_status_dump(char *buf, size_t len)
                        "wpa: state=%u msg2_tx=%u msg3_rx=%u msg4_tx=%u mic_ok=%u mic_bad=%u\n",
                        rtw89_wpa_state, rtw89_eapol_msg2_tx, rtw89_eapol_msg3_rx,
                        rtw89_eapol_msg4_tx, rtw89_eapol_mic_ok, rtw89_eapol_mic_bad);
-        n += rt_printf(buf + n, cap - n, "data: to_me=%u protected=%u llc_ok=%u llc_bad=%u\n",
-                       rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad);
+        n += rt_printf(buf + n, cap - n,
+                       "data: to_me=%u protected=%u llc_ok=%u llc_bad=%u to_stack=%u\n",
+                       rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad,
+                       rtw89_rx_to_stack);
         n += rt_printf(buf + n, cap - n, "mgmt: rx=%u auth_rx=%u assoc_rx=%u deauth_rx=%u\n",
                        rtw89_mgmt_rx, rtw89_auth_rx, rtw89_assoc_rx, rtw89_deauth_rx);
+        n += rt_printf(buf + n, cap - n, "eth: tx_ok=%u tx_err=%u rx_arp=%u\n",
+                       rtw89_tx_eth_ok, rtw89_tx_eth_err, rtw89_rx_arp);
+        {
+            uint8_t wip[4], wmask[4], wgw[4];
+            if (wifi_netif_get_ip(wip, wmask, wgw) == 0)
+                n += rt_printf(buf + n, cap - n,
+                               "netif: wl0 ip=%u.%u.%u.%u/%u.%u.%u.%u gw=%u.%u.%u.%u\n",
+                               wip[0], wip[1], wip[2], wip[3], wmask[0], wmask[1], wmask[2],
+                               wmask[3], wgw[0], wgw[1], wgw[2], wgw[3]);
+            else
+                n += rt_printf(buf + n, cap - n, "netif: wl0 no ip\n");
+        }
         n += rt_printf(buf + n, cap - n,
                        "vif: ok=%u add_rc=%u assoc_rc=%u mac_id=%u port_cfg=0x%08x cam_ctrl=0x%08x\n",
                        rtw89_vif_ok, rtw89_vif_rc, rtw89_vif_assoc_rc, rtw89_vif_mac_id,

@@ -794,3 +794,9 @@ struct ieee80211_hdr;
 #define IEEE80211_WMM_IE_STA_QOSINFO_SP_ALL 0
 #define NL80211_EXT_FEATURE_CAN_REPLACE_PTK0 0
 #define NL80211_FEATURE_SCAN_RANDOM_MAC_ADDR 0
+
+/* TX 完成回调：我们不需要 mac80211 的 status 处理，但必须释放 skb，
+   否则 TXWD 回收后 skb 本身和它的 DMA 数据都会泄漏。 */
+void ieee80211_tx_status_ni(struct ieee80211_hw *hw, struct sk_buff *skb);
+void ieee80211_tx_info_clear_status(struct ieee80211_tx_info *info);
+void ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb);

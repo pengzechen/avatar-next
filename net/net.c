@@ -21,6 +21,7 @@
 
 #include "netif/ethernet.h"
 #include "lwip_port/netif_avatar.h"
+#include "net/wifi_netif.h"
 
 #include "demo/http_server.h"
 
@@ -98,6 +99,15 @@ void net_init(void)
     } else {
         KLOG_WARN("[net] loopback interface missing (LWIP_HAVE_LOOPIF?)\n");
     }
+
+    /*
+       WiFi STA（wlan0/wl0）作为第二个 netif。WiFi 驱动在 net_init() 之前
+       已经完成 scan/auth/assoc/4-way，这里只负责把它接进 lwIP 并启动 DHCP。
+       有线 av0 仍是默认网卡；192.168.1.0/24 会按 netmask 走 wl0。
+       没编 WiFi / 没关联时 wifi_netif_add() 返回 -1，不影响有线网络。
+    */
+    if (wifi_netif_add() == 0)
+        KLOG_INFO("[net] WiFi netif wl0 ready\n");
 
     /*
        收包中断不唤醒任何任务(原因见下面"收包唤醒链路(暂缓)")：
@@ -181,6 +191,8 @@ void net_poll_once(void)
 
     net_core_lock();
     avatar_lwip_poll_rx(&g_lwip_netif);
+    /* WiFi RX + DHCP 进度（无 WiFi 构建是空桩） */
+    wifi_netif_poll();
     /*
        NO_SYS=1 下 lo 的发送队列只能由应用主循环排空：netif_loop_output()
        只是把包挂到 netif->loop_first，真正送回 ip_input() 的是

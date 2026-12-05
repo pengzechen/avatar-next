@@ -24,6 +24,7 @@
 #include "fw.h"
 #include "cam.h"
 #include "wpa.h"
+#include "net/wifi_netif.h"
 
 /* M4 配置：yeteng-AAA1 / 1234567890 */
 const char rtw89_wpa_ssid[] = "yeteng-AAA1";
@@ -70,6 +71,10 @@ u32 rtw89_rx_to_me;
 u32 rtw89_rx_protected;
 u32 rtw89_rx_llc_ok;
 u32 rtw89_rx_llc_bad;
+u32 rtw89_rx_to_stack;
+u32 rtw89_rx_arp;
+u32 rtw89_tx_eth_ok;
+u32 rtw89_tx_eth_err;
 u32 rtw89_eapol_msg1;
 u32 rtw89_auth_rx;
 u32 rtw89_assoc_rx;
@@ -435,11 +440,11 @@ static int mlme_send_msg4(u64 replay)
 */
 static int mlme_tx_ccmp(const u8 *da, const u8 *payload, size_t plen)
 {
-    u8 f[24 + 8 + 512];
+    u8 f[24 + 8 + 1600];
     u64 pn = ++g_wpa.tx_pn;
     u8 *h = f + 24;
 
-    if (plen > 512)
+    if (plen > 1600)
         return -EINVAL;
 
     f[0] = 0x08; f[1] = 0x41; /* Data, ToDS, Protected */
@@ -471,7 +476,7 @@ static int mlme_tx_ccmp(const u8 *da, const u8 *payload, size_t plen)
    AP 解密并转发后，网关的 ARP reply 会加密回来；RX 侧能解出 LLC/0x0806
    就证明 PTK/GTK 装进硬件且双向加解密都通了。
 */
-static int mlme_send_arp_probe(void)
+static int __attribute__((unused)) mlme_send_arp_probe(void)
 {
     u8 payload[8 + 28];
     u8 *p = payload;
@@ -514,7 +519,7 @@ static u16 mlme_ip_csum(const u8 *p, unsigned int len)
 */
 static u32 g_dhcp_xid;
 
-static int mlme_send_dhcp_discover(void)
+static int __attribute__((unused)) mlme_send_dhcp_discover(void)
 {
     u8 pkt[8 + 20 + 8 + 256];
     u8 *llc = pkt;
@@ -737,12 +742,53 @@ static void mlme_handle_msg3(const u8 *e, unsigned int elen)
               (unsigned long long)replay, ret);
 }
 
+/* 把 AP→STA 的 802.11 Data 帧解成以太网帧交给 lwIP */
+static void mlme_deliver_eth(const u8 *p, unsigned int len, unsigned int llc_off, u16 proto)
+{
+    const u8 *pay = p + llc_off + 8;
+    unsigned int avail;
+    unsigned int plen;
+    u8 eth[14 + 1514];
+
+    if (len < llc_off + 8 + 4)
+        return;
+
+    avail = len - llc_off - 8 - 4; /* 去掉 FCS */
+    plen = avail;
+
+    if (proto == 0x0800) {
+        if (avail < 20)
+            return;
+        u16 iplen = mlme_be16(pay + 2);
+        if (iplen >= 20 && iplen <= avail)
+            plen = iplen;
+    } else if (proto == 0x0806) {
+        if (avail < 28)
+            return;
+        plen = 28;
+    } else {
+        return; /* 只把 IPv4/ARP 交给 lwIP（IPv6 未启用） */
+    }
+
+    if (14 + plen > sizeof(eth))
+        return;
+
+    memcpy(eth, p + 4, 6);      /* DA = addr1 */
+    memcpy(eth + 6, p + 16, 6); /* SA = addr3 */
+    eth[12] = (u8)(proto >> 8);
+    eth[13] = (u8)proto;
+    memcpy(eth + 14, pay, plen);
+
+    if (wifi_netif_input(eth, 14 + plen) == 0)
+        rtw89_rx_to_stack++;
+}
+
 /* 数据帧里的 EAPOL：802.11 头 + LLC/SNAP(0x888e) + EAPOL */
 static void mlme_rx_data(const u8 *p, unsigned int len)
 {
     u16 fc = (u16)(p[0] | (p[1] << 8));
     bool qos = ((fc >> 4) & 0xf) & 0x8;
-    unsigned int off = 24 + (qos ? 2 : 0);
+    unsigned int off = 24 + (qos ? 2 : 0) + ((fc & 0x8000) ? 4 : 0);
     bool to_me = memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0;
     bool group = (p[4] & 0x01) != 0;
     bool protected = (fc & 0x4000) != 0;
@@ -789,6 +835,9 @@ static void mlme_rx_data(const u8 *p, unsigned int len)
 
         const u8 *pay = p + llc_off + 8;
         unsigned int paylen = len - llc_off - 8;
+        if (proto == 0x0806) {
+            rtw89_rx_arp++;
+        }
         if (proto == 0x0806 && paylen >= 28 && rtw89_rx_llc_ok <= 20) {
             KLOG_INFO("[mlme] ARP: op=%u sha=%02x:%02x:%02x:%02x:%02x:%02x spa=%u.%u.%u.%u tpa=%u.%u.%u.%u\n",
                       (pay[6] << 8) | pay[7], pay[8], pay[9], pay[10], pay[11], pay[12], pay[13],
@@ -811,6 +860,16 @@ static void mlme_rx_data(const u8 *p, unsigned int len)
                                              (u[8 + 6] << 8) | u[8 + 7]));
             }
         }
+
+        /*
+           AP→STA 的数据帧（FromDS=1, ToDS=0, addr2=BSSID）解成以太网帧
+           交给 lwIP；其它 BSS 的帧、我们自己的 TX 回环都过滤掉。
+        */
+        bool from_ds = (fc & 0x0200) != 0;
+        bool tods = (fc & 0x0100) != 0;
+        if (from_ds && !tods && memcmp(p + 10, rtw89_mlme_bssid, 6) == 0 &&
+            proto != 0x888e)
+            mlme_deliver_eth(p, len, llc_off, proto);
     }
     if (proto != 0x888e)
         return;
@@ -1156,11 +1215,6 @@ static int mlme_vif_assoc(u16 aid)
     return rc;
 }
 
-void rtw89_mlme_service(void)
-{
-    mlme_poll(20);
-}
-
 int rtw89_mlme_connect(void)
 {
     struct rtw89_dev *rtwdev = g_mlme_dev;
@@ -1256,21 +1310,70 @@ int rtw89_mlme_connect(void)
               rtw89_wpa_state, rtw89_eapol_msg1, rtw89_eapol_msg2_tx, rtw89_eapol_msg3_rx,
               rtw89_eapol_mic_ok, rtw89_eapol_mic_bad, rtw89_eapol_msg4_tx);
 
-    /* 握手完成后做加密自检：ARP + DHCP Discover，再轮询看加密回复 */
-    if (g_wpa.state == 4 && g_wpa.ptk_installed) {
-        int ar = mlme_send_arp_probe();
-        KLOG_INFO("[mlme] encrypted ARP probe tx -> %d (sec_cam=%u keyid=%u)\n", ar,
-                  g_wpa.ptk_sec_cam_idx, g_wpa.ptk_keyidx);
-        for (int i = 0; i < 50; i++)
-            mlme_poll(20);
-
-        int dr = mlme_send_dhcp_discover();
-        KLOG_INFO("[mlme] encrypted DHCP discover tx -> %d xid=0x%08x\n", dr, g_dhcp_xid);
-        for (int i = 0; i < 250; i++)
-            mlme_poll(20);
-
-        KLOG_INFO("[mlme] data rx: to_me=%u protected=%u llc_ok=%u llc_bad=%u\n",
-                  rtw89_rx_to_me, rtw89_rx_protected, rtw89_rx_llc_ok, rtw89_rx_llc_bad);
-    }
+    /*
+       数据面交给 lwIP：net_init() 会在 probe 之后调 wifi_netif_add()，
+       DHCP/ARP/ping 都由 lwIP 走 wl0。这里不再做 ARP/DHCP 自检。
+    */
     return 0;
+}
+
+/* ── 给 net/lwip_port/netif_wifi.c 的数据面接口 ───────────────── */
+
+int rtw89_mlme_get_mac(u8 mac[6])
+{
+    if (!g_mlme_dev)
+        return -1;
+    memcpy(mac, g_mlme_dev->efuse.addr, 6);
+    return 0;
+}
+
+int rtw89_mlme_linked(void)
+{
+    return (g_wpa.state == 4 && g_wpa.ptk_installed && g_vif && g_rtwvif) ? 1 : 0;
+}
+
+int rtw89_mlme_send_eth(const u8 *eth, size_t len)
+{
+    u8 payload[8 + 1514];
+    size_t plen;
+
+    if (!rtw89_mlme_linked())
+        return -1;
+    if (!eth || len < 14 || len > 1514)
+        return -1;
+
+    plen = len - 14;
+    payload[0] = 0xaa; payload[1] = 0xaa; payload[2] = 0x03;
+    payload[3] = 0; payload[4] = 0; payload[5] = 0;
+    payload[6] = eth[12]; /* ethertype */
+    payload[7] = eth[13];
+    memcpy(payload + 8, eth + 14, plen);
+
+    /* ToDS：addr3 = 以太网目的地址，addr1 = BSSID（见 mlme_tx_ccmp） */
+    int ret = mlme_tx_ccmp(eth, payload, 8 + plen);
+
+    if (ret) {
+        rtw89_tx_eth_err++;
+        if (rtw89_tx_eth_err <= 8)
+            KLOG_WARN("[mlme] tx eth ERR %d type=0x%04x len=%u\n", ret,
+                      (eth[12] << 8) | eth[13], (unsigned)len);
+    } else {
+        rtw89_tx_eth_ok++;
+        if (rtw89_tx_eth_ok <= 8)
+            KLOG_INFO("[mlme] tx eth #%u type=0x%04x len=%u dst=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                      rtw89_tx_eth_ok, (eth[12] << 8) | eth[13], (unsigned)len, eth[0], eth[1],
+                      eth[2], eth[3], eth[4], eth[5]);
+    }
+    return ret;
+}
+
+/* net-poll 每轮调用一次；不能睡，只把 RX 环里的帧处理掉 */
+void rtw89_mlme_poll_once(void)
+{
+    struct rtw89_dev *rtwdev = g_mlme_dev;
+
+    if (!rtwdev)
+        return;
+    if (rtwdev->hci.ops && rtwdev->hci.ops->napi_poll)
+        rtwdev->hci.ops->napi_poll(&rtwdev->napi, 64);
 }

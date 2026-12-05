@@ -323,17 +323,50 @@ stage: M4 (4-way done, CCMP data ok)
 验证：连续 **8 次冷启动，8/8 都是 `4-way: state=4`**，无 timeout。
 `/proc/wifi` 新增 `mgmt: rx=... auth_rx=... assoc_rx=... deauth_rx=...`。
 
-**下一步（M5）**：把 WiFi 接到 lwIP，拿到 IP、ping 通网关，最终
-`wget` 下载。当前 `net/netdev.c` 是单网卡（`g_default_netdev`），
-`net/net.c` 只 `netif_add` 了一个 `g_lwip_netif`，需要：
-1. `netdev.c` 改成设备表/按名字查找，`netdev_send/recv` 增加 dev 参数
-   （或给 WiFi 一个独立的 send/recv 入口）；
-2. `net.c` 加第二个 lwIP netif：`linkoutput` → `mlme_tx_ccmp()`，
-   `netif->input` ← WiFi RX 里剥掉 802.11 头/LLC/SNAP 后的以太网帧；
-3. DHCP client（lwIP 自带，当前 `LWIP_DHCP 0`）或先用静态
-   192.168.1.x（AP LAN 是 192.168.1.0/24，网关 192.168.1.1）；
-4. 路由默认网卡选择：有线优先，WiFi 作为 backup 或按 metric；
-5. 验收：`ping 192.168.1.1`，再 `wget http://...`。
+**M5 已达成（2026-12-06）**：wl0 接入 lwIP、DHCP、ping 通网关。
+
+真机（yeteng-AAA1，AP LAN 192.168.1.0/24，网关 192.168.1.1）：
+
+```
+[net] wl0 mac=d0:39:57:60:e4:b1 mtu=1500
+[net] wl0 DHCP started
+[net] wl0 up ip=192.168.1.200/255.255.255.0 gw=192.168.1.1
+stage: M5 (wl0 up ip=192.168.1.200 gw=192.168.1.1)
+
+/ # ping -c 2 192.168.1.1
+64 bytes from 192.168.1.1: seq=0 ttl=128 time=65.958 ms
+64 bytes from 192.168.1.1: seq=1 ttl=128 time=70.001 ms
+2 packets transmitted, 2 packets received, 0% packet loss
+```
+
+实现：
+
+- `net/lwip_port/netif_wifi.c`：wl0 的 lwIP netif。TX 把 pbuf 拼成
+  以太网帧交给 `rtw89_mlme_send_eth()`；RX 由 `mlme_rx_data()` 把
+  FromDS 帧剥成以太网帧后 `netif->input()`。
+- `net/net.c`：`net_init()` 里 `wifi_netif_add()`（有线 av0 之后，
+  不抢默认网卡）；`net_poll_once()` 每轮调 `wifi_netif_poll()`，
+  后者非阻塞地轮询 WiFi RX 环。有线/WiFi 共用 net-poll 和 net 锁。
+- `mlme.c`：新增 `rtw89_mlme_send_eth/get_mac/linked/poll_once`；
+  RX 侧只把 **ToDS=0/FromDS=1、addr2==BSSID、to_me 或组播** 的
+  IPv4/ARP 帧交给 lwIP，过滤掉别的 BSS 和本机 TX 回环。
+- `LWIP_DHCP 1`，并把 `net/lwip/src/core/ipv4/dhcp.c` 加进
+  `LWIP_CORE_SRCS`；`LWIP_DHCP_DOES_ACD_CHECK 0` 省掉 ACD 依赖。
+- **DMA 回收**：`alloc_skb()` 原来从 0xED000000 恒等区 bump 分配，
+  `kfree_skb()` 只释放 `struct sk_buff`、不还 DMA 数据，
+  `ieee80211_tx_status_ni()` 还是空桩。运行一会儿 `alloc_skb()` 就
+  返回 NULL（`mlme_tx_ccmp` 返回 -ENOMEM，日志 `tx eth ERR -12`），
+  ping 的 ARP 发不出去。现在：
+  `struct sk_buff` 记录 `dma/dma_size`，`kfree_skb()` 归还；
+  `dma_free_coherent()` 实现按地址排序、可合并的 free list；
+  `ieee80211_tx_status_ni()` 在 TX 完成时 `kfree_skb()`。
+
+**下一步**：
+- 速率控制：现在数据帧固定 CCK1（2.4G），ping RTT 40~100ms；
+  后续接 rtw89 的 RA/rate 表或至少按信号选 6/12/24M。
+- 默认路由/双网卡：av0 仍是默认；访问 AP LAN 以外的地址需要
+  切换默认网卡或加 metric。
+- TCP 吞吐、DHCP lease 续约、netlink/ifconfig 暴露 wl0。
 
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；

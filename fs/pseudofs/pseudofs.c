@@ -65,7 +65,7 @@ __attribute__((weak)) int wifi_status_dump(char *buf, size_t len)
 
 static int wifi_read(int nid, uint64_t off, void *buf, size_t len)
 {
-    static char tmp[1024];
+    static char tmp[1536];
     int total;
 
     (void)nid;

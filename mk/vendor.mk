@@ -27,6 +27,7 @@ LWIP_CORE_SRCS := $(LWIP_DIR)/src/core/init.c \
                   $(LWIP_DIR)/src/core/timeouts.c \
                   $(LWIP_DIR)/src/core/udp.c \
                   $(LWIP_DIR)/src/core/ipv4/etharp.c \
+                  $(LWIP_DIR)/src/core/ipv4/dhcp.c \
                   $(LWIP_DIR)/src/core/ipv4/icmp.c \
                   $(LWIP_DIR)/src/core/ipv4/ip4.c \
                   $(LWIP_DIR)/src/core/ipv4/ip4_addr.c \

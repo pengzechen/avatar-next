@@ -515,6 +515,8 @@ struct sk_buff {
     u8 ip_summed;
     u32 priority;
     void *dev;
+    dma_addr_t dma;   /* alloc_skb 从恒等 DMA 区分配的物理地址 */
+    u32 dma_size;     /* 对齐后的分配长度；kfree_skb 用它归还 */
 };
 
 struct sk_buff_head {

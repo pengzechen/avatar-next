@@ -303,7 +303,7 @@ PTK/GTK 已经装进硬件 sec CAM，TX 加密被 AP 接受，RX 单播/组播
 
 | 文件 | 内容 |
 |---|---|
-| `mlme.c` | 最小 vif + `rtw89_mac_add_vif`、port/CAM H2C、4-way 状态机、msg2/msg4、CCMP TX、ARP/DHCP 自检 |
+| `mlme.c` | 最小 vif + `rtw89_mac_add_vif`、port/CAM H2C、4-way 状态机、msg2/msg4、CCMP TX、wl0 数据面（`rtw89_mlme_send_eth` / FromDS 解包） |
 | `wpa.c` | PBKDF2 / HMAC-SHA1 / PTK（按 hostap `sha1_prf` 的 label+0x00+data+counter 构造）、AES-128、RFC3394 unwrap |
 | `wpa.h` | WPA 密码学接口 |
 | `include/net/mac80211.h` | `ieee80211_key_conf.cipher` 改成 u32（u8 永远匹配不上 `WLAN_CIPHER_SUITE_CCMP`） |
@@ -330,5 +330,30 @@ auth/assoc，固件还在切 MACID/port 状态时可能把 assoc request 丢掉�
 连续 8 次冷启动 8/8 成功（`4-way: state=4`）。`/proc/wifi` 新增
 `mgmt: rx=... auth_rx=... assoc_rx=... deauth_rx=...`。
 
-**下一步（M5）**：WiFi 接 lwIP（第二个 netif + DHCP + ping）；详见
-`docs/wifi/RTL8852BE.md` 的 M4/M5 小节。
+## M5 达成：wl0 + lwIP + DHCP + ping（2026-12-06）
+
+真机：
+
+```
+[net] wl0 mac=d0:39:57:60:e4:b1 mtu=1500
+[net] wl0 up ip=192.168.1.200/255.255.255.0 gw=192.168.1.1
+stage: M5 (wl0 up ip=192.168.1.200 gw=192.168.1.1)
+
+ping -c 2 192.168.1.1  ->  2 packets transmitted, 2 received, 0% loss
+```
+
+- `net/lwip_port/netif_wifi.c`：wl0 的 netif/linkoutput/input，
+  `net_init()` 加网卡并启动 DHCP，`net_poll_once()` 每轮非阻塞轮询
+  WiFi RX。
+- `mlme.c`：`rtw89_mlme_send_eth()` 组 802.11 ToDS + CCMP；
+  RX 只把本 BSS 的 FromDS IPv4/ARP 帧剥成以太网帧交给 lwIP。
+- lwIP：`LWIP_DHCP 1`，编入 `dhcp.c`，关 ACD。
+- **DMA 泄漏修复**：`alloc_skb()` 的 0xED000000 恒等区原来是 bump
+  分配且 `kfree_skb()` 不归还 DMA 数据，`ieee80211_tx_status_ni()`
+  还是空桩；跑几个包后 `alloc_skb()` 返回 NULL（`tx eth ERR -12`），
+  ping 的 ARP 发不出去。现在 skb 记录 dma/dma_size、`kfree_skb()`
+  归还，`dma_free_coherent()` 用带合并的 free list，TX 完成回调
+  释放 skb。
+
+**下一步**：速率控制（现在固定 CCK1，RTT 40~100ms）、默认路由/
+双网卡选择、TCP 吞吐、netlink 暴露 wl0。

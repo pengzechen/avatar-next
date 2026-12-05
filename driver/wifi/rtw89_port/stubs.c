@@ -52,9 +52,19 @@ int ieee80211_txq_get_depth(void) { return 0; }
 int ieee80211_txq_schedule_start(void) { return 0; }
 int ieee80211_txq_schedule_end(void) { return 0; }
 int ieee80211_tx_dequeue_ni(void) { return 0; }
-int ieee80211_tx_status_ni(void) { return 0; }
-int ieee80211_tx_info_clear_status(void) { return 0; }
-int ieee80211_free_txskb(void) { return 0; }
+void ieee80211_tx_status_ni(struct ieee80211_hw *hw, struct sk_buff *skb)
+{
+    (void)hw;
+    kfree_skb(skb);
+}
+
+void ieee80211_tx_info_clear_status(struct ieee80211_tx_info *info) { (void)info; }
+
+void ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb)
+{
+    (void)hw;
+    kfree_skb(skb);
+}
 int ieee80211_nullfunc_get(void) { return 0; }
 int ieee80211_probereq_get(void) { return 0; }
 int ieee80211_start_tx_ba_session(void) { return 0; }
