@@ -274,8 +274,43 @@ RK3588 实测（`/etc/rcS` 后台预热 python 常见模块/g++ 后，登录即�
   改 `platform.conf` 的 `eth.base` 即可。
 - **SSH**：dropbear 已可用。`ssh root@192.168.100.2` 能登录、分配 pty、
   执行命令。之前卡在 `expecting SSH2_MSG_KEX_ECDH_REPLY` 的根因是 r8169
-  只有 1 个 RX 描述符：SSH KEX 的 TCP 突发把 RX 停住。现在 RX 环改成
-  16 个描述符，并会清 RxFIFOOver/RxOverflow。
+  只有 1 个 RX 描述符：SSH KEX 的 TCP 突发把 RX 停住。现在 RX 环是
+  **256 个描述符（512 KiB）**、TX 环 **16 个**，并会清
+  RxFIFOOver/RxOverflow。
+
+### 8.1 吞吐实测与 pip 慢的真正位置
+
+r8169 改成 RX 256 / TX 16 + 非阻塞 TX 后，从宿主本地 HTTP 下载到
+**`/dev/null`**（不落盘）：
+
+| 数据量 | 时间 | 吞吐 |
+|---|---|---|
+| 5 MiB | 0.45 s | **~11.1 MB/s（≈89 Mbps）** |
+| 10 MiB | 0.91 s | **~11.0 MB/s** |
+
+这已经贴着 host 侧 USB `cdc_ncm` 100M 网卡的线速。之前每次下载刷屏的
+`rx status=0x0015/0x0011` 是 RX overflow；日志本身在 1.5 Mbaud 串口上
+一行 ~0.5 ms，会把 net-poll 卡住，形成「溢出→打日志→更溢出」的正反馈。
+现在只记前 3 次和每 1024 次；TX 也只在环满时才等最老描述符，不再在
+lwIP 发 ACK 时卡住 RX 回收。
+
+但同样的 5 MiB 写到 **`/tmp`（SD ext4）要 27.2 s**（~193 KiB/s）：
+
+```text
+5 MiB -> /dev/null : 0.45 s
+5 MiB -> /tmp      : 27.2 s   (sys 27.0 s)
+```
+
+所以 `pip install pandas` 的 12.5 MB wheel **不是网络慢，是 SD 文件写慢**：
+pip 一边收一边写 cache/解包到 `site-packages`，lwext4 的 2–4 KiB 随机写
+受卡的程序延迟限制。96 MiB 块缓存只加速读（`driver/blk/blk_cache.c`
+是 read-only + 写失效），不加速写。
+
+另外，host 侧 `cdc_ncm` 在 20 MB 以上的连续下载偶尔丢一个包（`ss` 里
+`snd_wnd` 缩到 2029、`lost:1/retrans:1/10`、`tx_reason_ntb_full/timeout`
+很高），lwIP 的窗口会因此卡在很小；5/10 MiB 稳定，20/50 MiB 会停。
+这是 host USB NCM + lwIP 丢包恢复的问题，不是 r8169 描述符环；要彻底
+解决需要换稳定网卡或改 lwIP 的窗口/丢包恢复。
 - rootfs 里没有 `scp`/`sftp`（dropbearmulti 不带 scp），需要传文件时
   可以用 `ssh ... 'cat > ...'`；注意大流量 `cat` 目前仍有 dropbear/ksock
   的流式数据问题（`nc`/内核 TCP 64 KiB 已 md5 校验通过，说明网卡和

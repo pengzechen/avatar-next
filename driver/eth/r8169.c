@@ -23,8 +23,10 @@
      窗口覆盖 0xEC000000；驱动把 CPU 物理地址直接写进描述符（identity DMA）。
 
    中断：
-     纯轮询（net-poll 任务），不注册 GIC/PCIe INTx。RX/TX 各 1 个描述符；
-     DMA 区是 Device 内存，描述符不存在 cache 别名问题。
+     纯轮询（net-poll 任务），不注册 GIC/PCIe INTx。RX 256 / TX 16 个
+     描述符；DMA 区是 Device 内存，描述符不存在 cache 别名问题。
+     TX 不再等当前描述符完成（只有环满才等最老的），否则 lwIP 在
+     net-poll 里发一个 ACK 就会卡住 RX 回收，16 个 RX 描述符立刻溢出。
 
    参考：
      - testos-reflector RTL8169 分支（U-Boot rtl8169.c 的裸机移植）
@@ -104,18 +106,21 @@
 
 #define RTL_RX_BUF_SIZE 2048U
 #define RTL_TX_BUF_SIZE 2048U
-#define RTL_RX_DESC     16U
-#define RTL_TX_DESC     1U
+/* RX 256 * 2048 = 512 KiB，足够吸收 100 Mbps 的突发；TX 16 个环
+   让 ACK 发送不再阻塞 net-poll 的 RX 回收。 */
+#define RTL_RX_DESC     256U
+#define RTL_TX_DESC     16U
 #define RTL_FRAME_MAX   1514U
 #define RTL_ETH_ZLEN    60U
 
 /*
    DMA 区：platform.conf 的 reserves 里保留 0xEC000000-0xEC0FFFFF。
-   布局：
-     0x0000  TX 描述符（64 字节对齐）
-     0x0040  RX 描述符环（16 个，64 字节对齐）
-     0x1000  TX 缓冲
-     0x2000  RX 缓冲（16 * 2048）
+   布局（RTL8169 要求描述符环基址 256 字节对齐）：
+     0x0000  TX 描述符环（16 * 16 B，256 B 对齐）
+     0x0100  RX 描述符环（256 * 16 B = 4 KiB）
+     0x2000  TX 缓冲（16 * 2048 = 32 KiB）
+     0xA000  RX 缓冲（256 * 2048 = 512 KiB）
+   总占用 0x8A000 < 1 MiB。
 */
 #define RTL_DMA_PHYS 0xEC000000UL
 #define RTL_DMA_SIZE 0x00100000UL
@@ -135,6 +140,10 @@ static struct {
     uint8_t *tx_buf;
     uint8_t *rx_buf;
     uint32_t rx_cur;
+    uint32_t tx_cur;
+    uint32_t tx_dirty;
+    uint32_t tx_used;
+    uint32_t rx_errs;
     bool up;
 } g_rtl;
 
@@ -233,19 +242,25 @@ static void rtl_setup_desc(void)
     memset(dma, 0, RTL_DMA_SIZE);
 
     g_rtl.tx_desc = (struct rtl_desc *)(dma + 0x0000);
-    g_rtl.rx_desc = (struct rtl_desc *)(dma + 0x0040);
-    g_rtl.tx_buf = dma + 0x1000;
-    g_rtl.rx_buf = dma + 0x2000;
+    g_rtl.rx_desc = (struct rtl_desc *)(dma + 0x0100);
+    g_rtl.tx_buf = dma + 0x2000;
+    g_rtl.rx_buf = dma + 0xA000;
     g_rtl.rx_cur = 0;
+    g_rtl.tx_cur = 0;
+    g_rtl.tx_dirty = 0;
+    g_rtl.tx_used = 0;
+    g_rtl.rx_errs = 0;
 
-    g_rtl.tx_desc->status = 0;
-    g_rtl.tx_desc->addr = RTL_DMA_PHYS + 0x1000;
-    g_rtl.tx_desc->addr_hi = 0;
+    for (uint32_t i = 0; i < RTL_TX_DESC; i++) {
+        g_rtl.tx_desc[i].status = 0;
+        g_rtl.tx_desc[i].addr = RTL_DMA_PHYS + 0x2000 + i * RTL_TX_BUF_SIZE;
+        g_rtl.tx_desc[i].addr_hi = 0;
+    }
 
     for (uint32_t i = 0; i < RTL_RX_DESC; i++) {
         g_rtl.rx_desc[i].status = RTL_DESC_OWN | RTL_RX_BUF_SIZE |
                                   ((i == RTL_RX_DESC - 1) ? RTL_DESC_EOR : 0);
-        g_rtl.rx_desc[i].addr = RTL_DMA_PHYS + 0x2000 + i * RTL_RX_BUF_SIZE;
+        g_rtl.rx_desc[i].addr = RTL_DMA_PHYS + 0xA000 + i * RTL_RX_BUF_SIZE;
         g_rtl.rx_desc[i].addr_hi = 0;
     }
 
@@ -268,7 +283,7 @@ static void rtl_hw_start(void)
 
     rtl_wr32(RTL_TXDESC_LO, (uint32_t)(RTL_DMA_PHYS + 0x0000));
     rtl_wr32(RTL_TXDESC_HI, 0);
-    rtl_wr32(RTL_RXDESC_LO, (uint32_t)(RTL_DMA_PHYS + 0x0040));
+    rtl_wr32(RTL_RXDESC_LO, (uint32_t)(RTL_DMA_PHYS + 0x0100));
     rtl_wr32(RTL_RXDESC_HI, 0);
 
     /* 描述符基址写好后再使能 TX/RX */
@@ -296,25 +311,47 @@ static int rtl_netdev_send(void *ctx, const uint8_t *frame, size_t len)
     if (!g_rtl.up || !frame || len == 0 || len > RTL_FRAME_MAX)
         return -1;
 
-    uint32_t n = (uint32_t)len;
-    memcpy(g_rtl.tx_buf, frame, n);
-    while (n < RTL_ETH_ZLEN)
-        g_rtl.tx_buf[n++] = 0;
+    /*
+       TX 环：只有 16 个描述符都还被 NIC 持有时才等最老的一个。
+       旧实现是单描述符 + 每次等它完成；net-poll 在 lwIP 发 ACK 时
+       被这个等待卡住，期间的 RX 全部堆在 16 个描述符里溢出。
+    */
+    /* 回收已经完成的描述符（硬件按序完成）。 */
+    while (g_rtl.tx_used > 0 && !(g_rtl.tx_desc[g_rtl.tx_dirty].status & RTL_DESC_OWN)) {
+        g_rtl.tx_dirty = (g_rtl.tx_dirty + 1U) % RTL_TX_DESC;
+        g_rtl.tx_used--;
+    }
 
-    g_rtl.tx_desc->addr = RTL_DMA_PHYS + 0x1000;
-    g_rtl.tx_desc->addr_hi = 0;
-    g_rtl.tx_desc->status = RTL_DESC_OWN | RTL_DESC_EOR | RTL_DESC_FS | RTL_DESC_LS | n;
+    if (g_rtl.tx_used == RTL_TX_DESC) {
+        uint64_t deadline = timer_get_uptime_ms() + 10;
+        while ((g_rtl.tx_desc[g_rtl.tx_dirty].status & RTL_DESC_OWN) &&
+               timer_get_uptime_ms() < deadline)
+            timer_delay_us(20);
+        if (g_rtl.tx_desc[g_rtl.tx_dirty].status & RTL_DESC_OWN) {
+            KLOG_WARN("[r8169] tx ring full, status=0x%08x\n", g_rtl.tx_desc[g_rtl.tx_dirty].status);
+            return -1;
+        }
+        g_rtl.tx_dirty = (g_rtl.tx_dirty + 1U) % RTL_TX_DESC;
+        g_rtl.tx_used--;
+    }
+
+    uint32_t idx = g_rtl.tx_cur;
+    uint8_t *buf = g_rtl.tx_buf + idx * RTL_TX_BUF_SIZE;
+    uint32_t n = (uint32_t)len;
+    memcpy(buf, frame, n);
+    while (n < RTL_ETH_ZLEN)
+        buf[n++] = 0;
+
+    struct rtl_desc *d = &g_rtl.tx_desc[idx];
+    d->addr = RTL_DMA_PHYS + 0x2000 + idx * RTL_TX_BUF_SIZE;
+    d->addr_hi = 0;
+    d->status = RTL_DESC_OWN | RTL_DESC_FS | RTL_DESC_LS |
+                ((idx == RTL_TX_DESC - 1) ? RTL_DESC_EOR : 0) | n;
 
     rtl_wr8(RTL_TXPOLL_8125, 0x01);
-
-    uint64_t deadline = timer_get_uptime_ms() + 100;
-    while (timer_get_uptime_ms() < deadline) {
-        if (!(g_rtl.tx_desc->status & RTL_DESC_OWN))
-            return 0;
-        timer_delay_us(20);
-    }
-    KLOG_WARN("[r8169] tx timeout status=0x%08x\n", g_rtl.tx_desc->status);
-    return -1;
+    g_rtl.tx_cur = (g_rtl.tx_cur + 1U) % RTL_TX_DESC;
+    g_rtl.tx_used++;
+    return 0;
 }
 
 static int rtl_netdev_recv(void *ctx, uint8_t *frame, size_t maxlen)
@@ -342,7 +379,7 @@ static int rtl_netdev_recv(void *ctx, uint8_t *frame, size_t maxlen)
     }
 
     struct rtl_desc *d = &g_rtl.rx_desc[g_rtl.rx_cur];
-    d->addr = RTL_DMA_PHYS + 0x2000 + g_rtl.rx_cur * RTL_RX_BUF_SIZE;
+    d->addr = RTL_DMA_PHYS + 0xA000 + g_rtl.rx_cur * RTL_RX_BUF_SIZE;
     d->addr_hi = 0;
     d->status = RTL_DESC_OWN | RTL_RX_BUF_SIZE |
                 ((g_rtl.rx_cur == RTL_RX_DESC - 1) ? RTL_DESC_EOR : 0);
@@ -351,7 +388,11 @@ static int rtl_netdev_recv(void *ctx, uint8_t *frame, size_t maxlen)
     /* 轮询 IntrStatus，清 RxFIFOOver/RxOverflow，避免单条错误把 RX 停住 */
     uint16_t is = rtl_rd16(RTL_INTRSTATUS_8125);
     if (is & 0x0052U) { /* RxFIFOOver | RxOverflow | RxErr */
-        KLOG_WARN("[r8169] rx status=0x%04x (overflow/error), clearing\n", is);
+        g_rtl.rx_errs++;
+        /* 不要在收包热路径每包打一行：1.5 Mbaud 串口一行 ~0.5 ms，
+           日志本身会把 net-poll 卡住，越打越溢出。 */
+        if (g_rtl.rx_errs <= 3U || (g_rtl.rx_errs & 0x3FFU) == 0U)
+            KLOG_WARN("[r8169] rx status=0x%04x (overflow/error), total=%u\n", is, g_rtl.rx_errs);
         rtl_wr16(RTL_INTRSTATUS_8125, is);
     }
 
