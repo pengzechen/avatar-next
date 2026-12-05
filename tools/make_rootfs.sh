@@ -57,11 +57,13 @@ if [ -f "apps/busybox-$ARCH" ]; then
     # inode，mkfs.ext4 -d 会原样保留（已验证），busybox 靠 argv[0] 认 applet，
     # 所以 /bin/ls 和 /busybox 同 inode 与原行为完全等价。
     # 不用符号链接：exec 路径不必依赖 readlink，和原来的独立文件最接近。
-    for applet in sh ls cat echo pwd mkdir rmdir rm cp mv ln grep find ps kill dd time \
+    for applet in sh ls cat echo printf pwd mkdir rmdir rm cp mv ln grep find ps kill dd time \
                   uname id hostname whoami ifconfig route netstat ip ping nc wget \
                   vi sed awk head tail sort uniq tr cut date sleep touch \
                   chmod chown mount umount df du free uptime dmesg less more \
                   env printenv mktemp tar gzip gunzip md5sum sha256sum base64 \
+                  test [ expr seq xargs wc od tee comm diff cmp paste stat \
+                  nproc install timeout \
                   dirname basename readlink realpath which \
                   tty stty clear busybox; do
         ln "$ROOTFS_STAGE/busybox" "$ROOTFS_STAGE/bin/$applet"
@@ -411,6 +413,15 @@ PIPCONF
 
     echo "  [musl Python installed → /usr/bin/python3, /root/hello.py]"
     echo "  [pip index → 清华 TUNA]"
+fi
+
+# 可选：把一棵源码树放进 /root/avatar（自举实验用）。调用方负责先裁剪
+# （不要带 .git/build/tests/ltp/src 这些；2G 镜像也装不下整棵 4.5G 树）。
+if [ -n "${ROOTFS_SRC_DIR:-}" ]; then
+    [ -d "$ROOTFS_SRC_DIR" ] || { echo "ERROR: bad ROOTFS_SRC_DIR=$ROOTFS_SRC_DIR" >&2; exit 1; }
+    echo "  [source tree → /root/avatar]"
+    mkdir -p "$ROOTFS_STAGE/root/avatar"
+    cp -a "$ROOTFS_SRC_DIR/." "$ROOTFS_STAGE/root/avatar/"
 fi
 
 # /etc/passwd: root 无密码；nobody 供 LTP getpwnam("nobody") 使用

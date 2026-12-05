@@ -78,6 +78,12 @@ endif
 .PHONY: python-dev
 python-dev:
 	$(Q)$(TOOLS_DIR)/make_python_dev_overlay.sh $(ARCH)
+
+# ROOTFS_SRC_DIR=<dir>：把一棵源码树原样复制到 rootfs 的 /root/avatar。
+# 用途是自举/实验：在 Avatar 自己的用户态里用 /usr/bin/gcc + make 编译项目。
+# 不设时完全无影响；目录内容变了 make 不一定能感知（目录 mtime 不变），
+# 需要时先删掉 rootfs 镜像再重建。
+ROOTFS_SRC_DIR ?=
 # ── AI rootfs（K3 YOLO）────────────────────────────────────────────────────────
 # AI_ROOTFS=1：跳过 LTP 与 guest 镜像（K3 上省 ~130 MiB），额外装
 # /bin/yolo-detect 和 /models/{*.param,*.bin,*.ppm}。构建/转换步骤见
@@ -287,6 +293,7 @@ $(ROOTFS_IMG): $(ROOTFS_SIZE_STAMP) $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(T
 	 REDIS_CLI_BIN="$(REDIS_CLI_BIN)" \
 	 GCC_DEV_ROOTFS="$(GCC_DEV_ROOTFS)" \
 	 PYTHON_DEV_ROOTFS="$(PYTHON_DEV_ROOTFS)" \
+	 ROOTFS_SRC_DIR="$(ROOTFS_SRC_DIR)" \
 	 AI_ROOTFS="$(AI_ROOTFS)" \
 	 YOLO_DETECT_BIN="$(YOLO_DETECT_BIN)" \
 	 YOLO_MODEL_PARAM="$(YOLO_MODEL_PARAM)" \
