@@ -111,6 +111,10 @@ void timer_init(void)
 void timer_enable(void)
 {
     timer_arch_enable();
+#if ARCH_AARCH64
+    /* CNTP 的 hrtimer oneshot 状态按 CPU 初始化；主核在这里，次级核在下面。 */
+    hrtimer_cpu_init();
+#endif
 }
 
 void timer_init_secondary(void)
@@ -124,6 +128,7 @@ void timer_init_secondary(void)
     uint64_t ticks_per_interrupt = g_timer_frequency / TIMER_FREQUENCY_HZ;
     WRITE_CNTP_TVAL_EL0(ticks_per_interrupt);
     WRITE_CNTP_CTL_EL0(1); /* enable, unmask */
+    hrtimer_cpu_init();
 #elif ARCH_RISCV64
     timer_arch_enable();
 #elif ARCH_X86_64

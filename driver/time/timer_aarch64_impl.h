@@ -9,6 +9,7 @@
 
 #include "driver/time.h"
 #include "driver/irq.h"
+#include "time/hrtimer.h"
 #include "arch/aarch64/sysreg.h"
 #include "mmio.h"
 #include "klog.h"
@@ -78,6 +79,33 @@ void timer_arch_enable(void)
     KLOG_TIMER("Timer CTL: 0x%x, TVAL: %llu\n", CNTP_CTL_EL0_READ(), ticks_per_interrupt);
 }
 
+/*
+   aarch64 oneshot：用 CNTP_CVAL_EL0 写绝对比较值，和 100Hz tick 共用
+   同一个 CNTP PPI(平台配置 26)。deadline 是 timer_get_ns() 的绝对纳秒，
+   换算成 CNTPCT 计数。
+*/
+bool timer_arch_oneshot_supported(void)
+{
+    return g_timer_frequency != 0;
+}
+
+void timer_arch_program_oneshot_ns(uint64_t deadline_ns)
+{
+    uint64_t freq = g_timer_frequency;
+    if (!freq)
+        return;
+
+    /* 先按秒/纳秒拆开，避免 deadline_ns * freq 在长 uptime 下溢出 64 位。 */
+    uint64_t ticks = (deadline_ns / 1000000000ULL) * freq +
+                     ((deadline_ns % 1000000000ULL) * freq) / 1000000000ULL;
+    uint64_t now = READ_CNTPCT_EL0();
+    if (ticks <= now)
+        ticks = now + 1;
+
+    WRITE_CNTP_CVAL_EL0(ticks);
+    WRITE_CNTP_CTL_EL0(CNTV_CTL_ENABLE);
+}
+
 void timer_arch_disable(void)
 {
     /* 禁用定时器并屏蔽中断 */
@@ -104,6 +132,14 @@ void timer_handler(uint64_t *stack_pointer)
 {
     (void)stack_pointer; /* Suppress unused parameter warning */
 
+    /*
+       CNTP 现在同时服务 100Hz tick 和 hrtimer oneshot：
+       hrtimer_isr() 判断这次是不是 tick；不是的话只兑现 hrtimer 睡眠者
+       并重新武装下一个 deadline，不跑 tick 记账/调度。
+    */
+    if (!hrtimer_isr())
+        return;
+
     /* 每个 tick 排空 UART, 确保 Ctrl+C 能及时被检测 */
     signal_check_uart();
 
@@ -117,8 +153,10 @@ void timer_handler(uint64_t *stack_pointer)
     g_timer_stats.total_interrupts++;
     g_timer_stats.last_interrupt_time = timer_get_uptime_ms();
 
-    /* 调度下一个tick */
-    timer_schedule_next_tick();
+    /*
+       下一个 deadline（下一个 100Hz tick 或更早的 hrtimer）由
+       hrtimer_isr() -> hrtimer_program_next() 武装，不再写 CNTP_TVAL。
+    */
 
     /*
        调用 tick 回调(调度器 sched_tick)

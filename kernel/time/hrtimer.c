@@ -28,6 +28,10 @@ extern bool g_slot_occupied[];
 /* 由 timer_x86_64_impl.h 实现 */
 extern bool timer_arch_oneshot_supported(void);
 extern void timer_arch_program_oneshot_ns(uint64_t deadline_ns);
+#elif ARCH_AARCH64
+/* 由 timer_aarch64_impl.h 实现：CNTP_CVAL + PPI 26 */
+extern bool timer_arch_oneshot_supported(void);
+extern void timer_arch_program_oneshot_ns(uint64_t deadline_ns);
 #else
 bool timer_arch_oneshot_supported(void)
 {

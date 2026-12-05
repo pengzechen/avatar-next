@@ -87,6 +87,8 @@
 /* 物理定时器控制 */
 #define READ_CNTP_CTL_EL0()     SYSREG_READ("cntp_ctl_el0")
 #define WRITE_CNTP_CTL_EL0(val) SYSREG_WRITE("cntp_ctl_el0", val)
+#define READ_CNTP_CVAL_EL0()    SYSREG_READ("cntp_cval_el0")
+#define WRITE_CNTP_CVAL_EL0(val) SYSREG_WRITE("cntp_cval_el0", val)
 
 /* 虚拟定时器比较值 */
 #define READ_CNTV_CVAL_EL0()     SYSREG_READ("cntv_cval_el0")
