@@ -25,7 +25,6 @@ void *cfg80211_find_elem(void) { return NULL; }
 
 /* ieee80211 helpers */
 int ieee80211_beacon_get_tim(void) { return 0; }
-int ieee80211_channel_to_frequency(void) { return 0; }
 int ieee80211_hdrlen(void) { return 0; }
 int ieee80211_has_a4(void) { return 0; }
 int ieee80211_is_beacon(void) { return 0; }
@@ -56,11 +55,75 @@ int ieee80211_tx_dequeue_ni(void) { return 0; }
 int ieee80211_tx_status_ni(void) { return 0; }
 int ieee80211_tx_info_clear_status(void) { return 0; }
 int ieee80211_free_txskb(void) { return 0; }
-int ieee80211_rx_napi(void) { return 0; }
 int ieee80211_nullfunc_get(void) { return 0; }
 int ieee80211_probereq_get(void) { return 0; }
 int ieee80211_start_tx_ba_session(void) { return 0; }
 int ieee80211_stop_tx_ba_session(void) { return 0; }
+
+/* ── RX 观测：M2b 用来确认 beacon 真的进来了 ───────────────────── */
+u32 rtw89_rx_frames;
+u32 rtw89_rx_beacons;
+u8 rtw89_rx_bssid[6];
+u8 rtw89_rx_ssid[33];
+u8 rtw89_rx_ssid_len;
+
+int ieee80211_channel_to_frequency(int chan, int band)
+{
+    if (band == NL80211_BAND_2GHZ) {
+        if (chan == 14)
+            return 2484;
+        return 2407 + chan * 5;
+    }
+    if (band == NL80211_BAND_5GHZ)
+        return 5000 + chan * 5;
+    return 0;
+}
+
+void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
+                       struct sk_buff *skb, struct napi_struct *napi)
+{
+    (void)hw;
+    (void)sta;
+    (void)napi;
+
+    if (!skb || !skb->data || skb->len < 24)
+        return;
+
+    u8 *p = skb->data;
+    u16 fc = (u16)(p[0] | (p[1] << 8));
+
+    rtw89_rx_frames++;
+
+    /* beacon: type=mgmt(0), subtype=8 -> fc & 0x00fc == 0x0080 */
+    if ((fc & 0x00fc) != 0x0080)
+        return;
+
+    rtw89_rx_beacons++;
+    memcpy(rtw89_rx_bssid, p + 16, 6);
+
+    if (skb->len >= 36 + 2) {
+        u8 *ie = p + 36;
+        u8 *end = p + skb->len;
+        while (ie + 2 <= end) {
+            u8 id = ie[0];
+            u8 len = ie[1];
+            if (ie + 2 + len > end)
+                break;
+            if (id == 0 && len <= 32) {
+                memcpy(rtw89_rx_ssid, ie + 2, len);
+                rtw89_rx_ssid[len] = 0;
+                rtw89_rx_ssid_len = len;
+                break;
+            }
+            ie += 2 + len;
+        }
+    }
+
+    if (rtw89_rx_beacons == 1)
+        KLOG_INFO("[rtw89] first beacon: bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
+                  rtw89_rx_bssid[0], rtw89_rx_bssid[1], rtw89_rx_bssid[2], rtw89_rx_bssid[3],
+                  rtw89_rx_bssid[4], rtw89_rx_bssid[5], rtw89_rx_ssid);
+}
 
 /* regd/sar：regd.c 和 sar.c 没编进来（法规/功率特性），先占位 */
 int rtw89_query_sar(void) { return 0; }

@@ -204,3 +204,35 @@ stage: M2 (MAC/BB/RF up)
    `&flags`。rtw89 直接把局部变量值当指针，`str` 到 NULL，
    `rtw89_pci_enable_intr_lock+0x48` 非法异常。shim 包了一层
    `spin_lock_irqsave(l, &(flags))`。
+
+## M2b 达成：收到真实 beacon（2026-12-06）
+
+真机 `/proc/wifi`：
+
+```
+probe: rc=0 chip_id=0x1 cv=1 efuse=1
+start: rc=0
+rx: frames=93 beacons=64 bssid=34:29:12:a5:e7:76
+stage: M2b (beacon rx)
+```
+
+启动时在 ch1/6/11/36/149 各停 300ms，日志里拿到邻居 AP：
+
+```
+first beacon: bssid=14:00:7d:5e:09:b7 ssid=ChinaNet-TN6L
+ch1 +13, ch6 +8, ch11 +12, ch36 +21, ch149 +9
+```
+
+说明整条 RX 链路（RF → BB → MAC → PCIe RX BD 环 → rtw89_core_rx →
+我们的 `ieee80211_rx_napi`）已经通了。
+
+### 关键修复
+
+1. **RX filter 把 beacon 丢了**：默认 `DEFAULT_AX_RX_FLTR` 带
+   `B_AX_A_BCN_CHK_EN`，未关联时按 BSSID 校验后丢弃。扫描时清掉该位
+   并打开 `B_AX_SNIFFER_MODE`。
+2. **chandef 空指针**：`rtw89_core_update_rx_status()` 会解引用
+   `chandef->chan`；只设置 `hal.sub[].chan` 不够，还要
+   `rtw89_config_entity_chandef()` 配一个 `ieee80211_channel`。
+3. 频道切换后要跑 `rtw89_chip_rfk_channel()`（IQK/DCK/TSSI），否则
+   RF 没校准、收不到包。

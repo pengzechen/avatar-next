@@ -234,8 +234,13 @@ stage: M1 (fw downloaded, efuse read)
 0xED000000 恒等 DMA 区（否则 FWDL security fail）；③ `my_vsnprintf`
 收 va_list，不能直接当 printf 调用。
 
-**下一步**：`rtw89_core_start()` 的 MAC/BB/RF 初始化（`rtw89_mac_init` +
-`rtw89_phy_init_bb_reg/rf_reg`），然后收 beacon / 自研 MLME。
+**M2 已达成**：`rtw89_core_start()` 返回 0（MAC/BB/RF up），随后
+`/proc/wifi` 显示 **M2b (beacon rx)**，在 ch1/6/11/36/149 扫到
+ChinaNet-TN6L 等邻居 AP，累计 64 个 beacon。RX 链路（RF→BB→MAC→
+PCIe BD 环→rtw89_core_rx）已通。
+
+**下一步（M3）**：自研 scan/auth/assoc —— 用收到的 beacon 选 AP，
+发 auth/assoc 帧（需要 TX 路径 + 管理帧构造），然后 WPA2 4-way。
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；
 - M1b：写 `driver/wifi/rtw89_port/` 的 Linux 兼容层，先让 `pci.c` +

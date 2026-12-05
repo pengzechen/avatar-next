@@ -567,6 +567,8 @@ struct ieee80211_hw {
 
 struct ieee80211_hw *ieee80211_alloc_hw(size_t priv_data_len, const struct ieee80211_ops *ops);
 void ieee80211_free_hw(struct ieee80211_hw *hw);
+void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
+                       struct sk_buff *skb, struct napi_struct *napi);
 
 struct ieee80211_ops {
     int dummy;

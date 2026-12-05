@@ -257,7 +257,7 @@ static void rtl8852be_read_bars(void)
     }
 
     if (g_w.bar_is_io[0] || g_w.bar[0] == 0U) {
-        KLOG_WARN("[rtl8852be] BAR0 is %s (addr=0x%llx); 8852BE expects a memory BAR0\n",
+        KLOG_WARN("\n[rtl8852be] BAR0 is %s (addr=0x%llx); 8852BE expects a memory BAR0\n",
                   g_w.bar_is_io[0] ? "I/O" : "empty", (unsigned long long)g_w.bar[0]);
     }
 }
@@ -648,11 +648,14 @@ int wifi_status_dump(char *buf, size_t len)
         extern int rtw89_port_status_dump(char *buf, size_t len);
         extern bool rtw89_port_ok(void);
         extern bool rtw89_port_started(void);
+        extern uint32_t rtw89_rx_beacons;
         n += rtw89_port_status_dump(buf + n, (size_t)(cap - n));
         n += wifi_printf(buf + n, cap - n, "stage: %s\n",
-                         rtw89_port_started() ? "M2 (MAC/BB/RF up)"
-                                              : (rtw89_port_ok() ? "M1 (fw downloaded, efuse read)"
-                                                                 : "M0 (probe failed)"));
+                         rtw89_rx_beacons ? "M2b (beacon rx)"
+                                          : (rtw89_port_started()
+                                                 ? "M2 (MAC/BB/RF up)"
+                                                 : (rtw89_port_ok() ? "M1 (fw downloaded, efuse read)"
+                                                                    : "M0 (probe failed)")));
     }
 #else
     n += wifi_printf(buf + n, cap - n, "stage: M0 (no rtw89 port)\n");
