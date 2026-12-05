@@ -3,8 +3,8 @@
 > 状态：**aarch64 已支持 2/4/8/12 vCPU**，宿主 SMP 可以小于 guest vCPU
 > 数（已用 2 宿主 / 8 guest、4 宿主 / 8 guest、4 宿主 / 12 guest 做
 > 40s 启动门禁）。**x86_64 已支持 1..12 vCPU**（AP 入口 = guest 写 ICR 发
-> SIPI；实测 2/1、4/2、4/4、8/4、12/4 宿主/guest 组合，以及两个 4-vCPU
-> VM 同时运行）。**riscv64 已支持 1/2/4/8/12 vCPU**（SBI HSM `hart_start`
+> SIPI；实测 2/1、4/1、4/2、4/4、8/2、8/4、12/4 宿主/guest 组合，以及两个
+> 4-vCPU VM 同时运行）。**riscv64 已支持 1/2/4/8/12 vCPU**（SBI HSM `hart_start`
 > 启动 AP、SBI IPI 注入 `hvip.VSSIP`、SBI RFENCE 在目标入口执行；实测
 > 2 宿主 / 2、4、8 guest，以及两个 4-vCPU VM 同时运行）。超分配置要求
 > guest 镜像是 `CONFIG_PREEMPT=y` 且 bootargs 带 `clocksource=jiffies`
@@ -343,6 +343,14 @@ Linux 从 MP 表发现 CPU，BSP 写 ICR 发 INIT（deassert）→ SIPI，AP 从
 等 SIPI）；对已 RUNNING 的 vCPU 的 INIT（关机/热插拔）不复位 VMCS。正常
 启动流程只用 INIT(deassert)+SIPI 拉起从未运行过的 AP，够用。
 
+**超分（一个 pCPU 跑多颗 vCPU）的前提：exit handler 必须独占 current VMCS。**
+`VMREAD/VMWRITE` 作用于本核当前装载的 VMCS，而同核另一颗 vCPU 的
+entry/exit 会 `VMPTRLD` 它自己的表。`vmm_arch_exit_handler()` 现在全程关中断，
+只在 HLT/VMCALL/EXTINT 三处用 `vmx_exit_yield()` 临时放开；yield 之后绝不
+再碰 VMCS。否则会出现「A 的 GUEST_RIP/CR3 写进 B 的表」和「A 的
+`GUEST_BASE_GS` 写进 B 的表 → A 的 `%gs` 变 0」—— 完整症状、根因和
+修复见 `X86_GUEST_LINUX.md` §12.3。回归：1 pCPU / 2、4 vCPU 都要过。
+
 ### 5.6 riscv64 的实现要点（SBI HSM + IPI + RFENCE）
 
 Linux RISC-V 的 SMP 路径完全走 SBI：从 DTB 的 `cpu@i` 发现 hart，BSP 逐个
@@ -483,20 +491,26 @@ SMP: Total of 8 processors activated.
 不需要 DTB，也不需要为核数重编内核（默认 `GUEST_VCPUS=1` 的 helper 构建即可）：
 
 ```bash
-make PLATFORM=qemu-virt-x86_64 SMP=2 clean
-make PLATFORM=qemu-virt-x86_64 SMP=2 LOG=info kernel rootfs
+make PLATFORM=qemu-virt-x86_64 SMP=4 clean
+make PLATFORM=qemu-virt-x86_64 SMP=4 LOG=info kernel rootfs
 
-# 4 vCPU / 2 宿主核（故意超售）
-VCPUS=4 tools/vmm_helper_regress.sh x86_64 1 2
+# 单核超分：1 pCPU / 2、4 vCPU（§12.3 的回归门禁）
+VCPUS=2 tools/vmm_helper_regress.sh x86_64 2 1
+VCPUS=4 tools/vmm_helper_regress.sh x86_64 1 1 --restart
+
+# 2 pCPU / 8 vCPU、4 pCPU / 8、12 vCPU
+VCPUS=8  tools/vmm_helper_regress.sh x86_64 2 2
+VCPUS=8  tools/vmm_helper_regress.sh x86_64 3 4
+VCPUS=12 tools/vmm_helper_regress.sh x86_64 2 4
 
 # 含 Ctrl+T k 停止 + 重启
-VCPUS=4 tools/vmm_helper_regress.sh x86_64 2 2 --restart
+VCPUS=8 tools/vmm_helper_regress.sh x86_64 1 4 --restart
 ```
 
 判据：
 
 - 宿主日志：`Linux vCPU task id=... running (4 vCPU(s))` + 4 条
-  `vm1 vcpuX task started`（`(slot + vcpu_id) % ncpu` 摊到宿主核上）；
+  `vm1 vcpuX task started`（BSP → cpu0，非 BSP 在 1..ncpu-1 轮转）；
 - 4 次 `SIPI -> vcpuN`；
 - guest 里 `grep -c ^processor /proc/cpuinfo` = 4，最后出现 `~ #`。
 
@@ -515,10 +529,14 @@ Launching busybox shell
 | 宿主 SMP | guest vCPU | 场景 | 结果 |
 |---|---|---|---|
 | 2 | 1 | 单 vCPU 基线（2 轮） | 2/2 |
-| 1 | 2 | 一个宿主核跑两个 vCPU | 1/1 |
+| 1 | 2 | 一个宿主核跑两个 vCPU | 2/2 |
+| 1 | 4 | 一个宿主核跑四个 vCPU + `--restart` | 1/1 |
 | 2 | 4 | 超售 2× + `--restart` | 2/2 |
-| 4 | 4 / 8 / 12 | 独立核、flat 与 physflat IPI | 各 1/1 |
+| 2 | 8 | 超售 4× | 2/2 |
+| 4 | 4 / 8 / 12 | 独立核、flat 与 physflat IPI | 8 vCPU 3/3、12 vCPU 2/2（4 vCPU 早前 1/1） |
+| 4 | 8（`--restart`） | 停掉再启动 | 1/1 |
 | 2 | 4 + 4 | 两个 4-vCPU VM 同时运行 | 两个 guest 都到 shell，`-l` 两行 RUNNING |
+| 4 | 1 + 1 | `vmm_multivm_regress.sh x86_64 4` | 10/10 |
 
 > 关键前提是 §5.5 表格第二行：vLAPIC 定时器必须按 **guest 执行时间** 计时。
 > 用墙钟时，只要宿主核数少于 vCPU 总数，guest 的 CPU bring-up 就会卡在
@@ -568,8 +586,10 @@ Launching busybox shell
     —— 脚本会发送 `/bin/vmm-run -c 8`，并断言宿主日志里的
     `running (8 vCPU(s))`；
   - x86_64 多 vCPU：
-    - `VCPUS=4 tools/vmm_helper_regress.sh x86_64 [N] 2 --restart`
-      （超售路径，必须跑；1 核 2 vCPU 也应当通过）
+    - `VCPUS=2 tools/vmm_helper_regress.sh x86_64 [N] 1`
+      （**单核超分**，1 pCPU / 2 vCPU；`VCPUS=4 ... 1` 也要过）
+    - `VCPUS=8 tools/vmm_helper_regress.sh x86_64 [N] 4`
+      （8 vCPU / 4 pCPU，本轮的 VMCS 独占回归）
     - `VCPUS=12 tools/vmm_helper_regress.sh x86_64 [N] 4`
       （>8 核走 physflat 物理目标 IPI）
     - 多 VM + 多 vCPU：两个 `/bin/vmm-run -c 4` 各自跑到 uname，

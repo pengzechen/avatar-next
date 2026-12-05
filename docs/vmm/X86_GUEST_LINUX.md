@@ -1114,9 +1114,10 @@ cpu0 的 TSS 复现旧行为）：
 
 ## 12. 多 vCPU（SMP guest）
 
-**已支持 1..12 个 guest vCPU**，宿主核数可以少于 guest vCPU 总数（实测
-2 vCPU / 1 宿主核、4 vCPU / 2 宿主核、12 vCPU / 4 宿主核，以及同内核两个
-4-vCPU VM 同时运行）。运行方式与实测矩阵见 `docs/vmm/MULTI_VCPU.md` §6.3。
+**已支持 1..12 个 guest vCPU**，宿主核数可以少于 guest vCPU 总数，**包括
+1 个 pCPU 跑多颗 vCPU**（实测 2 vCPU / 1 宿主核、4 vCPU / 1 宿主核、
+8 vCPU / 2 宿主核、8 与 12 vCPU / 4 宿主核，以及同内核两个 4-vCPU VM
+同时运行）。运行方式与实测矩阵见 `docs/vmm/MULTI_VCPU.md` §6.3。
 
 ```bash
 make PLATFORM=qemu-virt-x86_64 SMP=2 LOG=info clean
@@ -1162,6 +1163,81 @@ VCPUS=4 tools/vmm_helper_regress.sh x86_64 1 2
   INIT(deassert)+SIPI 拉起从未运行过的 AP，够用。
 - 仍不做 x2APIC；guest CPU 数 >8 时 Linux 自动切 `apic_physflat`（物理目标
   IPI），已实测 12 vCPU。
+
+### 12.3 ★★★★ 超分（一个 pCPU 跑多颗 vCPU）：退出处理必须独占当前 VMCS
+
+**症状**（2026-12-05，8 vCPU / 4 pCPU，helper 模式）：部分 AP 在
+`start_secondary` 之后崩，故障地址是 **0x2af80**（= 内核符号 `runqueues`
+的 per-cpu 偏移，正常应是 `ffff88800b9aaf80`）—— 等价于 `%gs` base 变成 0。
+同一轮里还看到三种「看起来不是一个 bug」的现场：
+
+- `BUG: unable to handle page fault` / `RIP: 0010:0x0` / `PGD 0`，
+  guest CPU 带着 `CR3=0`、`RIP=0` 执行（`start_secondary` 之后）；
+- VMM 日志反复 `MMIO inst decode failed at rip=... (vcpuN)`，随后
+  `EPT violation: gpa=0xfee00300/0xfee000b0` —— ICR/EOI 写被吞掉；
+- 1 pCPU / 2 vCPU 偶发起不来；`vcpu4` 在 8/4 下和 BSP 共用 cpu0 时
+  VM-entry 报 reason=33。
+
+**根因：VM-exit handler 是可抢占的，而 VMCS 是「每 pCPU 一份 current」。**
+
+`VMREAD/VMWRITE/VMCLEAR` 永远作用于**本核当前装载**的 VMCS，不是「参数
+里那个 vCPU 的表」。`vmm_run_vcpu()` 在进 guest 前关中断，但 VM-exit 之后
+会先 `arch_irq_restore()` 再调 `vmm_arch_exit_handler()` —— 于是 handler
+全程中断开着。两颗 vCPU 共用一颗 pCPU 时，A 的 handler 被宿主 tick 抢占，
+调度器切到 B；B 正常 entry/exit，最后 current VMCS 是 **B 的**。A 恢复
+执行后所有 VMCS 访问都落到 B 的表上：
+
+| A 的操作 | 实际后果 |
+|---|---|
+| `guest_va_to_gpa()` 读 `GUEST_CR3/CR0/EFER` | 读到 B 的 CR3；若 B 还在实模式/早期，翻译失败 → MMIO 解码失败 → **ICR/EOI 写被吞** |
+| `vmcs_write(GUEST_RIP, ...)` | 改写 B 的下一条 RIP |
+| `vmcs_write(GUEST_CR3/GUEST_CR0/...)` | B 带着 A 的入口状态进 guest → `RIP=0`、`CR3=0` |
+| `msr_emulate_write_1(MSR_GS_BASE)` | 新值写进 B 的 `GUEST_BASE_GS`；A 自己下一次 exit-store 又把旧值写回 `g_msr_store` → **A 的 GS base 永久停在 0** |
+
+最后一行就是 0x2af80 的来源：guest 在 0x2af80 处取 `runqueues` 时
+`%gs=0`，于是地址就是偏移本身。它不是「GS 的模拟逻辑错了」，而是
+**写 GUEST_BASE_GS 的那条 vmcs_write 落到了另一颗 vCPU 的表里**。
+
+**修法**（`kernel/vmm/x86_64/vmx.c`）：
+
+1. `vmm_arch_exit_handler()` **一进来就 `arch_irq_save()`，全程关中断**，
+   返回前才恢复。这样 current VMCS 在整个 handler 内不可能被同核另一颗
+   vCPU 换走。
+2. 三个必须让宿主调度器跑的点（HLT / VMCALL_PRINT / EXTINT）改走
+   `vmx_exit_yield(irq_flags)`：临时恢复中断 + `task_yield()`，回来后立刻
+   重新关中断。**让出之后绝不能再碰 VMCS** —— 三个调用点都是 yield 完
+   立即 `return EL2_RESUME`。以后新增 yield 点必须遵守这一条。
+3. `vmm_arch_enter_guest()` 在 `vmx_refresh_host_state()` **之前**再
+   `VMPTRLD` 一次自己的表：refresh 里的 TSS/GS/CR3 写不能落错表。
+4. `MSR_GS_BASE` 的写路径先更新 `g_msr_store`（下次 entry 的权威来源），
+   再写 `GUEST_BASE_GS`，消掉「VMCS 新值被下一次 exit-store 覆盖回旧值」
+   的窗口。
+5. 每次 entry 增加一条回归自检：refresh 之后立刻读回 `GUEST_BASE_GS`，
+   与 `g_msr_store` 不一致就报错（每 vCPU 一次）。正常启动零输出。
+
+> 教训：多 vCPU 下 `vmcs_read/vmcs_write` 不是「访问我传进去的那个
+> vCPU」，而是「访问本核当前 VMCS」。任何跨 VMCS 的窗口都必须用
+> **关中断 + 重新 VMPTRLD** 封住，光在 handler 入口重装一次是不够的。
+
+**回归门禁**（都要求出现 guest `~ #` / `uname`）：
+
+```bash
+# 单核超分：1 pCPU / 2、4 vCPU（含重启）
+VCPUS=2 tools/vmm_helper_regress.sh x86_64 2 1
+VCPUS=4 tools/vmm_helper_regress.sh x86_64 1 1 --restart
+
+# 2 pCPU / 8 vCPU，4 pCPU / 8、12 vCPU
+VCPUS=8  tools/vmm_helper_regress.sh x86_64 2 2
+VCPUS=8  tools/vmm_helper_regress.sh x86_64 3 4
+VCPUS=12 tools/vmm_helper_regress.sh x86_64 2 4
+
+# 多 VM 门禁仍要跑（单 VM 测不出跨 VMCS）
+tools/vmm_multivm_regress.sh x86_64 4
+```
+
+修复前：8/4 三次里两次在 0.6s 崩（RIP=0 / CR3=0），并伴随成片的
+`decode failed`；修复后同一配置 3/3、12/4 2/2、8/2 2/2、1 pCPU/2 与 4
+vCPU 各 2/2、`--restart` 1/1，`vmm_multivm_regress.sh x86_64 4` 10/10。
 
 ## 13. 相关
 

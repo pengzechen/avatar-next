@@ -430,10 +430,15 @@ static int msr_emulate_write_1(vcpu_t *vcpu, uint32_t msr, uint64_t val)
         /* 同上：Linux 把 per-CPU 基址写进 GS_BASE, 之后所有 %gs 相对访问
            都要求 VMCS 里的 GUEST_BASE_GS 同步 —— 漏写的实测症状是早期
            启动里 cr2=0 的缺页 + 异常风暴(4000 次 exit 里 3990 次异常)。
+
+           先落软件副本再写 VMCS：软件副本是下次 entry 的权威来源
+           (vmx_refresh_host_state 会用它重写 GUEST_BASE_GS)。顺序反了,
+           中间被打断就会留下「VMCS 里的新值被下一次 exit-store 覆盖回旧值」
+           的窗口 —— 超分下这正是 AP 的 GS base 退化成 0 的路径之一。
         */
         vcpu->msr_gs_base = val;
-        vmcs_write(GUEST_BASE_GS, val);
         g_msr_store[vcpu_slot(vcpu)][0].val = val; /* 与 exit-store 同一份 */
+        vmcs_write(GUEST_BASE_GS, val);
         return 1;
     case MSR_KERNEL_GS_BASE:
         vcpu->msr_kernel_gs_base = val;
@@ -1998,7 +2003,28 @@ unsigned g_reason_hist[64];
 */
 static uint32_t g_exit_count[MAX_VMS * MAX_VCPUS];
 
-static int vmx_exit_handler(vcpu_t *vcpu)
+/*
+   在 exit handler 里主动让出 CPU 的唯一入口。
+
+   handler 全程关中断(见 vmm_arch_exit_handler)：VMREAD/VMWRITE 永远作用
+   于「本核当前装载的 VMCS」，而同核另一颗 vCPU 的 entry/exit 会 VMPTRLD
+   它自己的表。只要 handler 中途允许被抢占，恢复执行后的所有 vmcs_read/
+   vmcs_write 就落到别人的表上 —— 实测症状是 AP 在 MMIO 解码时读到另一个
+   vCPU 的 CR3/CR0(翻译失败 → 丢 ICR/EOI 写)，以及 GUEST_RIP/CR3 被写成
+   另一颗 vCPU 的入口状态(RIP=0、CR3=0)。
+
+   只有必须让宿主调度器跑的点才临时恢复调用时的中断状态。让出期间当前
+   VMCS 可能已被别的 vCPU 换走，因此调用点后面绝不能再碰 VMCS —— 现有
+   三个调用点都是 yield 完立刻 return。
+*/
+static void vmx_exit_yield(uint64_t irq_flags)
+{
+    arch_irq_restore(irq_flags);
+    task_yield();
+    arch_irq_disable();
+}
+
+static int vmx_exit_handler(vcpu_t *vcpu, uint64_t irq_flags)
 {
     /* vmm_arch_enter_guest 已在关中断、current VMCS 确定是自己的时候
        抓好了现场快照；这里直接用快照，不再依赖当前 VMCS。 */
@@ -2075,7 +2101,7 @@ static int vmx_exit_handler(vcpu_t *vcpu)
         */
         vmcs_clear_pa(virt_to_phys((vmcs_t *)g_vmcs_storage[vcpu_slot(vcpu)]));
         vcpu->launched = 0;
-        task_yield();
+        vmx_exit_yield(irq_flags);
         return EL2_RESUME;
     }
 
@@ -2090,7 +2116,7 @@ static int vmx_exit_handler(vcpu_t *vcpu)
         case VMX_HYPERCALL_PRINT:
             /* 留在 INFO(test-vmm 的通过证据), 抽稀成有界输出 */
             KLOG_INFO_SAMPLE("[VMX] VMCALL_PRINT: iter=%llu (vcpu%d)\n", arg1, vcpu->vcpu_id);
-            task_yield();
+            vmx_exit_yield(irq_flags);
             return EL2_RESUME;
 
         case VMX_HYPERCALL_DONE:
@@ -2411,7 +2437,7 @@ static int vmx_exit_handler(vcpu_t *vcpu)
                不 yield 的话 vcpu 任务会一直占着宿主 CPU —— 宿主时钟 ISR
                仍在推进, 但别的任务(含 guest 控制台轮询)永远排不上队。
             */
-            task_yield();
+            vmx_exit_yield(irq_flags);
         }
         return EL2_RESUME;
 
@@ -3105,7 +3131,38 @@ int vmm_arch_enter_guest(vcpu_t *vcpu)
        vmm_arch_restore_guest_ctx() 的最前面。见那边的注释：本函数之前会有
        一次 vmcs_write()(中断注入), 那次写必须落在本 vCPU 的 VMCS 上。
     */
+    /*
+       进入本函数时中断已经关闭(vmm_run_vcpu 的 arch_irq_save)，但这里仍
+       先 VMPTRLD 再刷新宿主区：vmx_refresh_host_state() 的每一条 vmcs_write
+       都只能落进本 vCPU 的 VMCS。若 restore 路径因任何原因提前返回，
+       没有这一步就会把 TSS/GS/CR3 写进同核另一颗 vCPU 的表。
+    */
+    if (vmcs_activate(vcpu) != 0) {
+        KLOG_ERROR("[VMX] vmptrld failed before refresh (vcpu%d)\n", vcpu->vcpu_id);
+        return 0;
+    }
     vmx_refresh_host_state(vcpu);
+
+    /*
+       回归自检：refresh 刚把 GUEST_BASE_GS 写成 g_msr_store 的权威值，
+       立刻读回必须一致。不一致说明这次 vmcs_write 落到了别的 VMCS
+       (共享 pCPU 下 current VMCS 被换走)，guest 的 %gs 会随即指向 0 基址
+       —— 症状就是 AP 在 0x2af80(runqueues 的 per-cpu 偏移)取指/取数缺页。
+       每个 vCPU 只报一次，正常启动零输出。
+    */
+    {
+        static uint8_t gs_warned[MAX_VMS * MAX_VCPUS];
+        int id = (int)vcpu_slot(vcpu);
+        uint64_t want = g_msr_store[id][0].val;
+        uint64_t got = vmcs_read(GUEST_BASE_GS);
+
+        if (got != want && !gs_warned[id]) {
+            gs_warned[id] = 1;
+            KLOG_ERROR("[VMX] vcpu%d: GUEST_BASE_GS=0x%llx but store=0x%llx "
+                       "(vmcs_write landed on another vCPU's VMCS?)\n",
+                       vcpu->vcpu_id, (unsigned long long)got, (unsigned long long)want);
+        }
+    }
 
     { /* 入口状态：每次 VM 启动的头 2 次 entry 打印, 用来还原「第二次启动
            时 VMCS 里的 guest 状态到底是什么」。计数是 per-vCPU 且随 VM 生命
@@ -3179,6 +3236,27 @@ int vmm_arch_enter_guest(vcpu_t *vcpu)
 int vmm_arch_exit_handler(vcpu_t *vcpu)
 {
     /*
+       整个 exit handler 期间必须关中断。
+
+       VMREAD/VMWRITE/VMCLEAR 作用的永远是「本核当前装载的 VMCS」。同核
+       共享 pCPU 时，另一颗 vCPU 的 entry/exit 会 VMPTRLD 它自己的表；只要
+       handler 在中途被宿主中断抢占并切到那颗 vCPU，恢复执行后 current
+       VMCS 就不是本 vCPU 的了。此后：
+         - guest_va_to_gpa() 读到别人的 CR3/CR0/EFER → MMIO 解码失败,
+           ICR/EOI 写被吞掉(实测 8vCPU/4pCPU 的 AP 反复 "decode failed");
+         - vmcs_write(GUEST_RIP/GUEST_CR3/...) 写进别人的表 → 另一颗
+           vCPU 带着 RIP=0/CR3=0 的现场进 guest(实测 guest AP 0.6s 时
+           RIP=0、PGD 0 崩溃)。
+
+       这里先关中断，再由 vmx_exit_handler 独占 VMCS；只有 HLT/VMCALL/
+       EXTINT 三个必须让宿主编排的点用 vmx_exit_yield() 临时放开。
+       注意：vmx_exit_handler 内部的 KLOG 也因此不可抢占 —— 这正是要的,
+       KLOG 本身允许在关中断上下文调用。
+    */
+    uint64_t irq_flags = arch_irq_save();
+    int ret;
+
+    /*
        不变量自检(每核最多报一次)：TR 此刻装的是这一次 VM-exit 从 VMCS
        宿主区装回来的值。它必须等于本核 TSS 的选择子 —— x86_64 宿主的 IDT 门
        ist 全是 0(boot/x86_64/exception.c), ring3→ring0 一律靠 TSS.RSP0
@@ -3208,7 +3286,9 @@ int vmm_arch_exit_handler(vcpu_t *vcpu)
         }
     }
 
-    return vmx_exit_handler(vcpu);
+    ret = vmx_exit_handler(vcpu, irq_flags);
+    arch_irq_restore(irq_flags);
+    return ret;
 }
 
 void vmm_arch_save_guest_ctx(vcpu_t *vcpu)

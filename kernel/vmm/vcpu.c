@@ -599,11 +599,14 @@ struct task *vcpu_task_create(vcpu_t *vcpu, uint8_t priority)
     uint32_t want = (uint32_t)(((uint32_t)vcpu->vm->slot + (uint32_t)vcpu->vcpu_id) % ncpu);
 #if ARCH_X86_64
     /*
-       超分（vCPU > pCPU）时不要让非 BSP 的 AP 和 BSP 挤在 cpu0：
-       vcpu4 在 8vCPU/4pCPU 下按原公式落到 cpu0，和 BSP 共用 VMCS
-       现场，VM-entry 会拿到 BSP 的状态（reason=33）。BSP 独占 cpu0，
-       AP 在 1..ncpu-1 上轮转；ncpu==1 时保持原行为（真正的单核超分
-       仍需 per-vCPU VMCS 现场，另行处理）。
+       超分（vCPU > pCPU）时不要把 AP 全挤到 cpu0：BSP 在 cpu0 上承担
+       控制台/设备路径，让非 BSP 的 AP 在 1..ncpu-1 上轮转可以避免 BSP
+       的 VMCS 被同核高频切换（历史上 8vCPU/4pCPU 的 vcpu4 按原公式落到
+       cpu0，正好和 BSP 共用）。这只是分散负载，不是正确性前提 ——
+       正确性由 vmm_arch_exit_handler 的「全程关中断 + 独占 VMCS」保证。
+
+       ncpu==1 时所有 vCPU 只能共用一个 pCPU：实测 1pCPU / 2、4 vCPU
+       都能正常到 shell，且 `--restart` 通过（见 X86_GUEST_LINUX.md §12.3）。
     */
     if (ncpu > 1 && vcpu->vcpu_id > 0)
         want = 1U + ((uint32_t)vcpu->vcpu_id % (ncpu - 1U));
