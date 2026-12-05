@@ -61,3 +61,24 @@ rtw89_port/
   避免以后把它当成已实现。
 - 上游文件里的 `rtw89_info/rtw89_warn` 走 `dev_*`；shim 里映射到
   `KLOG_DRIVER/KLOG_WARN`，不要直接 printk。
+
+## 编译状态（2026-12-06，M1b）
+
+用 `tools/rtw89_syntax.sh` 检查（内核工具链 + 本目录 include）：
+
+```
+efuse.c      OK
+pci.c        OK
+rtw8852b.c   OK
+fw.c         23 error(s)   # cfg80211 scan_request / channel flags / p2p noa
+mac.c        19 error(s)   # HE/VHT capability bits、bss_conf.chandef/mu_group
+```
+
+`core.h`、`mac.h`、`pci.h`、`fw.h` 这些公共头已经能解析，说明
+`struct rtw89_dev` / `struct ieee80211_*` 的占位类型基本够用。剩下的
+都是 mac80211/cfg80211 的常量和小字段，按 error 逐个补即可。
+
+下一步顺序不变：先把 `fw.c`/`mac.c` 补到 0 error，再把
+`pci.c + mac.c + fw.c + efuse.c + rtw8852b.c` 编进内核（`WIFI=rtw89`），
+最后实现 `rtw89_read32/write32`、DMA、skb、workqueue 这些**运行期**函数
+（现在只有声明）。
