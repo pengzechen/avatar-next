@@ -60,13 +60,6 @@ int ieee80211_probereq_get(void) { return 0; }
 int ieee80211_start_tx_ba_session(void) { return 0; }
 int ieee80211_stop_tx_ba_session(void) { return 0; }
 
-/* ── RX 观测：M2b 用来确认 beacon 真的进来了 ───────────────────── */
-u32 rtw89_rx_frames;
-u32 rtw89_rx_beacons;
-u8 rtw89_rx_bssid[6];
-u8 rtw89_rx_ssid[33];
-u8 rtw89_rx_ssid_len;
-
 int ieee80211_channel_to_frequency(int chan, int band)
 {
     if (band == NL80211_BAND_2GHZ) {
@@ -79,6 +72,9 @@ int ieee80211_channel_to_frequency(int chan, int band)
     return 0;
 }
 
+/* RX 交给自研 MLME（M3） */
+void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len);
+
 void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
                        struct sk_buff *skb, struct napi_struct *napi)
 {
@@ -86,43 +82,8 @@ void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
     (void)sta;
     (void)napi;
 
-    if (!skb || !skb->data || skb->len < 24)
-        return;
-
-    u8 *p = skb->data;
-    u16 fc = (u16)(p[0] | (p[1] << 8));
-
-    rtw89_rx_frames++;
-
-    /* beacon: type=mgmt(0), subtype=8 -> fc & 0x00fc == 0x0080 */
-    if ((fc & 0x00fc) != 0x0080)
-        return;
-
-    rtw89_rx_beacons++;
-    memcpy(rtw89_rx_bssid, p + 16, 6);
-
-    if (skb->len >= 36 + 2) {
-        u8 *ie = p + 36;
-        u8 *end = p + skb->len;
-        while (ie + 2 <= end) {
-            u8 id = ie[0];
-            u8 len = ie[1];
-            if (ie + 2 + len > end)
-                break;
-            if (id == 0 && len <= 32) {
-                memcpy(rtw89_rx_ssid, ie + 2, len);
-                rtw89_rx_ssid[len] = 0;
-                rtw89_rx_ssid_len = len;
-                break;
-            }
-            ie += 2 + len;
-        }
-    }
-
-    if (rtw89_rx_beacons == 1)
-        KLOG_INFO("[rtw89] first beacon: bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
-                  rtw89_rx_bssid[0], rtw89_rx_bssid[1], rtw89_rx_bssid[2], rtw89_rx_bssid[3],
-                  rtw89_rx_bssid[4], rtw89_rx_bssid[5], rtw89_rx_ssid);
+    if (skb && skb->data && skb->len >= 24)
+        rtw89_mlme_rx_mgmt(skb->data, skb->len);
 }
 
 /* regd/sar：regd.c 和 sar.c 没编进来（法规/功率特性），先占位 */

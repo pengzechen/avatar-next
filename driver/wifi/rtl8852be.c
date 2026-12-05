@@ -649,13 +649,14 @@ int wifi_status_dump(char *buf, size_t len)
         extern bool rtw89_port_ok(void);
         extern bool rtw89_port_started(void);
         extern uint32_t rtw89_rx_beacons;
+        extern uint32_t rtw89_assoc_ok;
         n += rtw89_port_status_dump(buf + n, (size_t)(cap - n));
         n += wifi_printf(buf + n, cap - n, "stage: %s\n",
-                         rtw89_rx_beacons ? "M2b (beacon rx)"
-                                          : (rtw89_port_started()
-                                                 ? "M2 (MAC/BB/RF up)"
-                                                 : (rtw89_port_ok() ? "M1 (fw downloaded, efuse read)"
-                                                                    : "M0 (probe failed)")));
+                         rtw89_assoc_ok ? "M3 (associated)"
+                         : rtw89_rx_beacons ? "M2b (beacon rx)"
+                         : rtw89_port_started() ? "M2 (MAC/BB/RF up)"
+                         : rtw89_port_ok() ? "M1 (fw downloaded, efuse read)"
+                         : "M0 (probe failed)");
     }
 #else
     n += wifi_printf(buf + n, cap - n, "stage: M0 (no rtw89 port)\n");

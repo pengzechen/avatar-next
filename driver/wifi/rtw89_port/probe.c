@@ -56,11 +56,13 @@ u32 rtw89_port_chip_id;
 u8 rtw89_port_cv;
 u8 rtw89_port_efuse_valid;
 
+int rtw89_mlme_set_channel(u8 ch);
+int rtw89_mlme_connect(void);
+void rtw89_mlme_init(struct rtw89_dev *rtwdev);
+
 void rtw89_port_rx_probe(void)
 {
     static const u8 chans[] = {1, 6, 11, 36, 149};
-    static struct ieee80211_channel rx_chan;
-    static struct cfg80211_chan_def rx_chandef;
     struct rtw89_pci *rtwpci = (struct rtw89_pci *)g_rtwdev->priv;
 
     if (!g_rtwdev || !g_rtwdev->chip || !g_rtwdev->chip->ops)
@@ -93,30 +95,9 @@ void rtw89_port_rx_probe(void)
     for (unsigned c = 0; c < sizeof(chans) / sizeof(chans[0]); c++) {
         u8 ch = chans[c];
         enum rtw89_band band = ch >= 36 ? RTW89_BAND_5G : RTW89_BAND_2G;
-        struct rtw89_chan chan;
+        (void)band;
         u32 before = rtw89_rx_beacons;
-
-        rtw89_chan_create(&chan, ch, ch, band, RTW89_CHANNEL_WIDTH_20);
-
-        /*
-           rtw89_core_update_rx_status() 会解引用 chandef->chan；
-           只设置 hal.sub[].chan 不够，chandef 也必须配置，否则收包时
-           在 chandef->chan->center_freq 处空指针。
-        */
-        rx_chan.center_freq = (int)chan.freq;
-        rx_chan.band = (band == RTW89_BAND_5G) ? NL80211_BAND_5GHZ : NL80211_BAND_2GHZ;
-        rx_chandef.chan = &rx_chan;
-        rx_chandef.width = NL80211_CHAN_WIDTH_20_NOHT;
-        rx_chandef.center_freq1 = chan.freq;
-        rtw89_config_entity_chandef(g_rtwdev, RTW89_SUB_ENTITY_0, &rx_chandef);
-
-        bool band_changed = rtw89_assign_entity_chan(g_rtwdev, RTW89_SUB_ENTITY_0, &chan);
-        if (g_rtwdev->chip->ops->set_channel)
-            g_rtwdev->chip->ops->set_channel(g_rtwdev, &chan, RTW89_MAC_0, RTW89_PHY_0);
-        /* set_channel 只写 MAC/BB/RF 寄存器；RX 需要 RFK（IQK/DCK/TSSI）才不聋 */
-        if (band_changed)
-            rtw89_chip_rfk_band_changed(g_rtwdev, RTW89_PHY_0);
-        rtw89_chip_rfk_channel(g_rtwdev);
+        rtw89_mlme_set_channel(ch);
 
         for (int i = 0; i < 15; i++) {
             if (g_rtwdev->hci.ops && g_rtwdev->hci.ops->napi_poll)
@@ -129,6 +110,8 @@ void rtw89_port_rx_probe(void)
     }
 
     KLOG_INFO("[rtw89] rx scan done: frames=%u beacons=%u\n", rtw89_rx_frames, rtw89_rx_beacons);
+
+    (void)rtw89_mlme_connect();
 
     /* 诊断：扫描后 RXQ 的硬件索引有没有前进、描述符里是什么 */
     if (rtwpci) {
@@ -209,9 +192,11 @@ int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va)
             KLOG_INFO("[rtw89] core_start ok (MAC/BB/RF up)\n");
     }
 
-    /* M2b：调到 channel 6，轮询 RX 环，看有没有 beacon */
-    if (g_rtwdev && g_start_rc == 0)
+    /* M2b/M3：扫描 + 自研 auth/assoc */
+    if (g_rtwdev && g_start_rc == 0) {
+        rtw89_mlme_init(g_rtwdev);
         rtw89_port_rx_probe();
+    }
 
     return 0;
 }
@@ -237,10 +222,19 @@ int rtw89_port_status_dump(char *buf, size_t len)
     {
         extern u32 rtw89_rx_frames;
         extern u32 rtw89_rx_beacons;
+        extern u32 rtw89_rx_probe_resp;
         extern u8 rtw89_rx_bssid[6];
         extern u8 rtw89_rx_ssid[33];
-        n += rt_printf(buf + n, cap - n, "rx: frames=%u beacons=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
-                       rtw89_rx_frames, rtw89_rx_beacons, rtw89_rx_bssid[0], rtw89_rx_bssid[1],
+        extern u32 rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid;
+        extern u8 rtw89_mlme_bssid[6], rtw89_mlme_ssid[33];
+        n += rt_printf(buf + n, cap - n, "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
+                       rtw89_auth_ok, rtw89_assoc_ok, rtw89_assoc_aid, rtw89_mlme_bssid[0],
+                       rtw89_mlme_bssid[1], rtw89_mlme_bssid[2], rtw89_mlme_bssid[3],
+                       rtw89_mlme_bssid[4], rtw89_mlme_bssid[5], rtw89_mlme_ssid);
+        n += rt_printf(buf + n, cap - n,
+                       "rx: frames=%u beacons=%u probe_resp=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
+                       rtw89_rx_frames, rtw89_rx_beacons, rtw89_rx_probe_resp, rtw89_rx_bssid[0],
+                       rtw89_rx_bssid[1],
                        rtw89_rx_bssid[2], rtw89_rx_bssid[3], rtw89_rx_bssid[4], rtw89_rx_bssid[5],
                        rtw89_rx_ssid);
     }

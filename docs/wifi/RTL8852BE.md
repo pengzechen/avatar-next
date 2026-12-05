@@ -239,8 +239,16 @@ stage: M1 (fw downloaded, efuse read)
 ChinaNet-TN6L 等邻居 AP，累计 64 个 beacon。RX 链路（RF→BB→MAC→
 PCIe BD 环→rtw89_core_rx）已通。
 
-**下一步（M3）**：自研 scan/auth/assoc —— 用收到的 beacon 选 AP，
-发 auth/assoc 帧（需要 TX 路径 + 管理帧构造），然后 WPA2 4-way。
+**M3 已达成**：自研 MLME 完成 scan → open auth → assoc，真机与
+`yeteng-AAA1`（60:83:e2:8f:aa:a1，ch6，WPA2）关联成功，AID=3：
+
+```
+mlme: auth=1 assoc=1 aid=3 bssid=60:83:e2:8f:aa:a1 ssid=yeteng-AAA1
+stage: M3 (associated)
+```
+
+**下一步**：WPA2-PSK 4-way（PBKDF2/PTK、EAPOL-Key msg2/msg4、装 CCMP
+key），然后 lwIP netdev + DHCP。
 - M1a：rtw89 8852B 子集已落到 `driver/wifi/rtw89/`（BSD-3-Clause，
   保留 SPDX/版权，见该目录 `README.md`/`COPYING`）；
 - M1b：写 `driver/wifi/rtw89_port/` 的 Linux 兼容层，先让 `pci.c` +

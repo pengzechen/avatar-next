@@ -236,3 +236,34 @@ ch1 +13, ch6 +8, ch11 +12, ch36 +21, ch149 +9
    `rtw89_config_entity_chandef()` 配一个 `ieee80211_channel`。
 3. 频道切换后要跑 `rtw89_chip_rfk_channel()`（IQK/DCK/TSSI），否则
    RF 没校准、收不到包。
+
+## M3 达成：自研 scan/auth/assoc（2026-12-06）
+
+真机 `/proc/wifi`：
+
+```
+mlme: auth=1 assoc=1 aid=3 bssid=60:83:e2:8f:aa:a1 ssid=yeteng-AAA1
+stage: M3 (associated)
+```
+
+串口日志：
+
+```
+[mlme] AP 50:92:6a:f6:4d:3e ch1 ssid=Xiaomi_934F rsn=20
+[mlme] connecting to yeteng-AAA1 (60:83:e2:8f:aa:a1) ch6 rsn=20
+[mlme] auth tx -> 0
+[mlme] auth response: status=0
+[mlme] assoc tx -> 0
+[mlme] assoc response: status=0 aid=3
+[mlme] ASSOCIATED aid=3 ssid=yeteng-AAA1
+```
+
+- `mlme.c`：AP 表（beacon/probe response 解析 SSID/DS/RSN）、
+  probe request、open auth、assoc request（带 AP 的 RSN IE）。
+- TX 路径：手工填 `struct rtw89_core_tx_request`（qsel=B0_MGMT、
+  CCK1/OFDM6、WD page），`rtw89_hci_tx_write` + `kick_off`。
+- 之前 `probe request on ch6 -> 0` 后收到 `first probe response!`，
+  证明 TX 环和 ACK 路径也通了。
+
+**下一步（M4）**：WPA2-PSK 4-way——用 assoc 时拿到的 RSN IE 做
+PBKDF2/PTK，收 EAPOL-Key，发 msg2/msg4，最后装 CCMP key。
