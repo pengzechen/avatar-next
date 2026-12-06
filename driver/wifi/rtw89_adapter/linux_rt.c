@@ -47,20 +47,20 @@ static int rt_printf(char *buf, int size, const char *fmt, ...)
 }
 
 /* ── ktime / random ───────────────────────────────────────────── */
-s64 ktime_get_ns(void)
+int64_t ktime_get_ns(void)
 {
-    return (s64)timer_get_ns();
+    return (int64_t)timer_get_ns();
 }
 
-static u32 g_rand_state = 0x12345678U;
+static uint32_t g_rand_state = 0x12345678U;
 
-u32 get_random_u32(void)
+uint32_t get_random_u32(void)
 {
     g_rand_state = g_rand_state * 1664525U + 1013904223U;
     return g_rand_state;
 }
 
-void get_random_mask_addr(u8 *addr, const u8 *addr_mask, const u8 *mask)
+void get_random_mask_addr(uint8_t *addr, const uint8_t *addr_mask, const uint8_t *mask)
 {
     for (int i = 0; i < ETH_ALEN; i++)
         addr[i] = (addr_mask[i] & mask[i]) | (get_random_u32() & ~mask[i]);
@@ -83,7 +83,7 @@ struct ieee80211_hw *ieee80211_alloc_hw(size_t priv_data_len, const struct ieee8
         return NULL;
 
     hw->ops = (struct ieee80211_ops *)ops;
-    hw->priv = (u8 *)hw + sizeof(*hw);
+    hw->priv = (uint8_t *)hw + sizeof(*hw);
     hw->wiphy = os_kzalloc(sizeof(struct wiphy));
     if (!hw->wiphy) {
         os_kfree(hw);
@@ -101,7 +101,7 @@ void ieee80211_free_hw(struct ieee80211_hw *hw)
 }
 
 /* ── PCI config / BAR ─────────────────────────────────────────── */
-int pci_read_config_dword(struct pci_dev *pdev, int where, u32 *val)
+int pci_read_config_dword(struct pci_dev *pdev, int where, uint32_t *val)
 {
     if (!pdev || !pdev->cfg_base)
         return -ENODEV;
@@ -109,18 +109,18 @@ int pci_read_config_dword(struct pci_dev *pdev, int where, u32 *val)
     return 0;
 }
 
-int pci_read_config_byte(struct pci_dev *pdev, int where, u8 *val)
+int pci_read_config_byte(struct pci_dev *pdev, int where, uint8_t *val)
 {
-    u32 v;
+    uint32_t v;
 
     if (!pdev || !pdev->cfg_base)
         return -ENODEV;
     v = read32((const volatile void *)(pdev->cfg_base + (where & ~3)));
-    *val = (u8)(v >> ((where & 3) * 8));
+    *val = (uint8_t)(v >> ((where & 3) * 8));
     return 0;
 }
 
-int pci_write_config_byte(struct pci_dev *pdev, int where, u8 val)
+int pci_write_config_byte(struct pci_dev *pdev, int where, uint8_t val)
 {
     if (!pdev || !pdev->cfg_base)
         return -ENODEV;
@@ -128,7 +128,7 @@ int pci_write_config_byte(struct pci_dev *pdev, int where, u8 val)
     return 0;
 }
 
-int pci_write_config_dword(struct pci_dev *pdev, int where, u32 val)
+int pci_write_config_dword(struct pci_dev *pdev, int where, uint32_t val)
 {
     if (!pdev || !pdev->cfg_base)
         return -ENODEV;
@@ -153,7 +153,7 @@ void *pci_iomap(struct pci_dev *pdev, int bar, unsigned long maxlen)
 
 void pci_iounmap(struct pci_dev *pdev, void *addr) { (void)pdev; (void)addr; }
 
-int pcie_capability_read_word(struct pci_dev *pdev, int pos, u16 *val)
+int pcie_capability_read_word(struct pci_dev *pdev, int pos, uint16_t *val)
 {
     (void)pdev;
     (void)pos;
@@ -195,8 +195,8 @@ void devm_free_irq(struct device *dev, unsigned int irq, void *dev_id)
     (void)dev; (void)irq; (void)dev_id;
 }
 
-int dma_set_mask(struct device *dev, u64 mask) { (void)dev; (void)mask; return 0; }
-int dma_set_coherent_mask(struct device *dev, u64 mask) { (void)dev; (void)mask; return 0; }
+int dma_set_mask(struct device *dev, uint64_t mask) { (void)dev; (void)mask; return 0; }
+int dma_set_coherent_mask(struct device *dev, uint64_t mask) { (void)dev; (void)mask; return 0; }
 
 /* ── DMA ──────────────────────────────────────────────────────── */
 #define RTW_DMA_PA 0xED000000UL
@@ -213,16 +213,16 @@ int dma_set_coherent_mask(struct device *dev, u64 mask) { (void)dev; (void)mask;
    会把 skb->dma 归还。
 */
 struct rtw_dma_free_blk {
-    u32 off;
-    u32 size;
+    uint32_t off;
+    uint32_t size;
 };
 
-static u32 g_dma_off;
+static uint32_t g_dma_off;
 static struct rtw_dma_free_blk g_dma_free[RTW_DMA_FREE_MAX];
 static int g_dma_free_n;
 static spinlock_t g_dma_lock = SPINLOCK_INIT;
 
-static void dma_free_add(u32 off, u32 size)
+static void dma_free_add(uint32_t off, uint32_t size)
 {
     int i = 0;
 
@@ -259,7 +259,7 @@ static void dma_free_add(u32 off, u32 size)
 void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *handle, gfp_t gfp)
 {
     uint64_t flags;
-    u32 off = 0;
+    uint32_t off = 0;
     bool found = false;
 
     (void)dev;
@@ -271,10 +271,10 @@ void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *handle, gf
 
     spin_lock_irqsave(&g_dma_lock, flags);
     for (int i = 0; i < g_dma_free_n; i++) {
-        if (g_dma_free[i].size >= (u32)size) {
+        if (g_dma_free[i].size >= (uint32_t)size) {
             off = g_dma_free[i].off;
-            g_dma_free[i].off += (u32)size;
-            g_dma_free[i].size -= (u32)size;
+            g_dma_free[i].off += (uint32_t)size;
+            g_dma_free[i].size -= (uint32_t)size;
             if (g_dma_free[i].size == 0) {
                 for (int j = i; j < g_dma_free_n - 1; j++)
                     g_dma_free[j] = g_dma_free[j + 1];
@@ -292,7 +292,7 @@ void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *handle, gf
             return NULL;
         }
         off = g_dma_off;
-        g_dma_off += (u32)size;
+        g_dma_off += (uint32_t)size;
     }
     spin_unlock_irqrestore(&g_dma_lock, flags);
 
@@ -307,7 +307,7 @@ void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *handle, gf
 void dma_free_coherent(struct device *dev, size_t size, void *cpu_addr, dma_addr_t dma_handle)
 {
     uint64_t flags;
-    u32 off;
+    uint32_t off;
 
     (void)dev;
     (void)cpu_addr;
@@ -316,12 +316,12 @@ void dma_free_coherent(struct device *dev, size_t size, void *cpu_addr, dma_addr
     if (size == 0 || dma_handle < RTW_DMA_PA)
         return;
 
-    off = (u32)(dma_handle - RTW_DMA_PA);
+    off = (uint32_t)(dma_handle - RTW_DMA_PA);
     if (off >= RTW_DMA_SZ || size > RTW_DMA_SZ - off)
         return;
 
     spin_lock_irqsave(&g_dma_lock, flags);
-    dma_free_add(off, (u32)size);
+    dma_free_add(off, (uint32_t)size);
     spin_unlock_irqrestore(&g_dma_lock, flags);
 }
 
@@ -371,7 +371,7 @@ struct sk_buff *alloc_skb(unsigned int size, gfp_t gfp)
         return NULL;
 
     dma_addr_t pa = 0;
-    u8 *data = dma_alloc_coherent(NULL, size, &pa, 0);
+    uint8_t *data = dma_alloc_coherent(NULL, size, &pa, 0);
     if (!data) {
         os_kfree(skb);
         return NULL;
@@ -383,7 +383,7 @@ struct sk_buff *alloc_skb(unsigned int size, gfp_t gfp)
     skb->end = data + size;
     skb->len = 0;
     skb->dma = pa;
-    skb->dma_size = (u32)ALIGN_UP(size, RTW_DMA_ALIGN);
+    skb->dma_size = (uint32_t)ALIGN_UP(size, RTW_DMA_ALIGN);
     return skb;
 }
 
@@ -404,22 +404,22 @@ void kfree_skb(struct sk_buff *skb)
     os_kfree(skb);
 }
 
-u8 *skb_put(struct sk_buff *skb, unsigned int len)
+uint8_t *skb_put(struct sk_buff *skb, unsigned int len)
 {
-    u8 *p = skb->tail;
+    uint8_t *p = skb->tail;
     skb->tail += len;
     skb->len += len;
     return p;
 }
 
-u8 *skb_push(struct sk_buff *skb, unsigned int len)
+uint8_t *skb_push(struct sk_buff *skb, unsigned int len)
 {
     skb->data -= len;
     skb->len += len;
     return skb->data;
 }
 
-u8 *skb_pull(struct sk_buff *skb, unsigned int len)
+uint8_t *skb_pull(struct sk_buff *skb, unsigned int len)
 {
     skb->data += len;
     skb->len -= len;
@@ -434,7 +434,7 @@ void skb_reserve(struct sk_buff *skb, int len)
 
 void skb_put_data(struct sk_buff *skb, const void *data, unsigned int len)
 {
-    u8 *p = skb_put(skb, len);
+    uint8_t *p = skb_put(skb, len);
     memcpy(p, data, len);
 }
 
@@ -502,7 +502,7 @@ static int rt_fw_read(const char *name, void *buf, size_t len, uint64_t off)
 static uint64_t rt_fw_size(const char *name)
 {
     char path[160];
-    u8 tmp;
+    uint8_t tmp;
     uint64_t size = 0;
 
     rt_printf(path, sizeof(path), "/lib/firmware/%s", name);
@@ -527,7 +527,7 @@ int request_firmware_nowait(struct module *module, bool uevent, const char *name
     if (!fw)
         return -ENOMEM;
 
-    u8 *data = os_kmalloc((size_t)size);
+    uint8_t *data = os_kmalloc((size_t)size);
     if (!data) {
         os_kfree(fw);
         return -ENOMEM;

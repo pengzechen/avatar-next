@@ -35,16 +35,16 @@ const char rtw89_wpa_psk[] = "1234567890";
 #define MLME_RSN_MAX 96
 
 struct mlme_ap {
-    u8 bssid[6];
-    u8 ssid[33];
-    u8 ssid_len;
-    u8 ch;
-    u8 band;
-    u16 capab;
-    u16 bcn_int;
-    u8 dtim;
-    u8 rsn[MLME_RSN_MAX];
-    u8 rsn_len;
+    uint8_t bssid[6];
+    uint8_t ssid[33];
+    uint8_t ssid_len;
+    uint8_t ch;
+    uint8_t band;
+    uint16_t capab;
+    uint16_t bcn_int;
+    uint8_t dtim;
+    uint8_t rsn[MLME_RSN_MAX];
+    uint8_t rsn_len;
     bool valid;
 };
 
@@ -53,8 +53,8 @@ static wifi_data_path_rx_cb_t g_link_rx_cb;
 static void *g_link_rx_ctx;
 static struct mlme_ap g_aps[MLME_MAX_AP];
 static int g_ap_count;
-static u16 g_seq;
-static u8 g_ch;
+static uint16_t g_seq;
+static uint8_t g_ch;
 
 static struct ieee80211_channel g_chan;
 static struct cfg80211_chan_def g_chandef;
@@ -74,51 +74,51 @@ static struct rtw89_vif *g_rtwvif;
 #define MLME_EAPOL_MAX 512
 
 struct mlme_wpa {
-    u8 pmk[32];
-    u8 ptk[64];
-    u8 anonce[32];
-    u8 snonce[32];
-    u8 gtk[32];
-    u8 gtk_len;
-    u8 gtk_keyidx;
-    u8 state;            /* 0 idle, 1 msg1, 2 msg2 sent, 3 msg3, 4 msg4 sent */
-    u8 ptk_keyidx;       /* addr CAM 里的单播 key 槽（0/1） */
-    u8 ptk_sec_cam_idx;  /* 真正写进硬件 sec CAM 的索引（TX 描述符用） */
+    uint8_t pmk[32];
+    uint8_t ptk[64];
+    uint8_t anonce[32];
+    uint8_t snonce[32];
+    uint8_t gtk[32];
+    uint8_t gtk_len;
+    uint8_t gtk_keyidx;
+    uint8_t state;            /* 0 idle, 1 msg1, 2 msg2 sent, 3 msg3, 4 msg4 sent */
+    uint8_t ptk_keyidx;       /* addr CAM 里的单播 key 槽（0/1） */
+    uint8_t ptk_sec_cam_idx;  /* 真正写进硬件 sec CAM 的索引（TX 描述符用） */
     bool pmk_ready;
     bool ptk_installed;
     bool gtk_installed;
-    u64 replay;
-    u64 tx_pn;
+    uint64_t replay;
+    uint64_t tx_pn;
 };
 
 static struct mlme_wpa g_wpa;
-static u8 g_ap_rsn[MLME_RSN_MAX];
-static u8 g_ap_rsn_len;
+static uint8_t g_ap_rsn[MLME_RSN_MAX];
+static uint8_t g_ap_rsn_len;
 
-static u16 mlme_be16(const u8 *p)
+static uint16_t mlme_be16(const uint8_t *p)
 {
-    return (u16)((p[0] << 8) | p[1]);
+    return (uint16_t)((p[0] << 8) | p[1]);
 }
 
-static u64 mlme_be64(const u8 *p)
+static uint64_t mlme_be64(const uint8_t *p)
 {
-    u64 v = 0;
+    uint64_t v = 0;
 
     for (int i = 0; i < 8; i++)
         v = (v << 8) | p[i];
     return v;
 }
 
-static void mlme_put_be16(u8 *p, u16 v)
+static void mlme_put_be16(uint8_t *p, uint16_t v)
 {
-    p[0] = (u8)(v >> 8);
-    p[1] = (u8)v;
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
 }
 
-static void mlme_put_be64(u8 *p, u64 v)
+static void mlme_put_be64(uint8_t *p, uint64_t v)
 {
     for (int i = 0; i < 8; i++)
-        p[i] = (u8)(v >> (56 - 8 * i));
+        p[i] = (uint8_t)(v >> (56 - 8 * i));
 }
 
 void rtw89_mlme_init(struct rtw89_dev *rtwdev)
@@ -126,7 +126,7 @@ void rtw89_mlme_init(struct rtw89_dev *rtwdev)
     g_mlme_dev = rtwdev;
 }
 
-int rtw89_mlme_set_channel(u8 ch)
+int rtw89_mlme_set_channel(uint8_t ch)
 {
     struct rtw89_dev *rtwdev = g_mlme_dev;
     enum rtw89_band band = ch >= 36 ? RTW89_BAND_5G : RTW89_BAND_2G;
@@ -156,7 +156,7 @@ int rtw89_mlme_set_channel(u8 ch)
     return 0;
 }
 
-static int mlme_tx_ex_sec(const u8 *buf, size_t len, enum rtw89_core_tx_type type, u8 qsel,
+static int mlme_tx_ex_sec(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type, uint8_t qsel,
                           bool sec)
 {
     struct rtw89_dev *rtwdev = g_mlme_dev;
@@ -172,14 +172,14 @@ static int mlme_tx_ex_sec(const u8 *buf, size_t len, enum rtw89_core_tx_type typ
     struct rtw89_core_tx_request req = {0};
     req.skb = skb;
     req.tx_type = type;
-    req.desc_info.pkt_size = (u16)len;
+    req.desc_info.pkt_size = (uint16_t)len;
     req.desc_info.seq = g_seq;
     req.desc_info.is_bmc = false;
     req.desc_info.wd_page = true;
     req.desc_info.qsel = qsel;
     req.desc_info.mac_id = g_rtwvif ? g_rtwvif->mac_id : 0;
     req.desc_info.sec_en = sec;
-    req.desc_info.hdr_llc_len = (u8)((((buf[0] | (buf[1] << 8)) >> 4) & 0x8) ? 13 : 12);
+    req.desc_info.hdr_llc_len = (uint8_t)((((buf[0] | (buf[1] << 8)) >> 4) & 0x8) ? 13 : 12);
     if (sec) {
         req.desc_info.sec_keyid = g_wpa.ptk_keyidx;
         req.desc_info.sec_type = RTW89_SEC_KEY_TYPE_CCMP128;
@@ -194,7 +194,7 @@ static int mlme_tx_ex_sec(const u8 *buf, size_t len, enum rtw89_core_tx_type typ
     req.desc_info.dis_data_fb = true;
     req.desc_info.data_rate = g_ch <= 14 ? RTW89_HW_RATE_CCK1 : RTW89_HW_RATE_OFDM6;
 
-    u32 cnt = rtw89_hci_check_and_reclaim_tx_resource(rtwdev, req.desc_info.ch_dma);
+    uint32_t cnt = rtw89_hci_check_and_reclaim_tx_resource(rtwdev, req.desc_info.ch_dma);
     if (cnt == 0) {
         kfree_skb(skb);
         return -ENOSPC;
@@ -209,24 +209,24 @@ static int mlme_tx_ex_sec(const u8 *buf, size_t len, enum rtw89_core_tx_type typ
     return 0;
 }
 
-static int mlme_tx_ex(const u8 *buf, size_t len, enum rtw89_core_tx_type type, u8 qsel)
+static int mlme_tx_ex(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type, uint8_t qsel)
 {
     return mlme_tx_ex_sec(buf, len, type, qsel, false);
 }
 
-static int mlme_tx(const u8 *buf, size_t len)
+static int mlme_tx(const uint8_t *buf, size_t len)
 {
     return mlme_tx_ex(buf, len, RTW89_CORE_TX_TYPE_MGMT, RTW89_TX_QSEL_B0_MGMT);
 }
 
-static int mlme_send_eapol_start(const u8 *bssid)
+static int mlme_send_eapol_start(const uint8_t *bssid)
 {
-    u8 f[64]; u8 *p = f;
+    uint8_t f[64]; uint8_t *p = f;
     *p++=0x08; *p++=0x01; *p++=0; *p++=0;
     memcpy(p,bssid,6); p+=6;
     memcpy(p,g_mlme_dev->efuse.addr,6); p+=6;
     memcpy(p,bssid,6); p+=6;
-    *p++=(u8)((g_seq<<4)&0xff); *p++=(u8)((g_seq<<4)>>8); g_seq++;
+    *p++=(uint8_t)((g_seq<<4)&0xff); *p++=(uint8_t)((g_seq<<4)>>8); g_seq++;
     *p++=0xaa;*p++=0xaa;*p++=0x03;*p++=0;*p++=0;*p++=0;*p++=0x88;*p++=0x8e;
     *p++=2;*p++=1;*p++=0;*p++=0;
     return mlme_tx_ex(f,(size_t)(p-f),RTW89_CORE_TX_TYPE_DATA,RTW89_TX_QSEL_BE_0);
@@ -245,25 +245,25 @@ static void mlme_poll(int ms)
     }
 }
 
-static void mlme_note_ap(const u8 *p, unsigned int len, bool probe_resp)
+static void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
 {
     if (len < 36)
         return;
 
-    const u8 *bssid = p + 16;
-    const u8 *ie = p + 36;
-    const u8 *end = p + len;
-    u8 ssid[33] = {0};
-    u8 ssid_len = 0;
-    u8 ch = 0;
-    u8 rsn[MLME_RSN_MAX];
-    u8 rsn_len = 0;
-    u8 dtim = 0;
-    u16 bcn_int = (u16)(p[32] | (p[33] << 8));
-    u16 capab = (u16)(p[34] | (p[35] << 8));
+    const uint8_t *bssid = p + 16;
+    const uint8_t *ie = p + 36;
+    const uint8_t *end = p + len;
+    uint8_t ssid[33] = {0};
+    uint8_t ssid_len = 0;
+    uint8_t ch = 0;
+    uint8_t rsn[MLME_RSN_MAX];
+    uint8_t rsn_len = 0;
+    uint8_t dtim = 0;
+    uint16_t bcn_int = (uint16_t)(p[32] | (p[33] << 8));
+    uint16_t capab = (uint16_t)(p[34] | (p[35] << 8));
 
     while (ie + 2 <= end) {
-        u8 id = ie[0], elen = ie[1];
+        uint8_t id = ie[0], elen = ie[1];
         if (ie + 2 + elen > end)
             break;
         if (id == 0 && elen <= 32) {
@@ -324,9 +324,9 @@ static void mlme_note_ap(const u8 *p, unsigned int len, bool probe_resp)
 /* ── WPA2-PSK 4-way（M4）─────────────────────────────────────── */
 
 /* 把一段 EAPOL 帧包进 802.11 Data(ToDS) + LLC/SNAP(0x888e) 发出去 */
-static int mlme_send_eapol(const u8 *eapol, size_t elen)
+static int mlme_send_eapol(const uint8_t *eapol, size_t elen)
 {
-    u8 f[32 + MLME_EAPOL_MAX];
+    uint8_t f[32 + MLME_EAPOL_MAX];
 
     if (!g_mlme_dev || elen > MLME_EAPOL_MAX)
         return -EINVAL;
@@ -336,8 +336,8 @@ static int mlme_send_eapol(const u8 *eapol, size_t elen)
     memcpy(f + 4, rtw89_mlme_bssid, 6);
     memcpy(f + 10, g_mlme_dev->efuse.addr, 6);
     memcpy(f + 16, rtw89_mlme_bssid, 6);
-    f[22] = (u8)((g_seq << 4) & 0xff);
-    f[23] = (u8)(((g_seq << 4) >> 8) & 0xff);
+    f[22] = (uint8_t)((g_seq << 4) & 0xff);
+    f[23] = (uint8_t)(((g_seq << 4) >> 8) & 0xff);
     g_seq++;
     f[24] = 0xaa; f[25] = 0xaa; f[26] = 0x03;
     f[27] = 0; f[28] = 0; f[29] = 0;
@@ -349,7 +349,7 @@ static int mlme_send_eapol(const u8 *eapol, size_t elen)
 
 static int mlme_send_msg2(void)
 {
-    u8 e[4 + 95 + 2 + MLME_RSN_MAX];
+    uint8_t e[4 + 95 + 2 + MLME_RSN_MAX];
     size_t kdlen = g_ap_rsn_len ? (size_t)g_ap_rsn_len + 2 : 0;
     size_t body = 95 + kdlen;
     size_t elen = 4 + body;
@@ -360,13 +360,13 @@ static int mlme_send_msg2(void)
     memset(e, 0, elen);
     e[0] = 2; /* EAPOL version */
     e[1] = 3; /* EAPOL-Key */
-    mlme_put_be16(e + 2, (u16)body);
+    mlme_put_be16(e + 2, (uint16_t)body);
     e[4] = 2; /* RSN key descriptor */
     mlme_put_be16(e + 5, 0x010a); /* version 2 | pairwise | MIC */
     mlme_put_be16(e + 7, 16);     /* CCMP TK 长度 */
     mlme_put_be64(e + 9, g_wpa.replay);
     memcpy(e + 17, g_wpa.snonce, 32);
-    mlme_put_be16(e + 97, (u16)kdlen);
+    mlme_put_be16(e + 97, (uint16_t)kdlen);
     if (kdlen) {
         e[99] = 48; /* RSN IE */
         e[100] = g_ap_rsn_len;
@@ -377,9 +377,9 @@ static int mlme_send_msg2(void)
     return mlme_send_eapol(e, elen);
 }
 
-static int mlme_send_msg4(u64 replay)
+static int mlme_send_msg4(uint64_t replay)
 {
-    u8 e[4 + 95];
+    uint8_t e[4 + 95];
 
     memset(e, 0, sizeof(e));
     e[0] = 2;
@@ -399,11 +399,11 @@ static int mlme_send_msg4(u64 replay)
    8852B 的 hw_sec_hdr=false，mac80211 路径由 IEEE80211_KEY_FLAG_GENERATE_IV
    要求主机把 CCMP 头（含 PN）插进 skb；这里手工做同样的事，硬件只负责加密。
 */
-static int mlme_tx_ccmp(const u8 *da, const u8 *payload, size_t plen)
+static int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
 {
-    u8 f[24 + 8 + 1600];
-    u64 pn = ++g_wpa.tx_pn;
-    u8 *h = f + 24;
+    uint8_t f[24 + 8 + 1600];
+    uint64_t pn = ++g_wpa.tx_pn;
+    uint8_t *h = f + 24;
 
     if (plen > 1600)
         return -EINVAL;
@@ -413,19 +413,19 @@ static int mlme_tx_ccmp(const u8 *da, const u8 *payload, size_t plen)
     memcpy(f + 4, rtw89_mlme_bssid, 6);          /* addr1: BSSID */
     memcpy(f + 10, g_mlme_dev->efuse.addr, 6);   /* addr2: SA */
     memcpy(f + 16, da, 6);                       /* addr3: DA */
-    f[22] = (u8)((g_seq << 4) & 0xff);
-    f[23] = (u8)(((g_seq << 4) >> 8) & 0xff);
+    f[22] = (uint8_t)((g_seq << 4) & 0xff);
+    f[23] = (uint8_t)(((g_seq << 4) >> 8) & 0xff);
     g_seq++;
 
     /* CCMP header：PN5 PN4 0 (ExtIV|keyid) PN3 PN2 PN1 PN0 */
-    h[0] = (u8)(pn >> 40);
-    h[1] = (u8)(pn >> 32);
+    h[0] = (uint8_t)(pn >> 40);
+    h[1] = (uint8_t)(pn >> 32);
     h[2] = 0;
-    h[3] = (u8)(0x20 | ((g_wpa.ptk_keyidx & 0x3) << 6));
-    h[4] = (u8)(pn >> 24);
-    h[5] = (u8)(pn >> 16);
-    h[6] = (u8)(pn >> 8);
-    h[7] = (u8)pn;
+    h[3] = (uint8_t)(0x20 | ((g_wpa.ptk_keyidx & 0x3) << 6));
+    h[4] = (uint8_t)(pn >> 24);
+    h[5] = (uint8_t)(pn >> 16);
+    h[6] = (uint8_t)(pn >> 8);
+    h[7] = (uint8_t)pn;
 
     memcpy(f + 32, payload, plen);
     return mlme_tx_ex_sec(f, 32 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
@@ -439,8 +439,8 @@ static int mlme_tx_ccmp(const u8 *da, const u8 *payload, size_t plen)
 */
 static int __attribute__((unused)) mlme_send_arp_probe(void)
 {
-    u8 payload[8 + 28];
-    u8 *p = payload;
+    uint8_t payload[8 + 28];
+    uint8_t *p = payload;
 
     *p++ = 0xaa; *p++ = 0xaa; *p++ = 0x03;
     *p++ = 0; *p++ = 0; *p++ = 0;
@@ -456,21 +456,21 @@ static int __attribute__((unused)) mlme_send_arp_probe(void)
     p[24] = 192; p[25] = 168; p[26] = 100; p[27] = 1;
     p += 28;
 
-    static const u8 bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    static const uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     return mlme_tx_ccmp(bcast, payload, (size_t)(p - payload));
 }
 
-static u16 mlme_ip_csum(const u8 *p, unsigned int len)
+static uint16_t mlme_ip_csum(const uint8_t *p, unsigned int len)
 {
-    u32 sum = 0;
+    uint32_t sum = 0;
 
     for (unsigned int i = 0; i + 1 < len; i += 2)
-        sum += (u16)((p[i] << 8) | p[i + 1]);
+        sum += (uint16_t)((p[i] << 8) | p[i + 1]);
     if (len & 1)
-        sum += (u16)(p[len - 1] << 8);
+        sum += (uint16_t)(p[len - 1] << 8);
     while (sum >> 16)
         sum = (sum & 0xffff) + (sum >> 16);
-    return (u16)~sum;
+    return (uint16_t)~sum;
 }
 
 /*
@@ -478,15 +478,15 @@ static u16 mlme_ip_csum(const u8 *p, unsigned int len)
    Offer；回复是加密单播或加密广播，能解出 LLC/0x0800 + UDP 67→68
    就说明 CCMP 双向都通了。xid 存在 g_dhcp_xid 里便于对 log。
 */
-static u32 g_dhcp_xid;
+static uint32_t g_dhcp_xid;
 
 static int __attribute__((unused)) mlme_send_dhcp_discover(void)
 {
-    u8 pkt[8 + 20 + 8 + 256];
-    u8 *llc = pkt;
-    u8 *ip = pkt + 8;
-    u8 *udp = ip + 20;
-    u8 *dhcp = udp + 8;
+    uint8_t pkt[8 + 20 + 8 + 256];
+    uint8_t *llc = pkt;
+    uint8_t *ip = pkt + 8;
+    uint8_t *udp = ip + 20;
+    uint8_t *dhcp = udp + 8;
     unsigned int dhcp_len = 250;
     unsigned int ip_len = 20 + 8 + dhcp_len;
     unsigned int i;
@@ -495,11 +495,11 @@ static int __attribute__((unused)) mlme_send_dhcp_discover(void)
     llc[0] = 0xaa; llc[1] = 0xaa; llc[2] = 0x03;
     llc[6] = 0x08; llc[7] = 0x00; /* IPv4 */
 
-    g_dhcp_xid = get_random_u32() ^ (u32)ktime_get_ns();
+    g_dhcp_xid = get_random_u32() ^ (uint32_t)ktime_get_ns();
 
     ip[0] = 0x45; ip[1] = 0;
-    mlme_put_be16(ip + 2, (u16)ip_len);
-    mlme_put_be16(ip + 4, (u16)(g_dhcp_xid >> 16));
+    mlme_put_be16(ip + 2, (uint16_t)ip_len);
+    mlme_put_be16(ip + 4, (uint16_t)(g_dhcp_xid >> 16));
     mlme_put_be16(ip + 6, 0);
     ip[8] = 64; ip[9] = 17; /* TTL, UDP */
     /* src 0.0.0.0, dst 255.255.255.255 */
@@ -509,17 +509,17 @@ static int __attribute__((unused)) mlme_send_dhcp_discover(void)
 
     mlme_put_be16(udp + 0, 68);
     mlme_put_be16(udp + 2, 67);
-    mlme_put_be16(udp + 4, (u16)(8 + dhcp_len));
+    mlme_put_be16(udp + 4, (uint16_t)(8 + dhcp_len));
     mlme_put_be16(udp + 6, 0); /* checksum 不填=不校验 */
 
     dhcp[0] = 1; /* BOOTREQUEST */
     dhcp[1] = 1; /* ethernet */
     dhcp[2] = 6; /* hlen */
     dhcp[3] = 0;
-    dhcp[4] = (u8)(g_dhcp_xid >> 24);
-    dhcp[5] = (u8)(g_dhcp_xid >> 16);
-    dhcp[6] = (u8)(g_dhcp_xid >> 8);
-    dhcp[7] = (u8)g_dhcp_xid;
+    dhcp[4] = (uint8_t)(g_dhcp_xid >> 24);
+    dhcp[5] = (uint8_t)(g_dhcp_xid >> 16);
+    dhcp[6] = (uint8_t)(g_dhcp_xid >> 8);
+    dhcp[7] = (uint8_t)g_dhcp_xid;
     mlme_put_be16(dhcp + 10, 0x8000); /* broadcast flag */
     memcpy(dhcp + 28, g_mlme_dev->efuse.addr, 6);
     dhcp[236] = 0x63; dhcp[237] = 0x82; dhcp[238] = 0x53; dhcp[239] = 0x63;
@@ -528,25 +528,25 @@ static int __attribute__((unused)) mlme_send_dhcp_discover(void)
     dhcp[i++] = 55; dhcp[i++] = 3; dhcp[i++] = 1; dhcp[i++] = 3; dhcp[i++] = 6;
     dhcp[i++] = 255;
 
-    static const u8 bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    static const uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     return mlme_tx_ccmp(bcast, pkt, 8 + ip_len);
 }
 
 /* msg3 的 key data：GTK KDE（00:0f:ac / type 1） */
-static void mlme_parse_kdes(const u8 *kd, size_t len)
+static void mlme_parse_kdes(const uint8_t *kd, size_t len)
 {
     size_t i = 0;
 
     while (i + 2 <= len) {
-        u8 id = kd[i], l = kd[i + 1];
-        const u8 *d = kd + i + 2;
+        uint8_t id = kd[i], l = kd[i + 1];
+        const uint8_t *d = kd + i + 2;
 
         if (i + 2 + l > len)
             break;
         if (id == 0xdd && l >= 6 && d[0] == 0x00 && d[1] == 0x0f && d[2] == 0xac &&
             d[3] == 0x01) {
-            g_wpa.gtk_keyidx = (u8)(d[4] & 0x03);
-            g_wpa.gtk_len = (u8)(l - 6);
+            g_wpa.gtk_keyidx = (uint8_t)(d[4] & 0x03);
+            g_wpa.gtk_len = (uint8_t)(l - 6);
             if (g_wpa.gtk_len > 32)
                 g_wpa.gtk_len = 32;
             memcpy(g_wpa.gtk, d + 6, g_wpa.gtk_len);
@@ -556,13 +556,13 @@ static void mlme_parse_kdes(const u8 *kd, size_t len)
     }
 }
 
-static int mlme_install_key(const char *name, u8 keyidx, const u8 *key, u8 keylen, bool pairwise)
+static int mlme_install_key(const char *name, uint8_t keyidx, const uint8_t *key, uint8_t keylen, bool pairwise)
 {
     struct ieee80211_key_conf kc;
     int ret;
 
     memset(&kc, 0, sizeof(kc));
-    kc.keyidx = (s8)keyidx;
+    kc.keyidx = (int8_t)keyidx;
     kc.keylen = keylen;
     kc.cipher = WLAN_CIPHER_SUITE_CCMP;
     if (pairwise)
@@ -587,10 +587,10 @@ static int mlme_install_key(const char *name, u8 keyidx, const u8 *key, u8 keyle
     return 0;
 }
 
-static void mlme_handle_msg1(const u8 *e, unsigned int elen)
+static void mlme_handle_msg1(const uint8_t *e, unsigned int elen)
 {
-    u64 replay = mlme_be64(e + 9);
-    u16 key_info = mlme_be16(e + 5);
+    uint64_t replay = mlme_be64(e + 9);
+    uint16_t key_info = mlme_be16(e + 5);
     (void)elen;
 
     rtw89_eapol_msg1++;
@@ -614,9 +614,9 @@ static void mlme_handle_msg1(const u8 *e, unsigned int elen)
     }
 
     /* SNonce：LCG + ktime 混合。MVP 够用；接真随机源后再换。 */
-    u64 t = (u64)ktime_get_ns();
+    uint64_t t = (uint64_t)ktime_get_ns();
     for (int i = 0; i < 8; i++) {
-        u32 r = get_random_u32() ^ (u32)t;
+        uint32_t r = get_random_u32() ^ (uint32_t)t;
         memcpy(g_wpa.snonce + i * 4, &r, 4);
         t = t * 6364136223846793005ULL + 1442695040888963407ULL;
     }
@@ -632,17 +632,17 @@ static void mlme_handle_msg1(const u8 *e, unsigned int elen)
               (unsigned long long)replay, ret);
 }
 
-static void mlme_handle_msg3(const u8 *e, unsigned int elen)
+static void mlme_handle_msg3(const uint8_t *e, unsigned int elen)
 {
-    u8 tmp[MLME_EAPOL_MAX];
-    u8 mic[16];
-    u8 plain[128];
-    const u8 *kd;
+    uint8_t tmp[MLME_EAPOL_MAX];
+    uint8_t mic[16];
+    uint8_t plain[128];
+    const uint8_t *kd;
     size_t plen = 0;
     unsigned int kdlen;
     unsigned int pdu;
-    u16 key_info = mlme_be16(e + 5);
-    u64 replay = mlme_be64(e + 9);
+    uint16_t key_info = mlme_be16(e + 5);
+    uint64_t replay = mlme_be64(e + 9);
     int ret;
 
     rtw89_eapol_msg3_rx++;
@@ -704,12 +704,12 @@ static void mlme_handle_msg3(const u8 *e, unsigned int elen)
 }
 
 /* 把 AP→STA 的 802.11 Data 帧解成以太网帧交给 lwIP */
-static void mlme_deliver_eth(const u8 *p, unsigned int len, unsigned int llc_off, u16 proto)
+static void mlme_deliver_eth(const uint8_t *p, unsigned int len, unsigned int llc_off, uint16_t proto)
 {
-    const u8 *pay = p + llc_off + 8;
+    const uint8_t *pay = p + llc_off + 8;
     unsigned int avail;
     unsigned int plen;
-    u8 eth[14 + 1514];
+    uint8_t eth[14 + 1514];
 
     if (len < llc_off + 8 + 4)
         return;
@@ -720,7 +720,7 @@ static void mlme_deliver_eth(const u8 *p, unsigned int len, unsigned int llc_off
     if (proto == 0x0800) {
         if (avail < 20)
             return;
-        u16 iplen = mlme_be16(pay + 2);
+        uint16_t iplen = mlme_be16(pay + 2);
         if (iplen >= 20 && iplen <= avail)
             plen = iplen;
     } else if (proto == 0x0806) {
@@ -736,8 +736,8 @@ static void mlme_deliver_eth(const u8 *p, unsigned int len, unsigned int llc_off
 
     memcpy(eth, p + 4, 6);      /* DA = addr1 */
     memcpy(eth + 6, p + 16, 6); /* SA = addr3 */
-    eth[12] = (u8)(proto >> 8);
-    eth[13] = (u8)proto;
+    eth[12] = (uint8_t)(proto >> 8);
+    eth[13] = (uint8_t)proto;
     memcpy(eth + 14, pay, plen);
 
     if (g_link_rx_cb && g_link_rx_cb(g_link_rx_ctx, eth, 14 + plen) == 0)
@@ -745,9 +745,9 @@ static void mlme_deliver_eth(const u8 *p, unsigned int len, unsigned int llc_off
 }
 
 /* 数据帧里的 EAPOL：802.11 头 + LLC/SNAP(0x888e) + EAPOL */
-static void mlme_rx_data(const u8 *p, unsigned int len)
+static void mlme_rx_data(const uint8_t *p, unsigned int len)
 {
-    u16 fc = (u16)(p[0] | (p[1] << 8));
+    uint16_t fc = (uint16_t)(p[0] | (p[1] << 8));
     bool qos = ((fc >> 4) & 0xf) & 0x8;
     unsigned int off = 24 + (qos ? 2 : 0) + ((fc & 0x8000) ? 4 : 0);
     bool to_me = memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0;
@@ -787,14 +787,14 @@ static void mlme_rx_data(const u8 *p, unsigned int len)
         return;
     }
 
-    u16 proto = (u16)((p[llc_off + 6] << 8) | p[llc_off + 7]);
+    uint16_t proto = (uint16_t)((p[llc_off + 6] << 8) | p[llc_off + 7]);
     if (to_me || group) {
         rtw89_rx_llc_ok++;
         if (rtw89_rx_llc_ok <= 10)
             KLOG_INFO("[mlme] rx llc#%u: proto=0x%04x fc=0x%04x len=%u llc_off=%u to_me=%u group=%u\n",
                       rtw89_rx_llc_ok, proto, fc, len, llc_off, to_me ? 1 : 0, group ? 1 : 0);
 
-        const u8 *pay = p + llc_off + 8;
+        const uint8_t *pay = p + llc_off + 8;
         unsigned int paylen = len - llc_off - 8;
         if (proto == 0x0806) {
             rtw89_rx_arp++;
@@ -809,9 +809,9 @@ static void mlme_rx_data(const u8 *p, unsigned int len)
                       pay[13], pay[14], pay[15], pay[16], pay[17], pay[18], pay[19], pay[9],
                       (pay[2] << 8) | pay[3]);
             if (pay[9] == 17 && paylen >= ihl + 8) {
-                const u8 *u = pay + ihl;
-                u16 sport = (u16)((u[0] << 8) | u[1]);
-                u16 dport = (u16)((u[2] << 8) | u[3]);
+                const uint8_t *u = pay + ihl;
+                uint16_t sport = (uint16_t)((u[0] << 8) | u[1]);
+                uint16_t dport = (uint16_t)((u[2] << 8) | u[3]);
 
                 KLOG_INFO("[mlme] UDP: %u -> %u len=%u\n", sport, dport,
                           (u[4] << 8) | u[5]);
@@ -835,13 +835,13 @@ static void mlme_rx_data(const u8 *p, unsigned int len)
     if (proto != 0x888e)
         return;
 
-    const u8 *e = p + llc_off + 8;
+    const uint8_t *e = p + llc_off + 8;
     unsigned int elen = len - llc_off - 8;
-    u8 etype = e[1];
+    uint8_t etype = e[1];
 
     rtw89_eapol_rx++;
     if (rtw89_eapol_rx <= 8) {
-        u16 ki = elen >= 7 ? mlme_be16(e + 5) : 0;
+        uint16_t ki = elen >= 7 ? mlme_be16(e + 5) : 0;
         unsigned int pdu = elen >= 4 ? 4u + mlme_be16(e + 2) : 0;
         unsigned int kdl = elen >= 99 ? mlme_be16(e + 97) : 0;
         KLOG_INFO("[mlme] eapol#%u: fc=0x%04x len=%u off=%u etype=%u elen=%u pdu=%u kdlen=%u key_info=0x%04x a1=%02x:%02x:%02x:%02x:%02x:%02x a2=%02x:%02x:%02x:%02x:%02x:%02x\n",
@@ -854,7 +854,7 @@ static void mlme_rx_data(const u8 *p, unsigned int len)
     if (!to_me)
         return;
 
-    u16 key_info = mlme_be16(e + 5);
+    uint16_t key_info = mlme_be16(e + 5);
     bool mic = (key_info & 0x0100) != 0;
     bool ack = (key_info & 0x0080) != 0;
     bool install = (key_info & 0x0040) != 0;
@@ -866,14 +866,14 @@ static void mlme_rx_data(const u8 *p, unsigned int len)
     }
 }
 
-void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
+void rtw89_mlme_rx_mgmt(const uint8_t *p, unsigned int len)
 {
     if (len < 24)
         return;
 
-    u16 fc = (u16)(p[0] | (p[1] << 8));
-    u8 type = (u8)((fc >> 2) & 3);
-    u8 subtype = (u8)((fc >> 4) & 0xf);
+    uint16_t fc = (uint16_t)(p[0] | (p[1] << 8));
+    uint8_t type = (uint8_t)((fc >> 2) & 3);
+    uint8_t subtype = (uint8_t)((fc >> 4) & 0xf);
 
     rtw89_rx_frames++;
     if (type == 0)
@@ -894,7 +894,7 @@ void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
     case 12: /* deauth */
     case 10: /* disassoc */
         if (len >= 26 && memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0) {
-            u16 reason = (u16)(p[24] | (p[25] << 8));
+            uint16_t reason = (uint16_t)(p[24] | (p[25] << 8));
             rtw89_deauth_rx++;
             if (rtw89_deauth_rx <= 4)
                 KLOG_WARN("[mlme] %s from %02x:%02x:%02x:%02x:%02x:%02x reason=%u\n",
@@ -904,9 +904,9 @@ void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
         break;
     case 11: /* auth */
         if (len >= 30 && memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0) {
-            u16 alg = (u16)(p[24] | (p[25] << 8));
-            u16 trans = (u16)(p[26] | (p[27] << 8));
-            u16 status = (u16)(p[28] | (p[29] << 8));
+            uint16_t alg = (uint16_t)(p[24] | (p[25] << 8));
+            uint16_t trans = (uint16_t)(p[26] | (p[27] << 8));
+            uint16_t status = (uint16_t)(p[28] | (p[29] << 8));
             if (alg == 0 && trans == 2) {
                 rtw89_auth_status = status;
                 rtw89_auth_rx++;
@@ -920,8 +920,8 @@ void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
         break;
     case 1: /* assoc response */
         if (len >= 30) {
-            u16 status = (u16)(p[26] | (p[27] << 8));
-            u16 aid = (u16)(p[28] | (p[29] << 8));
+            uint16_t status = (uint16_t)(p[26] | (p[27] << 8));
+            uint16_t aid = (uint16_t)(p[28] | (p[29] << 8));
             bool mine = memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0;
 
             rtw89_assoc_rx++;
@@ -945,17 +945,17 @@ void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len)
     }
 }
 
-static int mlme_send_auth(const u8 *bssid)
+static int mlme_send_auth(const uint8_t *bssid)
 {
-    u8 f[30];
-    u8 *p = f;
+    uint8_t f[30];
+    uint8_t *p = f;
 
     *p++ = 0xb0; *p++ = 0x00; *p++ = 0; *p++ = 0;
     memcpy(p, bssid, 6); p += 6;
     memcpy(p, g_mlme_dev->efuse.addr, 6); p += 6;
     memcpy(p, bssid, 6); p += 6;
-    *p++ = (u8)((g_seq << 4) & 0xff);
-    *p++ = (u8)((g_seq << 4) >> 8);
+    *p++ = (uint8_t)((g_seq << 4) & 0xff);
+    *p++ = (uint8_t)((g_seq << 4) >> 8);
     g_seq++;
 
     *p++ = 0; *p++ = 0; /* alg: open */
@@ -967,20 +967,20 @@ static int mlme_send_auth(const u8 *bssid)
 
 static int mlme_send_assoc(const struct mlme_ap *ap)
 {
-    u8 f[160];
-    u8 *p = f;
+    uint8_t f[160];
+    uint8_t *p = f;
 
     *p++ = 0x00; *p++ = 0x00; *p++ = 0; *p++ = 0;
     memcpy(p, ap->bssid, 6); p += 6;
     memcpy(p, g_mlme_dev->efuse.addr, 6); p += 6;
     memcpy(p, ap->bssid, 6); p += 6;
-    *p++ = (u8)((g_seq << 4) & 0xff);
-    *p++ = (u8)((g_seq << 4) >> 8);
+    *p++ = (uint8_t)((g_seq << 4) & 0xff);
+    *p++ = (uint8_t)((g_seq << 4) >> 8);
     g_seq++;
 
     /* capab: ESS | ShortPreamble | Privacy(if RSN) */
-    u16 capab = (u16)(0x0021 | (ap->rsn_len ? 0x0010 : 0));
-    *p++ = (u8)(capab & 0xff); *p++ = (u8)(capab >> 8);
+    uint16_t capab = (uint16_t)(0x0021 | (ap->rsn_len ? 0x0010 : 0));
+    *p++ = (uint8_t)(capab & 0xff); *p++ = (uint8_t)(capab >> 8);
     *p++ = 10; *p++ = 0; /* listen interval */
 
     *p++ = 0; *p++ = ap->ssid_len; /* SSID */
@@ -1001,17 +1001,17 @@ static int mlme_send_assoc(const struct mlme_ap *ap)
     return mlme_tx(f, (size_t)(p - f));
 }
 
-static int mlme_send_deauth(const u8 *bssid)
+static int mlme_send_deauth(const uint8_t *bssid)
 {
-    u8 f[26];
-    u8 *p = f;
+    uint8_t f[26];
+    uint8_t *p = f;
 
     *p++ = 0xc0; *p++ = 0x00; *p++ = 0; *p++ = 0;
     memcpy(p, bssid, 6); p += 6;
     memcpy(p, g_mlme_dev->efuse.addr, 6); p += 6;
     memcpy(p, bssid, 6); p += 6;
-    *p++ = (u8)((g_seq << 4) & 0xff);
-    *p++ = (u8)(((g_seq << 4) >> 8) & 0xff);
+    *p++ = (uint8_t)((g_seq << 4) & 0xff);
+    *p++ = (uint8_t)(((g_seq << 4) >> 8) & 0xff);
     g_seq++;
     *p++ = 3; *p++ = 0; /* reason 3: STA leaving */
     return mlme_tx(f, (size_t)(p - f));
@@ -1024,7 +1024,7 @@ static int mlme_send_deauth(const u8 *bssid)
 */
 static int mlme_try_auth_assoc(const struct mlme_ap *ap, int attempt)
 {
-    u32 rx0, mgmt0;
+    uint32_t rx0, mgmt0;
     int ret;
 
     rtw89_auth_ok = 0;
@@ -1113,7 +1113,7 @@ static int mlme_vif_add(const struct mlme_ap *ap)
     g_rtwvif = rtwvif;
 
     ret = rtw89_mac_add_vif(rtwdev, rtwvif);
-    rtw89_vif_rc = (u32)ret;
+    rtw89_vif_rc = (uint32_t)ret;
     rtw89_vif_port_cfg = rtw89_read32(rtwdev, rtw89_mac_reg_by_idx(R_AX_PORT_CFG_P0, 0));
     rtw89_vif_cam_ctrl = rtw89_read32(rtwdev, rtw89_mac_reg_by_idx(R_AX_ADDR_CAM_CTRL, 0));
     rtw89_vif_mac_id = rtwvif->mac_id;
@@ -1132,7 +1132,7 @@ static int mlme_vif_add(const struct mlme_ap *ap)
 }
 
 /* 关联完成后：port 切 INFRA + AID，重发 join/cam，让固件激活该 mac_id。 */
-static int mlme_vif_assoc(u16 aid)
+static int mlme_vif_assoc(uint16_t aid)
 {
     struct rtw89_dev *rtwdev = g_mlme_dev;
     int ret, rc = 0;
@@ -1172,7 +1172,7 @@ static int mlme_vif_assoc(u16 aid)
 
     rtw89_vif_port_cfg = rtw89_read32(rtwdev, rtw89_mac_reg_by_idx(R_AX_PORT_CFG_P0, 0));
     rtw89_vif_cam_ctrl = rtw89_read32(rtwdev, rtw89_mac_reg_by_idx(R_AX_ADDR_CAM_CTRL, 0));
-    rtw89_vif_assoc_rc = (u32)rc;
+    rtw89_vif_assoc_rc = (uint32_t)rc;
     return rc;
 }
 
@@ -1229,11 +1229,11 @@ int rtw89_mlme_connect(void)
        放到 vif_add 之后，而不是之前。
     */
     if (!g_wpa.pmk_ready) {
-        u64 t0 = (u64)ktime_get_ns();
+        uint64_t t0 = (uint64_t)ktime_get_ns();
         rtw89_wpa_derive_pmk(rtw89_wpa_ssid, rtw89_wpa_psk, g_wpa.pmk);
         g_wpa.pmk_ready = true;
         KLOG_INFO("[mlme] PMK derived in %llu us\n",
-                  (unsigned long long)(((u64)ktime_get_ns() - t0) / 1000));
+                  (unsigned long long)(((uint64_t)ktime_get_ns() - t0) / 1000));
     }
 
     /* auth/assoc 都可能偶发丢帧；失败时 deauth 清 AP 侧旧状态再重试 */
@@ -1257,7 +1257,7 @@ int rtw89_mlme_connect(void)
 
     KLOG_INFO("[mlme] associated: ssid=%s aid=%u\n", ap->ssid, rtw89_assoc_aid);
 
-    int aret = mlme_vif_assoc((u16)rtw89_assoc_aid);
+    int aret = mlme_vif_assoc((uint16_t)rtw89_assoc_aid);
     if (aret)
         KLOG_ERROR("[mlme] vif assoc update failed: %d\n", aret);
 
@@ -1280,7 +1280,7 @@ int rtw89_mlme_connect(void)
 
 /* ── 给 net/lwip_port/netif_wifi.c 的数据面接口 ───────────────── */
 
-int rtw89_mlme_get_mac(u8 mac[6])
+int rtw89_mlme_get_mac(uint8_t mac[6])
 {
     if (!g_mlme_dev)
         return -1;
@@ -1293,9 +1293,9 @@ int rtw89_mlme_linked(void)
     return (g_wpa.state == 4 && g_wpa.ptk_installed && g_vif && g_rtwvif) ? 1 : 0;
 }
 
-int rtw89_mlme_send_eth(const u8 *eth, size_t len)
+int rtw89_mlme_send_eth(const uint8_t *eth, size_t len)
 {
-    u8 payload[8 + 1514];
+    uint8_t payload[8 + 1514];
     size_t plen;
 
     if (!rtw89_mlme_linked())

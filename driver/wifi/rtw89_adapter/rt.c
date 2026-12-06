@@ -68,68 +68,68 @@ void rtw89_adapter_set_mmio(uintptr_t va)
     g_rtw89_mmio_base = va;
 }
 
-u32 readl(const volatile void *addr)
+uint32_t readl(const volatile void *addr)
 {
     return read32(addr);
 }
 
-void writel(u32 val, volatile void *addr)
+void writel(uint32_t val, volatile void *addr)
 {
     write32(val, addr);
 }
 
-u8 readb(const volatile void *addr)
+uint8_t readb(const volatile void *addr)
 {
     return read8(addr);
 }
 
-void writeb(u8 val, volatile void *addr)
+void writeb(uint8_t val, volatile void *addr)
 {
     write8(val, addr);
 }
 
-u16 readw(const volatile void *addr)
+uint16_t readw(const volatile void *addr)
 {
     return read16(addr);
 }
 
-void writew(u16 val, volatile void *addr)
+void writew(uint16_t val, volatile void *addr)
 {
     write16(val, addr);
 }
 
 /* ── 给 smoke test 用的最小 hci_ops ───────────────────────────── */
-static u32 smoke_read32(struct rtw89_dev *rtwdev, u32 addr)
+static uint32_t smoke_read32(struct rtw89_dev *rtwdev, uint32_t addr)
 {
     (void)rtwdev;
     return read32((const volatile void *)(g_rtw89_mmio_base + addr));
 }
 
-static void smoke_write32(struct rtw89_dev *rtwdev, u32 addr, u32 data)
+static void smoke_write32(struct rtw89_dev *rtwdev, uint32_t addr, uint32_t data)
 {
     (void)rtwdev;
     write32(data, (volatile void *)(g_rtw89_mmio_base + addr));
 }
 
-static u8 smoke_read8(struct rtw89_dev *rtwdev, u32 addr)
+static uint8_t smoke_read8(struct rtw89_dev *rtwdev, uint32_t addr)
 {
     (void)rtwdev;
     return read8((const volatile void *)(g_rtw89_mmio_base + addr));
 }
 
-static void smoke_write8(struct rtw89_dev *rtwdev, u32 addr, u8 data)
+static void smoke_write8(struct rtw89_dev *rtwdev, uint32_t addr, uint8_t data)
 {
     (void)rtwdev;
     write8(data, (volatile void *)(g_rtw89_mmio_base + addr));
 }
 
-static u16 smoke_read16(struct rtw89_dev *rtwdev, u32 addr)
+static uint16_t smoke_read16(struct rtw89_dev *rtwdev, uint32_t addr)
 {
     (void)rtwdev;
     return read16((const volatile void *)(g_rtw89_mmio_base + addr));
 }
 
-static void smoke_write16(struct rtw89_dev *rtwdev, u32 addr, u16 data)
+static void smoke_write16(struct rtw89_dev *rtwdev, uint32_t addr, uint16_t data)
 {
     (void)rtwdev;
     write16(data, (volatile void *)(g_rtw89_mmio_base + addr));
@@ -148,8 +148,8 @@ static const struct rtw89_hci_ops rtw89_smoke_hci_ops = {
    在真机上跑一次：读 8852B 的 SYS_ISO_CTRL / SYS_CFG1，
    验证 struct rtw89_dev + hci.ops + rtw89_read32 这条路径。
 */
-u32 rtw89_smoke_iso;
-u32 rtw89_smoke_cfg1;
+uint32_t rtw89_smoke_iso;
+uint32_t rtw89_smoke_cfg1;
 bool rtw89_smoke_ok;
 
 void rtw89_adapter_smoke_test(uintptr_t mmio_va)
@@ -159,8 +159,8 @@ void rtw89_adapter_smoke_test(uintptr_t mmio_va)
     rtw89_adapter_set_mmio(mmio_va);
     rtwdev.hci.ops = &rtw89_smoke_hci_ops;
 
-    u32 iso = rtw89_read32(&rtwdev, R_AX_SYS_ISO_CTRL);
-    u32 cfg1 = rtw89_read32(&rtwdev, R_AX_SYS_CFG1);
+    uint32_t iso = rtw89_read32(&rtwdev, R_AX_SYS_ISO_CTRL);
+    uint32_t cfg1 = rtw89_read32(&rtwdev, R_AX_SYS_CFG1);
 
     rtw89_smoke_iso = iso;
     rtw89_smoke_cfg1 = cfg1;

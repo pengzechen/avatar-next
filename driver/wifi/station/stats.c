@@ -7,7 +7,7 @@
 /*
    stats.c — WiFi station 计数器/链路快照
 
-   计数器由 MLME 各阶段直接递增（都是 u32，单写者/采样允许轻微跳动）；
+   计数器由 MLME 各阶段直接递增（都是 uint32_t，单写者/采样允许轻微跳动）；
    对外只通过 wifi_station_get_stats() 拷贝一份，避免跨文件 extern。
 */
 

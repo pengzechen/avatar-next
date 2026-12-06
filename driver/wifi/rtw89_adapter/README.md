@@ -72,6 +72,9 @@ rtw89_adapter/probe.c     # 只做 rtw89_pci_probe/core_start，不连接
 ## 4. 约束
 
 - 编译顺序/宏定义由 `driver/wifi/drivers.mk` 管；不要改 `../rtw89/`。
+- 本目录 `include/` 以外的 `.c/.h` 统一用 `uint8_t/uint16_t/uint32_t/
+  uint64_t` 和 `int8_t..int64_t`；`u8/u32/s64` 只允许出现在 `include/`
+  的 Linux shim 头里，作为上游代码的兼容类型。
 - 每个 shim 函数上写清楚语义差异（尤其是 `spin_lock_bh`、`GFP_ATOMIC`、
   `dma_alloc_coherent` 的 cache 属性）。
 - 任何"先返回 0"的桩必须在 `docs/wifi/RTL8852BE.md` 的风险清单里登记，

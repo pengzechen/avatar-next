@@ -83,7 +83,7 @@ int ieee80211_channel_to_frequency(int chan, int band)
 }
 
 /* RX 交给自研 MLME（M3） */
-void rtw89_mlme_rx_mgmt(const u8 *p, unsigned int len);
+void rtw89_mlme_rx_mgmt(const uint8_t *p, unsigned int len);
 
 void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
                        struct sk_buff *skb, struct napi_struct *napi)
