@@ -5,14 +5,16 @@
 */
 
 /*
-   linux_rt.c — rtw89 运行期需要的 Linux 内核服务（第一版）
+   linux_rt.c — rtw89 运行期需要的 Linux 内核服务
 
-   实现的是 FWDL 真正会走到的路径：
-     - PCI config 读写（走 M0 验证过的 0xf2000000 窗口）
-     - DMA 一致性内存（恒等映射区 0xED000000）+ map/unmap + cache 维护
-     - skb 分配/操作/队列
-     - request_firmware（同步版，从 /lib/firmware 读）
-     - ktime / random / napi / bh 这些边角
+   文件按子系统分组：time/random、内存、PCI config、PCI 生命周期、
+   PCI BAR/IRQ、DMA、skb、firmware、completion、NAPI/BH、workqueue、
+   debugfs。空实现集中标注了“为什么现在可以 no-op”和“什么时候必须补”。
+
+   空实现分三类（与 README 的边角符号审计表一致）：
+     1. 语义正确 no-op：没有 softirq/BH、没有 IRQ、没有 resource tree；
+     2. 最小实现：completion/vzalloc；
+     3. 语义不完整：wait_for_completion_timeout 用 WARN_ONCE 暴露。
 */
 
 #include "rtw89_os.h"
@@ -100,7 +102,13 @@ void ieee80211_free_hw(struct ieee80211_hw *hw)
     os_kfree(hw);
 }
 
-/* ── PCI config / BAR ─────────────────────────────────────────── */
+/* 真实现：rtw89 只用它拿零初始化内存。 */
+void *vzalloc(unsigned long size)
+{
+    return os_kzalloc((size_t)size);
+}
+
+/* ── PCI config space（真实实现） ─────────────────────────────── */
 int pci_read_config_dword(struct pci_dev *pdev, int where, uint32_t *val)
 {
     if (!pdev || !pdev->cfg_base)
@@ -136,22 +144,88 @@ int pci_write_config_dword(struct pci_dev *pdev, int where, uint32_t val)
     return 0;
 }
 
-int pci_enable_device(struct pci_dev *pdev) { (void)pdev; return 0; }
-void pci_disable_device(struct pci_dev *pdev) { (void)pdev; }
-void pci_set_master(struct pci_dev *pdev) { (void)pdev; }
-void pci_clear_master(struct pci_dev *pdev) { (void)pdev; }
-int pci_request_regions(struct pci_dev *pdev, const char *name) { (void)pdev; (void)name; return 0; }
-void pci_release_regions(struct pci_dev *pdev) { (void)pdev; }
+/*
+   ── PCI 生命周期 ─────────────────────────────────────────────
 
+   这一组在 Linux 里负责打开 MEM/IO decode、bus master、电源状态和
+   BAR 资源。当前全部 no-op，原因是板级驱动已经提前做过了：
+
+     rtl8852be_setup_mmio_bar() 先把 BAR2 改到 0xf2200000，然后把
+     PCI_COMMAND 置成 MEM_SPACE | BUS_MASTER；之后才进入
+     rtw89_pci_probe() -> rtw89_pci_claim_device()。
+
+   另外 Avatar 没有 iomem resource tree，也没有 remove/suspend，所以
+   request_regions/release_regions 暂时没有对象可管理。
+
+   未来支持 remove/reprobe/PM 时，这里必须改成真正的
+   read-modify-write，并与 rtl8852be_setup_mmio_bar() 合并，避免两处
+   各自维护 enable 状态。
+*/
+int pci_enable_device(struct pci_dev *pdev)
+{
+    /* no-op：板级 rtl8852be_setup_mmio_bar() 已置 MEM_SPACE|BUS_MASTER。 */
+    (void)pdev;
+    return 0;
+}
+
+void pci_disable_device(struct pci_dev *pdev)
+{
+    /* no-op：当前没有 remove/suspend，不关板级已打开的解码。 */
+    (void)pdev;
+}
+
+void pci_set_master(struct pci_dev *pdev)
+{
+    /* no-op：BUS_MASTER 已由板级驱动置上。 */
+    (void)pdev;
+}
+
+void pci_clear_master(struct pci_dev *pdev)
+{
+    /* no-op：只在失败/remove 路径调用，硬件保持 enabled。 */
+    (void)pdev;
+}
+
+int pci_request_regions(struct pci_dev *pdev, const char *name)
+{
+    /* no-op：Avatar 没有 iomem resource tree；单设备不会冲突。 */
+    (void)pdev;
+    (void)name;
+    return 0;
+}
+
+void pci_release_regions(struct pci_dev *pdev)
+{
+    /* no-op：和 pci_request_regions() 配对，当前没有资源要释放。 */
+    (void)pdev;
+}
+
+/*
+   ── PCI BAR 映射 / IRQ 资源 ───────────────────────────────────
+
+   pci_iomap() 不现场映射：板级驱动已经把 BAR2 设到 0xf2200000，并把
+   虚拟地址存进 pdev->bar[2]，这里直接返回。pci_resource_len() 在
+   rtw89_os.h 里返回 0，所以 maxlen 没有意义。
+
+   IRQ 资源整组是占位：当前没有 MSI/MSI-X，也没有 devm_request_irq
+   的真正注册；RX 由 net-poll 手动轮询。pci_alloc_irq_vectors() 返回 1
+   只是让上游以为“有一个 vector”，不要把它当成中断已经可用。
+*/
 void *pci_iomap(struct pci_dev *pdev, int bar, unsigned long maxlen)
 {
     (void)maxlen;
+
     if (!pdev || bar < 0 || bar >= 6)
         return NULL;
     return (void *)pdev->bar[bar];
 }
 
-void pci_iounmap(struct pci_dev *pdev, void *addr) { (void)pdev; (void)addr; }
+void pci_iounmap(struct pci_dev *pdev, void *addr)
+{
+    /* no-op：BAR 是板级预映射的恒等区，不能在这里 unmap。 */
+    (void)pdev;
+    (void)addr;
+}
 
 int pcie_capability_read_word(struct pci_dev *pdev, int pos, uint16_t *val)
 {
@@ -169,8 +243,7 @@ int pci_find_ext_capability(struct pci_dev *pdev, int cap)
     return 0;
 }
 
-int pci_alloc_irq_vectors(struct pci_dev *pdev, unsigned int min_vecs, unsigned int max_vecs,
-                          unsigned int flags)
+int pci_alloc_irq_vectors(struct pci_dev *pdev, unsigned int min_vecs, unsigned int max_vecs, unsigned int flags)
 {
     (void)pdev;
     (void)min_vecs;
@@ -179,29 +252,65 @@ int pci_alloc_irq_vectors(struct pci_dev *pdev, unsigned int min_vecs, unsigned 
     return 1;
 }
 
-void pci_free_irq_vectors(struct pci_dev *pdev) { (void)pdev; }
-int pci_irq_vector(struct pci_dev *pdev, unsigned int nr) { (void)pdev; (void)nr; return 0; }
+void pci_free_irq_vectors(struct pci_dev *pdev)
+{
+    /* no-op：IRQ 没有真正申请，见 pci_alloc_irq_vectors()。 */
+    (void)pdev;
+}
+
+int pci_irq_vector(struct pci_dev *pdev, unsigned int nr)
+{
+    (void)pdev;
+    (void)nr;
+    return 0;
+}
 
 int devm_request_threaded_irq(struct device *dev, unsigned int irq, void *handler, void *thread_fn,
                               unsigned long irqflags, const char *devname, void *dev_id)
 {
-    (void)dev; (void)irq; (void)handler; (void)thread_fn;
-    (void)irqflags; (void)devname; (void)dev_id;
+    /* no-op：没有注册 handler；返回 0 让上游 probe 继续（IRQ 未接）。 */
+    (void)dev;
+    (void)irq;
+    (void)handler;
+    (void)thread_fn;
+    (void)irqflags;
+    (void)devname;
+    (void)dev_id;
     return 0;
 }
 
 void devm_free_irq(struct device *dev, unsigned int irq, void *dev_id)
 {
-    (void)dev; (void)irq; (void)dev_id;
+    /* no-op：没有真正申请过 IRQ。 */
+    (void)dev;
+    (void)irq;
+    (void)dev_id;
 }
 
-int dma_set_mask(struct device *dev, uint64_t mask) { (void)dev; (void)mask; return 0; }
-int dma_set_coherent_mask(struct device *dev, uint64_t mask) { (void)dev; (void)mask; return 0; }
+/*
+   ── DMA mask ──────────────────────────────────────────────────
+
+   DMA 缓冲固定在 0xED000000 的 32-bit 恒等区，不需要 IOMMU/掩码协商；
+   两个 set_mask 只是让上游的 setup_mapping 流程继续。
+*/
+int dma_set_mask(struct device *dev, uint64_t mask)
+{
+    (void)dev;
+    (void)mask;
+    return 0;
+}
+
+int dma_set_coherent_mask(struct device *dev, uint64_t mask)
+{
+    (void)dev;
+    (void)mask;
+    return 0;
+}
 
 /* ── DMA ──────────────────────────────────────────────────────── */
-#define RTW_DMA_PA 0xED000000UL
-#define RTW_DMA_SZ 0x00800000UL
-#define RTW_DMA_ALIGN 64
+#define RTW_DMA_PA       0xED000000UL
+#define RTW_DMA_SZ       0x00800000UL
+#define RTW_DMA_ALIGN    64
 #define RTW_DMA_FREE_MAX 4096
 
 /*
@@ -231,8 +340,7 @@ static void dma_free_add(uint32_t off, uint32_t size)
 
     if (i > 0 && g_dma_free[i - 1].off + g_dma_free[i - 1].size == off) {
         g_dma_free[i - 1].size += size;
-        if (i < g_dma_free_n &&
-            g_dma_free[i - 1].off + g_dma_free[i - 1].size == g_dma_free[i].off) {
+        if (i < g_dma_free_n && g_dma_free[i - 1].off + g_dma_free[i - 1].size == g_dma_free[i].off) {
             g_dma_free[i - 1].size += g_dma_free[i].size;
             for (int j = i; j < g_dma_free_n - 1; j++)
                 g_dma_free[j] = g_dma_free[j + 1];
@@ -286,8 +394,8 @@ void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *handle, gf
     }
     if (!found) {
         if (g_dma_off + size > RTW_DMA_SZ) {
-            KLOG_WARN_ONCE("[rtw89] dma exhausted: req=%u used=%u free_blocks=%d\n",
-                           (unsigned)size, g_dma_off, g_dma_free_n);
+            KLOG_WARN_ONCE("[rtw89] dma exhausted: req=%u used=%u free_blocks=%d\n", (unsigned)size, g_dma_off,
+                           g_dma_free_n);
             spin_unlock_irqrestore(&g_dma_lock, flags);
             return NULL;
         }
@@ -355,7 +463,13 @@ void dma_sync_single_for_device(struct device *dev, dma_addr_t addr, size_t size
     clean_dcache_range(phys_to_virt(addr), size);
 }
 
-int dma_mapping_error(struct device *dev, dma_addr_t addr) { (void)dev; (void)addr; return 0; }
+/* 恒等映射不会失败；保留符号供上游检查。 */
+int dma_mapping_error(struct device *dev, dma_addr_t addr)
+{
+    (void)dev;
+    (void)addr;
+    return 0;
+}
 
 /* ── skb ──────────────────────────────────────────────────────── */
 /*
@@ -438,8 +552,15 @@ void skb_put_data(struct sk_buff *skb, const void *data, unsigned int len)
     memcpy(p, data, len);
 }
 
-unsigned int skb_headroom(const struct sk_buff *skb) { return (unsigned int)(skb->data - skb->head); }
-unsigned int skb_tailroom(const struct sk_buff *skb) { return (unsigned int)(skb->end - skb->tail); }
+unsigned int skb_headroom(const struct sk_buff *skb)
+{
+    return (unsigned int)(skb->data - skb->head);
+}
+
+unsigned int skb_tailroom(const struct sk_buff *skb)
+{
+    return (unsigned int)(skb->end - skb->tail);
+}
 
 struct sk_buff *skb_copy(const struct sk_buff *skb, gfp_t gfp)
 {
@@ -510,9 +631,8 @@ static uint64_t rt_fw_size(const char *name)
     return size;
 }
 
-int request_firmware_nowait(struct module *module, bool uevent, const char *name, struct device *dev,
-                            gfp_t gfp, void *context,
-                            void (*cont)(const struct firmware *fw, void *context))
+int request_firmware_nowait(struct module *module, bool uevent, const char *name, struct device *dev, gfp_t gfp,
+                            void *context, void (*cont)(const struct firmware *fw, void *context))
 {
     (void)module;
     (void)uevent;
@@ -546,8 +666,8 @@ int request_firmware_nowait(struct module *module, bool uevent, const char *name
     return 0;
 }
 
-int request_partial_firmware_into_buf(const struct firmware **fw, const char *name, struct device *dev,
-                                      void *buf, size_t size, size_t offset)
+int request_partial_firmware_into_buf(const struct firmware **fw, const char *name, struct device *dev, void *buf,
+                                      size_t size, size_t offset)
 {
     (void)dev;
 
@@ -574,26 +694,26 @@ void release_firmware(const struct firmware *fw)
 }
 
 /*
-   ── 上游代码要求的边角符号 ─────────────────────────────────────
+   ── 空实现总则 ─────────────────────────────────────────────────
 
-   这些函数不是“随便加的”：每个都被编译进来的上游 .o 引用，删掉会在
-   链接阶段报 undefined reference。按语义分三类：
-
-   1) Avatar 没有对应机制，no-op 就是正确语义（热路径，不打日志）：
-      local_bh_disable/enable（无 softirq/BH）
-      napi_complete_done（RX 由 net-poll 手动轮询）
-   2) 只在上游 deinit/debug 路径用，no-op 足够（DEBUG_ONCE）：
-      napi_synchronize / synchronize_irq（没有 IRQ）
-      init_dummy_netdev / seq_printf / seq_puts（dummy netdev/debugfs）
-      cancel_delayed_work（delayed work 本身没实现，见 rtw89_os.h）
-   3) 语义不完整，必须能看见（WARN_ONCE）：
-      wait_for_completion_timeout（当前立即返回成功，并没有等 completion）
-      dev_coredumpv（没有 coredump 后端，数据被丢弃）
+   这些符号都被编译进来的上游 .o 引用；删掉会 undefined reference。
+   这里按“为什么可以空”分组，详细引用者/风险见 README 的
+   “边角符号审计”。热路径（BH/NAPI）不打印；deinit/debug 用
+   DEBUG_ONCE；语义不完整用 WARN_ONCE。
 */
-void local_bh_disable(void) { /* no softirq/BH in Avatar */ }
-void local_bh_enable(void) { /* no softirq/BH in Avatar */ }
 
-/* NAPI 由 wifi_data_path_poll() 手动驱动，complete 即返回 1。 */
+/* ── BH：Avatar 没有 softirq/BH，配对调用即可 ───────────────── */
+void local_bh_disable(void)
+{
+    /* Avatar 没有 softirq/BH；配对调用仅占位。 */
+}
+
+void local_bh_enable(void)
+{
+    /* Avatar 没有 softirq/BH；配对调用仅占位。 */
+}
+
+/* ── NAPI：RX 由 wifi_data_path_poll() 手动驱动 ─────────────── */
 int napi_complete_done(struct napi_struct *n, int work)
 {
     (void)n;
@@ -613,7 +733,7 @@ void synchronize_irq(unsigned int irq)
     KLOG_DEBUG_ONCE("[rtw89] stub: synchronize_irq (no IRQ)\n");
 }
 
-/* 最小 completion：单一 waiter，done 是 0/1。 */
+/* ── completion：最小实现 ───────────────────────────────────── */
 void complete_all(struct completion *x)
 {
     if (x)
@@ -621,9 +741,8 @@ void complete_all(struct completion *x)
 }
 
 /*
-   上游 H2C 等待用它判断 completion；当前没有实现“等待”，直接返回
-   非 0 让调用方继续。若这行在正常启动时打印，说明有路径依赖它，
-   需要改成真正的 completion 等待（或改成轮询 H2C ACK）。
+   语义不完整：没有等待，直接返回非 0。若正常启动打印这行，说明
+   H2C/固件路径真的依赖 completion，需要改成真正的等待/ACK 轮询。
 */
 unsigned long wait_for_completion_timeout(struct completion *x, unsigned long timeout)
 {
@@ -633,9 +752,10 @@ unsigned long wait_for_completion_timeout(struct completion *x, unsigned long ti
     return 1;
 }
 
+/* ── workqueue：delayed work 本身没有实现 ───────────────────── */
 /*
-   delayed work 没有实现（rtw89_os.h 的 schedule_delayed_work 返回 0），
-   所以“没有 pending work 可取消”是当前语义；返回 false 表示没取消。
+   rtw89_os.h 的 schedule_delayed_work() 返回 0，从没有 pending work；
+   所以返回 false（没取消到任何东西）是当前真实语义。
 */
 bool cancel_delayed_work(struct delayed_work *dwork)
 {
@@ -644,12 +764,7 @@ bool cancel_delayed_work(struct delayed_work *dwork)
     return false;
 }
 
-/* 真正的分配，不是桩。 */
-void *vzalloc(unsigned long size)
-{
-    return os_kzalloc((size_t)size);
-}
-
+/* ── debugfs / dummy netdev / coredump ──────────────────────── */
 int init_dummy_netdev(struct net_device *dev)
 {
     (void)dev;
@@ -666,7 +781,6 @@ void dev_coredumpv(void *dev, void *skb, unsigned long len, unsigned int gfp)
     KLOG_WARN_ONCE("[rtw89] stub: dev_coredumpv dropped (no coredump backend)\n");
 }
 
-/* debugfs/coex 调试输出；没有 debugfs 后端。 */
 int seq_printf(struct seq_file *m, const char *fmt, ...)
 {
     (void)m;
