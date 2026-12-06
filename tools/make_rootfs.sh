@@ -462,6 +462,23 @@ echo "  [/etc/resolv.conf → DNS ${DNS_SERVER:-192.168.7.3}]"
 printf 'root:x:0:\nnogroup:x:65534:\n' >"$ROOTFS_STAGE/etc/group"
 echo "  [/etc/passwd + group created]"
 
+# /etc/wifi.conf：rtw89 station 的回退配置；优先读 FAT p1 的
+# /boot/wifi.conf（插到 Windows 上可直接编辑）。
+# 构建时可传 WIFI_SSID/WIFI_PSK，留空则只生成模板，到板子上编辑。
+{
+    echo '# Avatar OS WiFi station config (read at boot by driver/wifi/station)'
+    echo '# Prefer /boot/wifi.conf (FAT p1, editable from Windows).'
+    echo '# ssid: 1..32 bytes; psk: 8..63 byte WPA2 passphrase.'
+    printf 'ssid=%s\n' "${WIFI_SSID:-}"
+    printf 'psk=%s\n' "${WIFI_PSK:-}"
+} >"$ROOTFS_STAGE/etc/wifi.conf"
+chmod 600 "$ROOTFS_STAGE/etc/wifi.conf"
+if [ -n "${WIFI_SSID:-}" ] && [ -n "${WIFI_PSK:-}" ]; then
+    echo "  [/etc/wifi.conf ← WIFI_SSID=${WIFI_SSID}]"
+else
+    echo "  [/etc/wifi.conf ← empty template; set WIFI_SSID/WIFI_PSK or edit on board]"
+fi
+
 # 用 staging 目录直接构建 ext4 镜像，无需挂载
 if [ "$ROOTFS_MBR" = "1" ]; then
     ROOTFS_BLOCK_SIZE="${ROOTFS_BLOCK_SIZE:-1024}" "$SCRIPT_DIR/make_mbr_image.sh" "$ROOTFS_STAGE" "$ROOTFS_IMG" "$ROOTFS_SIZE_MB" "$FAT_PART_MB"

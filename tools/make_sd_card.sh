@@ -121,6 +121,17 @@ BOOT_MP=$(mktemp -d /tmp/avatar-boot.XXXXXX)
 mount "$P1" "$BOOT_MP"
 cp "$BOOTSCR" "$BOOT_MP/boot.scr"
 cp "$KERNEL" "$BOOT_MP/kernel_aarch64.bin"
+
+# WiFi station 配置：放在 FAT p1，插到 Windows 上可直接编辑。
+# 驱动优先读 /boot/wifi.conf；这里生成模板，首次启动前填好即可。
+cat >"$BOOT_MP/wifi.conf" <<'EOF'
+# Avatar OS WiFi station config (read at boot by driver/wifi/station)
+# ssid: 1..32 bytes; psk: 8..63 byte WPA2 passphrase.
+# Windows Notepad can edit this file (CRLF/UTF-8 BOM are handled).
+ssid=
+psk=
+EOF
+
 sync
 umount "$BOOT_MP"
 rmdir "$BOOT_MP"

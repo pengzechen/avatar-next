@@ -287,24 +287,16 @@ int rtw89_mlme_connect(void)
     if (!rtwdev)
         return -1;
 
-    /* 优先 yeteng-AAA1（实验环境里信号最强的 AP），否则第一个 */
+    /* 只连配置里的 SSID；找不到就失败，不退而求其次连别的 AP。 */
     for (int i = 0; i < g_ap_count; i++) {
-        if (g_aps[i].ssid_len && strcmp((char *)g_aps[i].ssid, "yeteng-AAA1") == 0) {
+        if (g_aps[i].ssid_len && strcmp((char *)g_aps[i].ssid, rtw89_wpa_ssid) == 0) {
             ap = &g_aps[i];
             break;
         }
     }
     if (!ap) {
-        for (int i = 0; i < g_ap_count; i++) {
-            if (g_aps[i].ssid_len) {
-                ap = &g_aps[i];
-                break;
-            }
-        }
-    }
-    if (!ap) {
-        KLOG_ERROR("[mlme] no AP found\\n");
-        return -1;
+        KLOG_ERROR("[mlme] configured SSID '%s' not found (%d APs scanned)\n", rtw89_wpa_ssid, g_ap_count);
+        return -ENOENT;
     }
 
     KLOG_INFO("[mlme] connecting: ssid=%s bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u rsn=%u\n", ap->ssid, ap->bssid[0],

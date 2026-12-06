@@ -13,8 +13,8 @@
 
 #include "station_internal.h"
 
-const char rtw89_wpa_ssid[] = "yeteng-AAA1";
-const char rtw89_wpa_psk[] = "1234567890";
+char rtw89_wpa_ssid[33];
+char rtw89_wpa_psk[64];
 
 /* controller/scan state */
 struct rtw89_dev *g_mlme_dev;
@@ -325,6 +325,12 @@ int wifi_station_start(void *hw)
 
     if (!rtwdev || !rtwdev->chip || !rtwdev->chip->ops)
         return -1;
+
+    int cfg_rc = wifi_station_config_load();
+    if (cfg_rc) {
+        KLOG_ERROR("[wifi] station start aborted: config load failed (%d)\n", cfg_rc);
+        return cfg_rc;
+    }
 
     rtw89_mlme_init(rtwdev);
 

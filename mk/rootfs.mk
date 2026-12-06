@@ -49,6 +49,12 @@ ROOTFS_SIZE_STAMP := $(BUILD_DIR)/.rootfs-size-$(ARCH)$(if $(filter 1,$(ROOTFS_M
 #    先 rm -f $(ROOTFS_IMG) 或 make clean。
 DNS_SERVER       ?= 192.168.7.3
 
+# WiFi station 启动配置（写入 rootfs 的 /etc/wifi.conf）。
+# 留空则在镜像里生成空模板，到板子上编辑 /etc/wifi.conf（或 /boot/wifi.conf）。
+#   make ... WIFI_SSID='my-ap' WIFI_PSK='passphrase' rootfs
+WIFI_SSID        ?=
+WIFI_PSK         ?=
+
 # GCC_DEV=1：给 rootfs 加 Alpine musl GCC/binutils/make 开发环境（约 140 MiB）。
 # 默认不装，普通镜像保持精简。也可以手工先 `make ... gcc-dev`，再设
 # GCC_DEV_ROOTFS=build/gcc-dev-<arch> 跑 rootfs。
@@ -303,6 +309,8 @@ $(ROOTFS_IMG): $(ROOTFS_SIZE_STAMP) $(MAKEFILE_LIST) $(PLATFORM_CONFIG_DEPS) $(T
 	 GUEST_LINUX_DTB_SRC="$(GUEST_LINUX_DTB_SRC)" \
 	 GUEST_LINUX_BASE_DTB_SRC="$(GUEST_LINUX_BASE_DTB_SRC)" \
 	 GUEST_LINUX_MULTI_DTBS="$(GUEST_LINUX_MULTI_DTBS)" \
+	 WIFI_SSID="$(WIFI_SSID)" \
+	 WIFI_PSK="$(WIFI_PSK)" \
 	 $(TOOLS_DIR)/make_rootfs.sh "$@"
 
 rootfs: $(ROOTFS_IMG)

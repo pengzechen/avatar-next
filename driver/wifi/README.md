@@ -380,6 +380,27 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
 双网卡选择、TCP 吞吐、netlink 暴露 wl0。
 
 
+## WiFi station 配置（2026-12-07）
+
+上电连接哪个 AP 不再写死在代码里。`driver/wifi/station/config.c` 在
+`wifi_station_start()` 里读取：
+
+1. `/boot/wifi.conf`（FAT boot 分区 p1，插到 Windows 上直接编辑）
+2. `/etc/wifi.conf`（rootfs 回退，SSH 可改；`/boot` 缺字段时补齐）
+
+```ini
+# /boot/wifi.conf（SD 卡 p1 根目录，Windows 记事本可编辑）
+ssid=yeteng-AAA1
+psk=1234567890
+```
+
+- SSID 1..32 字节，PSK 8..63 字节（WPA2 passphrase）；`#` 开头是注释。
+- 只会连配置里的 SSID；扫描不到就直接报错，**不会**退而求其次连别的 AP。
+- 改完重启生效。Windows 记事本保存的 CRLF 和 UTF-8 BOM 解析器都能处理。
+- 构建 rootfs 时也可以传 `WIFI_SSID='...' WIFI_PSK='...'` 写进
+  `/etc/wifi.conf`（FAT 文件缺失时的回退）。
+- 固件里不再包含 SSID/PSK；`strings kernel.bin | grep yeteng` 应为 0。
+
 ## 架构审计
 
 当前分层的详细分析、目标结构和 “数据面边界 → 统计快照 → Station 分解 → 生命周期反转 → Bus/OS 分离 → 功能扩展”的迁移计划见

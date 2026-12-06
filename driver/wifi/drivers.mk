@@ -18,6 +18,7 @@ ifeq ($(WIFI),rtl8852be)
         DRIVER_SRCS_CFLAGS += driver/wifi/rtw8852be_info.c
         DRIVER_SRCS_CFLAGS += driver/wifi/probe.c
         DRIVER_SRCS_CFLAGS += driver/wifi/station/station.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/station/config.c
         DRIVER_SRCS_CFLAGS += driver/wifi/station/scan.c
         DRIVER_SRCS_CFLAGS += driver/wifi/station/join.c
         DRIVER_SRCS_CFLAGS += driver/wifi/station/eapol.c

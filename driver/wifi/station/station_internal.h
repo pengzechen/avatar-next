@@ -83,8 +83,10 @@ extern struct mlme_wpa g_wpa;
 extern uint8_t g_ap_rsn[MLME_RSN_MAX];
 extern uint8_t g_ap_rsn_len;
 
-extern const char rtw89_wpa_ssid[];
-extern const char rtw89_wpa_psk[];
+extern char rtw89_wpa_ssid[33];
+extern char rtw89_wpa_psk[64];
+
+int wifi_station_config_load(void);
 
 /* counters (stats.c) */
 extern uint32_t rtw89_rx_frames;
