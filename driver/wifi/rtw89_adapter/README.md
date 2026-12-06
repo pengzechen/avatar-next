@@ -72,6 +72,9 @@ rtw89_adapter/probe.c     # 只做 rtw89_pci_probe/core_start，不连接
 ## 4. 约束
 
 - 编译顺序/宏定义由 `driver/wifi/drivers.mk` 管；不要改 `../rtw89/`。
+- `include/rtw89_os.h` 的空实现按“调试/RCU/模块/workqueue/IRQ/devm/
+  completion”分组，每组上方注释说明为什么可以 no-op；统一用
+  `RTW89_NOOP()` 表示空动作，不要每个宏各写一遍 `do { } while (0)`。
 - 本目录 `include/` 以外的 `.c/.h` 统一用 `uint8_t/uint16_t/uint32_t/
   uint64_t` 和 `int8_t..int64_t`；`u8/u32/s64` 只允许出现在 `include/`
   的 Linux shim 头里，作为上游代码的兼容类型。
