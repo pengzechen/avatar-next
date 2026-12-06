@@ -216,7 +216,7 @@ port: smoke=1 iso=0x51dcfee1 cfg1=0x0c491d3d
 ```
 
 **M1c-3 已链接进内核**：16 个上游 `.c`（core/pci/mac/fw/phy/efuse/
-tables）与 `rtw89_adapter/linux_rt.c`、`stubs.c` 一起链进内核，289 个
+tables）与 `rtw89_adapter/linux_rt.c`、`mac80211_*.c` 一起链进内核，289 个
 `rtw89_*` 符号；镜像 782 KB → 1.36 MB，真机启动和 `/proc/wifi` 都正常。
 运行期已实现：PCI config/BAR2、DMA 恒等区 0xED000000、skb、固件读取、
 ktime/random/napi/bh。
@@ -546,7 +546,6 @@ driver/wifi/
 ├── rtw89_adapter/       # rtw89 的 Linux/OS 适配层
 │   ├── linux_rt.c       # PCI/DMA/skb/固件加载
 │   ├── rt.c             # MMIO/hci_ops
-│   ├── stubs.c          # mac80211/cfg80211 占位
 │   ├── probe.c          # rtw89_pci_probe/core_start/临时连接入口
 │   ├── mlme.c           # 当前 MLME/数据面（将拆到 station/）
 │   └── rtw8852be_info.c
@@ -556,6 +555,10 @@ driver/wifi/
 ├── security/            # 硬件无关的 802.11 安全原语
 │   ├── wpa.c            # WPA2-PSK / PBKDF2 / PRF / AES-KW
 │   └── wpa.h
+├── mac80211/            # 独立 mac80211/cfg80211 兼容层
+│   ├── mac80211_compat.c # cfg80211/生命周期占位 + 信道频率
+│   ├── mac80211_rx.c    # RX 交给自研 MLME
+│   └── mac80211_tx.c    # TX 完成释放 skb
 └── ...
 net/lwip_port/netif_wifi.c          # lwIP wl0（只做数据面适配）
 include/driver/wifi_data_path.h     # driver <-> net 数据面接口

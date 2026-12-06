@@ -5,22 +5,20 @@
 */
 
 /*
-   stubs.c — 上游 rtw89 需要、但 Avatar 不实现 mac80211/cfg80211 的符号
+   mac80211_compat.c — mac80211/cfg80211 的链接占位
 
-   这些不是“完整 mac80211”，只是让编译进来的 rtw89 对象链接通过、并让
-   当前 STA 路径继续工作的最小集合。返回 0/NULL 是占位值，不代表协议
-   判断；需要协议语义的地方必须补真实实现。
+   这些函数让编译进来的 rtw89 对象链接通过。它们不是完整的 mac80211：
+   返回 0/NULL 是占位值，不代表协议判断。真正的 RX/TX 在
+   mac80211_rx.c / mac80211_tx.c；信道频率是真实现。
 
    分组：
-     1. cfg80211：BSS 遍历/信道定义/速率
-     2. 802.11 帧类型判断（占位，风险最高）
+     1. cfg80211：BSS 遍历/信道定义/速率（占位）
+     2. 802.11 帧类型判断（ABI 占位，风险最高）
      3. hw 生命周期/队列（不跑 mac80211 生命周期）
-     4. TX 完成（真实现：释放 skb）
-     5. BA/聚合（不支持）
-     6. 信道频率（真实现）
-     7. RX 交给自研 MLME（真实现）
-     8. regd/SAR（未编译）
-     9. ieee80211_ops 占位
+     4. BA/聚合（不支持）
+     5. 信道频率（真实现）
+     6. regd/SAR（未编译）
+     7. ieee80211_ops 占位
 */
 
 #include "rtw89_os.h"
@@ -198,29 +196,7 @@ int ieee80211_probereq_get(void)
     return 0;
 }
 
-/* ── 4. TX 完成（真实现）──────────────────────────────────────── */
-/*
-   上游 TX 完成会调这里；必须释放 skb，否则 RX skb 泄漏修好之后 TX
-   又会泄漏。ieee80211_tx_info_clear_status 只是清 status，no-op。
-*/
-void ieee80211_tx_status_ni(struct ieee80211_hw *hw, struct sk_buff *skb)
-{
-    (void)hw;
-    kfree_skb(skb);
-}
-
-void ieee80211_tx_info_clear_status(struct ieee80211_tx_info *info)
-{
-    (void)info;
-}
-
-void ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb)
-{
-    (void)hw;
-    kfree_skb(skb);
-}
-
-/* ── 5. BA/聚合（不支持）──────────────────────────────────────── */
+/* ── 4. BA/聚合（不支持）──────────────────────────────────────── */
 int ieee80211_start_tx_ba_session(void)
 {
     return 0;
@@ -231,7 +207,7 @@ int ieee80211_stop_tx_ba_session(void)
     return 0;
 }
 
-/* ── 6. 信道频率（真实现）────────────────────────────────────── */
+/* ── 5. 信道频率（真实现）────────────────────────────────────── */
 int ieee80211_channel_to_frequency(int chan, int band)
 {
     if (band == NL80211_BAND_2GHZ) {
@@ -244,33 +220,7 @@ int ieee80211_channel_to_frequency(int chan, int band)
     return 0;
 }
 
-/* ── 7. RX 交给自研 MLME（真实现）────────────────────────────── */
-void rtw89_mlme_rx_mgmt(const uint8_t *p, unsigned int len);
-
-void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta, struct sk_buff *skb,
-                       struct napi_struct *napi)
-{
-    (void)hw;
-    (void)sta;
-    (void)napi;
-
-    if (!skb)
-        return;
-
-    if (skb->data && skb->len >= 24)
-        rtw89_mlme_rx_mgmt(skb->data, skb->len);
-
-    /*
-        mac80211 的 ieee80211_rx_napi() 会接管并释放 skb；我们只做同步
-       MLME 解析，必须自己归还。否则 RX 环每收一帧就漏一个 ~4 KB 的
-       DMA skb（beacon 每秒 ~10 个），几分钟后 TX alloc_skb() 就会
-       -ENOMEM，表现为 `tx eth ERR -12` / `ping: sendto: No buffer space
-       available`。
-    */
-    kfree_skb(skb);
-}
-
-/* ── 8. regd/SAR（未编译）─────────────────────────────────────── */
+/* ── 6. regd/SAR（未编译）─────────────────────────────────────── */
 int rtw89_query_sar(void)
 {
     return 0;
@@ -288,7 +238,7 @@ int rtw89_regd_notifier(void)
 
 const unsigned char rtw89_sar_capa[256] = { 0 };
 
-/* ── 9. ieee80211_ops 占位 ────────────────────────────────────── */
+/* ── 7. ieee80211_ops 占位 ────────────────────────────────────── */
 /*
    core.h 里 extern 的 ops 表。上游定义在 mac80211.c（我们没编），
    probe 只需要一个非 NULL 的 ops 拷贝；真正的 start/tx 回调不走这里。

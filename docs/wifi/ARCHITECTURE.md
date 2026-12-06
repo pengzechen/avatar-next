@@ -53,8 +53,8 @@ mac80211/cfg80211，也没有 Rust。
  PCI config/DMA/skb/固件加载                数据面回调
  rtw89_adapter/rt.c (170)                            |
  MMIO/hci_ops/smoke test                          |
- rtw89_adapter/stubs.c (122)                         |
- mac80211/cfg80211 占位                            |
+ mac80211/mac80211_*.c (327)                    |
+ cfg80211/生命周期占位 + RX/TX 真实现               |
           |                                       |
           |                         driver/wifi/station/stats.c (109)
           |                         计数器 + wifi_station_get_stats()
@@ -198,7 +198,7 @@ const char rtw89_wpa_psk[]  = "1234567890";
 - `linux_rt.c` 607 行：PCI config、IRQ、DMA 分配器、skb、固件加载、NAPI、
   seq_file 全在一个文件；
 - `rt.c` 还保留 M1c 的 `rtw89_adapter_smoke_test()`；
-- `stubs.c` 的 `ieee80211_is_beacon(void)` 等签名和上游原型不一致，靠
+- `mac80211_compat.c` 的 `ieee80211_is_beacon(void)` 等签名和上游原型不一致，靠
   “调用点没有原型/ABI 碰巧兼容”工作，改一个调用点就可能踩。
 
 ### 缺少硬件抽象接口
@@ -261,11 +261,14 @@ driver/wifi/
   security/                 # 硬件无关的 802.11 安全原语
     wpa.c                   # WPA2-PSK / PBKDF2 / PRF / AES-KW
     wpa.h
+  mac80211/                 # mac80211/cfg80211 兼容层（不是完整 mac80211）
+    mac80211_compat.c       # cfg80211/帧分类/生命周期占位 + 信道频率
+    mac80211_rx.c           # RX 交给自研 MLME
+    mac80211_tx.c           # TX 完成释放 skb
   rtw89_adapter/            # rtw89 OS/硬件适配层
     os/                     # kmalloc/time/skb/dma/pci/irq 兼容
       linux_compat.c
       hci.c
-      mac80211_stubs.c
     hw_ops.c                # wifi_hw_ops 的 rtw89 实现（VIF/CAM/H2C/tx）
     probe.c                 # rtw89_pci_probe/core_start，不连接
   rtl8852be/                # PCIe 设备/板级
@@ -503,7 +506,7 @@ eth: tx_ok=9 tx_err=0 (mem=0 nospc=0 other=0)
 - `rtw89_os.h` 拆 `types.h`/`skb.h`/`netdev.h`/`mac80211_types.h`；
 - `linux_rt.c` 拆 `os_mem.c`/`os_pci.c`/`os_dma.c`/`os_skb.c`/`os_fw.c`；
 - `rt.c` 的 smoke test 移到 `debug.c` 或删除；
-- `stubs.c` 按 mac80211/cfg80211/regd 拆，并修正原型。
+- `stubs.c` 已拆为 `mac80211_compat.c` / `mac80211_rx.c` / `mac80211_tx.c`；后续再修正帧分类原型。
 
 验收：无行为变化；`make clean` + 三架构编译（WiFi 仅 aarch64）。
 

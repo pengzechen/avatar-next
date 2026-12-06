@@ -19,7 +19,6 @@ rtw89_adapter/
 │   └── rtw89_os.h        # 内核类型/宏/skb/netdev 聚合
 ├── linux_rt.c            # PCI config、DMA、skb、固件加载、NAPI
 ├── rt.c                  # MMIO、hci_ops、smoke test
-├── stubs.c               # mac80211/cfg80211 占位
 ├── probe.c               # rtw89_pci_probe/core_start + 临时连接入口
 ├── rtw8852be_info.c      # chip info
 ├── mlme.c                # 当前 MLME/数据面；将拆到 station/
@@ -32,13 +31,18 @@ rtw89_adapter/
 ../security/
 ├── wpa.c                 # WPA2-PSK 密码学（硬件无关）
 └── wpa.h
+
+../mac80211/
+├── mac80211_compat.c     # cfg80211/帧分类/生命周期/队列占位 + 信道频率
+├── mac80211_rx.c         # RX 交给自研 MLME
+└── mac80211_tx.c         # TX 完成释放 skb
 ```
 
 目标（Station 分解之后）：
 
 ```
 driver/wifi/station/      # station.c/scan.c/join.c/eapol.c/data.c/stats.c
-rtw89_adapter/os/         # linux_compat.c/hci.c/mac80211_stubs.c
+rtw89_adapter/os/         # linux_compat.c/hci.c；mac80211/ 独立
 rtw89_adapter/hw_ops.c        # wifi_hw_ops 的 rtw89 实现
 rtw89_adapter/probe.c     # 只做 rtw89_pci_probe/core_start，不连接
 ```
@@ -172,8 +176,9 @@ kernel 从 782 KB 长到 1.36 MB；真机启动正常，`/proc/wifi` 的
 | firmware | `request_firmware_nowait` 同步读 `/lib/firmware`、partial-into-buf、release |
 | 边角 | ktime/random/napi/bh/completion/seq_file |
 
-`stubs.c` 里是 scan/tx/rx/MLME 路径的 mac80211/cfg80211 占位（FWDL 不走），
-以及没编进来的 regd/sar 占位。
+`mac80211_compat.c` 里是 cfg80211/帧分类/生命周期/队列占位和信道频率；
+`mac80211_rx.c` 只把 RX 交给自研 MLME 并释放 skb；`mac80211_tx.c` 只处理
+TX 完成释放。`stubs.c` 已删除，避免“真实现也叫 stub”的误导。
 
 **下一步**：实现一个最小 `ieee80211_alloc_hw`（真实分配 hw+priv），
 用 `rtw89_pci_probe` 走 `rtw89_core_init → chip_info_setup → pci_basic_cfg
