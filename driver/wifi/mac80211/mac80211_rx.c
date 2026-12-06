@@ -14,10 +14,9 @@
 
 #include "rtw89_os.h"
 #include "net/mac80211.h"
+#include "driver/wifi_station.h"
 
 /* ── RX 交给自研 MLME（真实现）───────────────────────────────── */
-void rtw89_mlme_rx_mgmt(const uint8_t *p, unsigned int len);
-
 void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta, struct sk_buff *skb,
                        struct napi_struct *napi)
 {
@@ -29,7 +28,7 @@ void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta, struc
         return;
 
     if (skb->data && skb->len >= 24)
-        rtw89_mlme_rx_mgmt(skb->data, skb->len);
+        wifi_station_rx_mgmt(skb->data, skb->len);
 
     /*
         mac80211 的 ieee80211_rx_napi() 会接管并释放 skb；我们只做同步

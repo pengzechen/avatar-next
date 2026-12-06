@@ -17,7 +17,11 @@ ifeq ($(WIFI),rtl8852be)
         DRIVER_SRCS_CFLAGS += driver/wifi/mac80211/mac80211_tx.c
         DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/rtw8852be_info.c
         DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/probe.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/mlme.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/station/station.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/station/scan.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/station/join.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/station/eapol.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/station/data.c
         DRIVER_SRCS_CFLAGS += driver/wifi/security/wpa.c
         DRIVER_SRCS_CFLAGS += driver/wifi/station/stats.c
 

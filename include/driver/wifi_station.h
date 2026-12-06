@@ -67,4 +67,13 @@ struct wifi_station_stats {
 
 void wifi_station_get_stats(struct wifi_station_stats *out);
 
+/*
+   启动 station：初始化 MLME、扫已知信道并连接。hw 是底层驱动句柄
+   （当前是 struct rtw89_dev *）；适配层只调用这个入口，不在这里做连接。
+*/
+int wifi_station_start(void *hw);
+
+/* 上游 mac80211 RX 回调的入口；解析后由 station 自己释放 skb。 */
+void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len);
+
 #endif /* DRIVER_WIFI_STATION_H */

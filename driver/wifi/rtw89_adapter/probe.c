@@ -58,78 +58,6 @@ uint8_t rtw89_adapter_cv;
 uint32_t rtw89_wpa_ok;
 uint8_t rtw89_adapter_efuse_valid;
 
-int rtw89_mlme_set_channel(uint8_t ch);
-int rtw89_mlme_connect(void);
-void rtw89_mlme_init(struct rtw89_dev *rtwdev);
-
-void rtw89_adapter_rx_probe(void)
-{
-    static const uint8_t chans[] = { 1, 6, 11, 36, 149 };
-    struct rtw89_pci *rtwpci = (struct rtw89_pci *)g_rtwdev->priv;
-
-    if (!g_rtwdev || !g_rtwdev->chip || !g_rtwdev->chip->ops)
-        return;
-
-    /*
-       默认 filter 带 B_AX_A_BCN_CHK_EN，未关联时会把 beacon 按 A1/BSSID
-       校验后丢掉。扫描/收 beacon 先清掉它，并打开 sniffer 模式。
-    */
-    {
-        uint32_t fltr = g_rtwdev->hal.rx_fltr & ~(B_AX_A_BCN_CHK_EN | B_AX_A_UC_CAM_MATCH | B_AX_A_BC_CAM_MATCH);
-        fltr |= B_AX_SNIFFER_MODE;
-        g_rtwdev->hal.rx_fltr = fltr;
-        rtw89_write32(g_rtwdev, R_AX_RX_FLTR_OPT, fltr);
-        KLOG_INFO("[rtw89] rx filter=0x%08x (bcn_chk off, sniffer on)\n", fltr);
-    }
-
-    /* 先看一眼 RX 环和 PCIe RXHCI 使能状态 */
-    if (rtwpci && rtwpci->rx_rings[0].bd_ring.addr.idx) {
-        uint32_t idx = rtw89_read32(g_rtwdev, rtwpci->rx_rings[0].bd_ring.addr.idx);
-        uint32_t cfg1 = rtw89_read32(g_rtwdev, R_AX_PCIE_INIT_CFG1);
-        KLOG_INFO("[rtw89] rx ring0 idx=0x%08x len=%u; cfg1=0x%08x rxhci=%u txhci=%u\n", idx,
-                  rtwpci->rx_rings[0].bd_ring.len, cfg1, !!(cfg1 & B_AX_RXHCI_EN), !!(cfg1 & B_AX_TXHCI_EN));
-    }
-
-    for (unsigned c = 0; c < sizeof(chans) / sizeof(chans[0]); c++) {
-        uint8_t ch = chans[c];
-        enum rtw89_band band = ch >= 36 ? RTW89_BAND_5G : RTW89_BAND_2G;
-        (void)band;
-        struct wifi_station_stats st;
-        wifi_station_get_stats(&st);
-        uint32_t before = st.rx_beacons;
-        rtw89_mlme_set_channel(ch);
-
-        for (int i = 0; i < 15; i++) {
-            if (g_rtwdev->hci.ops && g_rtwdev->hci.ops->napi_poll)
-                g_rtwdev->hci.ops->napi_poll(&g_rtwdev->napi, 64);
-            msleep(20);
-        }
-
-        wifi_station_get_stats(&st);
-        KLOG_INFO("[rtw89] ch%u: +%u beacons (total %u), frames=%u\n", ch, st.rx_beacons - before, st.rx_beacons,
-                  st.rx_frames);
-    }
-
-    struct wifi_station_stats st;
-    wifi_station_get_stats(&st);
-    KLOG_INFO("[rtw89] rx scan done: frames=%u beacons=%u\n", st.rx_frames, st.rx_beacons);
-
-    (void)rtw89_mlme_connect();
-
-    /* 诊断：扫描后 RXQ 的硬件索引有没有前进、描述符里是什么 */
-    if (rtwpci) {
-        struct rtw89_pci_rx_ring *rx = &rtwpci->rx_rings[RTW89_RXCH_RXQ];
-        uint32_t idx = rtw89_read32(g_rtwdev, rx->bd_ring.addr.idx);
-        KLOG_INFO("[rtw89] rxq idx after=0x%08x wp=%u rp=%u len=%u dma=0x%llx\n", idx, rx->bd_ring.wp, rx->bd_ring.rp,
-                  rx->bd_ring.len, (unsigned long long)rx->bd_ring.dma);
-        if (rx->bd_ring.head) {
-            uint8_t *bd = (uint8_t *)rx->bd_ring.head;
-            KLOG_INFO("[rtw89] bd0=%02x %02x %02x %02x %02x %02x %02x %02x\n", bd[0], bd[1], bd[2], bd[3], bd[4], bd[5],
-                      bd[6], bd[7]);
-        }
-    }
-}
-
 int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
 {
     if (g_probe_done)
@@ -199,8 +127,9 @@ int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
         char wmsg[160];
         rtw89_wpa_ok = wifi_wpa_selftest(wmsg, sizeof(wmsg)) ? 1U : 0U;
         KLOG_INFO("[rtw89] %s", wmsg);
-        rtw89_mlme_init(g_rtwdev);
-        rtw89_adapter_rx_probe();
+        int rc = wifi_station_start(g_rtwdev);
+        if (rc)
+            KLOG_WARN("[rtw89] wifi_station_start: %d\n", rc);
     }
 
     return 0;

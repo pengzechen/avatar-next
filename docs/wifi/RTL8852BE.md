@@ -546,12 +546,16 @@ driver/wifi/
 ├── rtw89_adapter/       # rtw89 的 Linux/OS 适配层
 │   ├── linux_rt.c       # PCI/DMA/skb/固件加载
 │   ├── rt.c             # MMIO/hci_ops
-│   ├── probe.c          # rtw89_pci_probe/core_start/临时连接入口
-│   ├── mlme.c           # 当前 MLME/数据面（将拆到 station/）
+│   ├── probe.c          # rtw89_pci_probe/core_start + wifi_station_start()
 │   └── rtw8852be_info.c
-├── station/             # 目标：STATION 控制面/数据面
+├── station/             # STATION 控制面/数据面
 │   ├── station_internal.h
-│   └── stats.c          # 已拆出的计数器 + wifi_station_get_stats()
+│   ├── station.c        # 生命周期/TX/RX 分发/数据面入口
+│   ├── scan.c           # BSS/beacon/信道
+│   ├── join.c           # auth/assoc/deauth/connect
+│   ├── eapol.c          # 4-way/PTK/GTK
+│   ├── data.c           # CCMP TX/RX 解包
+│   └── stats.c          # 计数器 + wifi_station_get_stats()
 ├── security/            # 硬件无关的 802.11 安全原语
 │   ├── wpa.c            # WPA2-PSK / PBKDF2 / PRF / AES-KW
 │   └── wpa.h
@@ -568,15 +572,16 @@ include/driver/wifi_station.h       # station 统计（后续 scan/connect）
 **边界原则**：
 - `rtw89/` 里的文件保持上游原样，**不改**；需要改的行为都放 `rtw89_adapter/`。
 - `rtw89_adapter/include/net/mac80211.h` 只提供真正用到的类型/函数；
-  `mac80211.c` 不编译，扫描/关联/WPA2 由 `rtw89_adapter/mlme.c` 实现。
+  `mac80211.c` 不编译，扫描/关联/WPA2 由 `station/` 实现。
 - `coex.c`/`ps.c`/`regd.c`/`sar.c`/`ser.c` 先做最小桩或裁剪。
 - `driver/wifi` 的数据面不 include lwIP；`net/lwip_port` 只通过
   `include/driver/wifi_data_path.h` 调 WiFi。
 
 **架构审计/重构路线**：当前 `probe -> scan -> connect -> lwIP` 是一条直线，
-`mlme.c` 同时承担协议/硬件/网络三层。分层问题、目标结构和 “数据面边界 → 统计快照 → Station 分解 → 生命周期反转 → Bus/OS 分离 → 功能扩展”的迁移计划见
-[`ARCHITECTURE.md`](ARCHITECTURE.md)。数据面边界和统计快照已完成；下一步是
-继续拆 `mlme.c`（scan/join/eapol/data）、把连接从 probe 生命周期里拿出来。
+原来的 `mlme.c` 已拆成 `station/station.c`、`scan.c`、`join.c`、`eapol.c`、
+`data.c`，连接从 probe 移到 `wifi_station_start()`。分层问题和目标结构见
+[`ARCHITECTURE.md`](ARCHITECTURE.md)。下一步是生命周期反转：netif 先 add，
+link up 后再 DHCP；以及 Bus/OS 适配层拆分。
 
 **移植顺序（每个阶段都要能单独编译/上板）**：
 1. 寄存器访问 + chip ID/efuse 读取（不下载固件）；

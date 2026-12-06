@@ -1,0 +1,361 @@
+/*
+   SPDX-License-Identifier: MIT
+
+   Copyright (c) 2026 Avatar OS project
+*/
+
+/*
+   station.c — WiFi station 的状态、TX 服务、RX 分发和对外数据面入口
+
+   scan/join/eapol/data 分在同目录的 scan.c/join.c/eapol.c/data.c；
+   这里保留跨阶段共享的 TX helper、poll、状态定义和公开接口。
+*/
+
+#include "station_internal.h"
+
+const char rtw89_wpa_ssid[] = "yeteng-AAA1";
+const char rtw89_wpa_psk[] = "1234567890";
+
+/* controller/scan state */
+struct rtw89_dev *g_mlme_dev;
+wifi_data_path_rx_cb_t g_link_rx_cb;
+void *g_link_rx_ctx;
+struct mlme_ap g_aps[MLME_MAX_AP];
+int g_ap_count;
+uint16_t g_seq;
+uint8_t g_ch;
+struct ieee80211_channel g_chan;
+struct cfg80211_chan_def g_chandef;
+
+/* vif/assoc state */
+struct ieee80211_vif *g_vif;
+struct rtw89_vif *g_rtwvif;
+
+/* WPA state */
+struct mlme_wpa g_wpa;
+uint8_t g_ap_rsn[MLME_RSN_MAX];
+uint8_t g_ap_rsn_len;
+
+uint16_t mlme_be16(const uint8_t *p)
+{
+    return (uint16_t)((p[0] << 8) | p[1]);
+}
+
+uint64_t mlme_be64(const uint8_t *p)
+{
+    uint64_t v = 0;
+
+    for (int i = 0; i < 8; i++)
+        v = (v << 8) | p[i];
+    return v;
+}
+
+void mlme_put_be16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+
+void mlme_put_be64(uint8_t *p, uint64_t v)
+{
+    for (int i = 0; i < 8; i++)
+        p[i] = (uint8_t)(v >> (56 - 8 * i));
+}
+
+void rtw89_mlme_init(struct rtw89_dev *rtwdev)
+{
+    g_mlme_dev = rtwdev;
+}
+
+int mlme_tx_ex_sec(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type, uint8_t qsel, bool sec)
+{
+    struct rtw89_dev *rtwdev = g_mlme_dev;
+
+    if (!rtwdev)
+        return -1;
+
+    struct sk_buff *skb = alloc_skb((unsigned int)len, 0);
+    if (!skb)
+        return -ENOMEM;
+    skb_put_data(skb, buf, (unsigned int)len);
+
+    struct rtw89_core_tx_request req = { 0 };
+    req.skb = skb;
+    req.tx_type = type;
+    req.desc_info.pkt_size = (uint16_t)len;
+    req.desc_info.seq = g_seq;
+    req.desc_info.is_bmc = false;
+    req.desc_info.wd_page = true;
+    req.desc_info.qsel = qsel;
+    req.desc_info.mac_id = g_rtwvif ? g_rtwvif->mac_id : 0;
+    req.desc_info.sec_en = sec;
+    req.desc_info.hdr_llc_len = (uint8_t)((((buf[0] | (buf[1] << 8)) >> 4) & 0x8) ? 13 : 12);
+    if (sec) {
+        req.desc_info.sec_keyid = g_wpa.ptk_keyidx;
+        req.desc_info.sec_type = RTW89_SEC_KEY_TYPE_CCMP128;
+        req.desc_info.sec_cam_idx = g_wpa.ptk_sec_cam_idx;
+    }
+    req.desc_info.ch_dma = rtw89_core_get_ch_dma(rtwdev, req.desc_info.qsel);
+    req.desc_info.port = g_rtwvif ? g_rtwvif->port : 0;
+    req.desc_info.hw_ssn_sel = RTW89_MGMT_HW_SSN_SEL;
+    req.desc_info.hw_seq_mode = RTW89_MGMT_HW_SEQ_MODE;
+    req.desc_info.en_wd_info = true;
+    req.desc_info.use_rate = true;
+    req.desc_info.dis_data_fb = true;
+    req.desc_info.data_rate = g_ch <= 14 ? RTW89_HW_RATE_CCK1 : RTW89_HW_RATE_OFDM6;
+
+    uint32_t cnt = rtw89_hci_check_and_reclaim_tx_resource(rtwdev, req.desc_info.ch_dma);
+    if (cnt == 0) {
+        kfree_skb(skb);
+        return -ENOSPC;
+    }
+
+    int ret = rtw89_hci_tx_write(rtwdev, &req);
+    if (ret) {
+        kfree_skb(skb);
+        return ret;
+    }
+    rtw89_hci_tx_kick_off(rtwdev, req.desc_info.ch_dma);
+    return 0;
+}
+
+int mlme_tx_ex(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type, uint8_t qsel)
+{
+    return mlme_tx_ex_sec(buf, len, type, qsel, false);
+}
+
+int mlme_tx(const uint8_t *buf, size_t len)
+{
+    return mlme_tx_ex(buf, len, RTW89_CORE_TX_TYPE_MGMT, RTW89_TX_QSEL_B0_MGMT);
+}
+
+void mlme_poll(int ms)
+{
+    struct rtw89_dev *rtwdev = g_mlme_dev;
+
+    if (!rtwdev)
+        return;
+    for (int i = 0; i < ms / 20; i++) {
+        if (rtwdev->hci.ops && rtwdev->hci.ops->napi_poll)
+            rtwdev->hci.ops->napi_poll(&rtwdev->napi, 64);
+        msleep(20);
+    }
+}
+
+void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len)
+{
+    if (len < 24)
+        return;
+
+    uint16_t fc = (uint16_t)(p[0] | (p[1] << 8));
+    uint8_t type = (uint8_t)((fc >> 2) & 3);
+    uint8_t subtype = (uint8_t)((fc >> 4) & 0xf);
+
+    rtw89_rx_frames++;
+    if (type == 0)
+        rtw89_mgmt_rx++;
+
+    if (type == 2) {
+        mlme_rx_data(p, len);
+        return;
+    }
+
+    switch (subtype) {
+    case 8: /* beacon */
+        mlme_note_ap(p, len, false);
+        break;
+    case 5: /* probe response */
+        mlme_note_ap(p, len, true);
+        break;
+    case 12: /* deauth */
+    case 10: /* disassoc */
+        if (len >= 26 && memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0) {
+            uint16_t reason = (uint16_t)(p[24] | (p[25] << 8));
+            rtw89_deauth_rx++;
+            if (rtw89_deauth_rx <= 4)
+                KLOG_WARN("[mlme] %s from %02x:%02x:%02x:%02x:%02x:%02x reason=%u\n",
+                          subtype == 12 ? "deauth" : "disassoc", p[10], p[11], p[12], p[13], p[14], p[15], reason);
+        }
+        break;
+    case 11: /* auth */
+        if (len >= 30 && memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0) {
+            uint16_t alg = (uint16_t)(p[24] | (p[25] << 8));
+            uint16_t trans = (uint16_t)(p[26] | (p[27] << 8));
+            uint16_t status = (uint16_t)(p[28] | (p[29] << 8));
+            if (alg == 0 && trans == 2) {
+                rtw89_auth_status = status;
+                rtw89_auth_rx++;
+                if (rtw89_auth_rx <= 10)
+                    KLOG_INFO("[mlme] auth rsp#%u: fc=0x%04x retry=%u status=%u\n", rtw89_auth_rx, fc, !!(fc & 0x0800),
+                              status);
+                if (status == 0)
+                    rtw89_auth_ok = 1;
+            }
+        }
+        break;
+    case 1: /* assoc response */
+        if (len >= 30) {
+            uint16_t status = (uint16_t)(p[26] | (p[27] << 8));
+            uint16_t aid = (uint16_t)(p[28] | (p[29] << 8));
+            bool mine = memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0;
+
+            rtw89_assoc_rx++;
+            if (rtw89_assoc_rx <= 10)
+                KLOG_INFO(
+                    "[mlme] assoc rsp#%u: fc=0x%04x retry=%u status=%u aid=%u mine=%u a1=%02x:%02x:%02x:%02x:%02x:%02x a2=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                    rtw89_assoc_rx, fc, !!(fc & 0x0800), status, aid & 0x3fff, mine ? 1 : 0, p[4], p[5], p[6], p[7],
+                    p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
+            if (!mine)
+                break;
+
+            rtw89_assoc_status = status;
+            if (status == 0) {
+                rtw89_assoc_ok = 1;
+                rtw89_assoc_aid = aid & 0x3fff;
+            }
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* ── 给 net/lwip_port/netif_wifi.c 的数据面接口 ───────────────── */
+
+int rtw89_mlme_get_mac(uint8_t mac[6])
+{
+    if (!g_mlme_dev)
+        return -1;
+    memcpy(mac, g_mlme_dev->efuse.addr, 6);
+    return 0;
+}
+
+int rtw89_mlme_linked(void)
+{
+    return (g_wpa.state == 4 && g_wpa.ptk_installed && g_vif && g_rtwvif) ? 1 : 0;
+}
+
+int rtw89_mlme_send_eth(const uint8_t *eth, size_t len)
+{
+    uint8_t payload[8 + 1514];
+    size_t plen;
+
+    if (!rtw89_mlme_linked())
+        return -1;
+    if (!eth || len < 14 || len > 1514)
+        return -1;
+
+    plen = len - 14;
+    payload[0] = 0xaa;
+    payload[1] = 0xaa;
+    payload[2] = 0x03;
+    payload[3] = 0;
+    payload[4] = 0;
+    payload[5] = 0;
+    payload[6] = eth[12]; /* ethertype */
+    payload[7] = eth[13];
+    memcpy(payload + 8, eth + 14, plen);
+
+    /* ToDS：addr3 = 以太网目的地址，addr1 = BSSID（见 mlme_tx_ccmp） */
+    int ret = mlme_tx_ccmp(eth, payload, 8 + plen);
+
+    if (ret) {
+        rtw89_tx_eth_err++;
+        if (ret == -ENOMEM)
+            rtw89_tx_eth_enomem++;
+        else if (ret == -ENOSPC)
+            rtw89_tx_eth_enospc++;
+        else
+            rtw89_tx_eth_eother++;
+        if (rtw89_tx_eth_err <= 32)
+            KLOG_WARN("[mlme] tx eth ERR %d type=0x%04x len=%u\n", ret, (eth[12] << 8) | eth[13], (unsigned)len);
+    } else {
+        rtw89_tx_eth_ok++;
+        if (rtw89_tx_eth_ok <= 8)
+            KLOG_INFO("[mlme] tx eth #%u type=0x%04x len=%u dst=%02x:%02x:%02x:%02x:%02x:%02x\n", rtw89_tx_eth_ok,
+                      (eth[12] << 8) | eth[13], (unsigned)len, eth[0], eth[1], eth[2], eth[3], eth[4], eth[5]);
+    }
+    return ret;
+}
+
+/* net-poll 每轮调用一次；不能睡，只把 RX 环里的帧处理掉 */
+void rtw89_mlme_poll_once(void)
+{
+    struct rtw89_dev *rtwdev = g_mlme_dev;
+
+    if (!rtwdev)
+        return;
+    if (rtwdev->hci.ops && rtwdev->hci.ops->napi_poll)
+        rtwdev->hci.ops->napi_poll(&rtwdev->napi, 64);
+}
+
+/* ── 数据面窄接口（给 net/lwip_port/netif_wifi.c；不暴露 lwIP） ── */
+
+int wifi_data_path_register_rx(wifi_data_path_rx_cb_t cb, void *ctx)
+{
+    g_link_rx_cb = cb;
+    g_link_rx_ctx = ctx;
+    return 0;
+}
+
+int wifi_data_path_get_mac(uint8_t mac[6])
+{
+    return rtw89_mlme_get_mac(mac);
+}
+
+int wifi_data_path_is_ready(void)
+{
+    return rtw89_mlme_linked();
+}
+
+int wifi_data_path_transmit(const uint8_t *frame, size_t len)
+{
+    return rtw89_mlme_send_eth(frame, len);
+}
+
+void wifi_data_path_poll(void)
+{
+    rtw89_mlme_poll_once();
+}
+
+int wifi_station_start(void *hw)
+{
+    static const uint8_t chans[] = { 1, 6, 11, 36, 149 };
+    struct rtw89_dev *rtwdev = hw;
+
+    if (!rtwdev || !rtwdev->chip || !rtwdev->chip->ops)
+        return -1;
+
+    rtw89_mlme_init(rtwdev);
+
+    /*
+       默认 filter 带 B_AX_A_BCN_CHK_EN，未关联时会把 beacon 按 A1/BSSID
+       校验后丢掉。扫描/收 beacon 先清掉它，并打开 sniffer 模式。
+    */
+    uint32_t fltr = rtwdev->hal.rx_fltr & ~(B_AX_A_BCN_CHK_EN | B_AX_A_UC_CAM_MATCH | B_AX_A_BC_CAM_MATCH);
+    fltr |= B_AX_SNIFFER_MODE;
+    rtwdev->hal.rx_fltr = fltr;
+    rtw89_write32(rtwdev, R_AX_RX_FLTR_OPT, fltr);
+
+    for (unsigned c = 0; c < sizeof(chans) / sizeof(chans[0]); c++) {
+        uint8_t ch = chans[c];
+        struct wifi_station_stats st;
+        uint32_t before;
+
+        wifi_station_get_stats(&st);
+        before = st.rx_beacons;
+        rtw89_mlme_set_channel(ch);
+
+        for (int i = 0; i < 15; i++) {
+            if (rtwdev->hci.ops && rtwdev->hci.ops->napi_poll)
+                rtwdev->hci.ops->napi_poll(&rtwdev->napi, 64);
+            msleep(20);
+        }
+
+        wifi_station_get_stats(&st);
+        KLOG_INFO("[wifi] ch%u: +%u beacons (total %u), frames=%u\n", ch, st.rx_beacons - before, st.rx_beacons,
+                  st.rx_frames);
+    }
+
+    return rtw89_mlme_connect();
+}

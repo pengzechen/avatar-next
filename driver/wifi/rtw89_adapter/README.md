@@ -19,13 +19,17 @@ rtw89_adapter/
 │   └── rtw89_os.h        # 内核类型/宏/skb/netdev 聚合
 ├── linux_rt.c            # PCI config、DMA、skb、固件加载、NAPI
 ├── rt.c                  # MMIO、hci_ops、smoke test
-├── probe.c               # rtw89_pci_probe/core_start + 临时连接入口
+├── probe.c               # rtw89_pci_probe/core_start + wifi_station_start()
 ├── rtw8852be_info.c      # chip info
-├── mlme.c                # 当前 MLME/数据面；将拆到 station/
 └── ...
 
 ../station/
-├── station_internal.h    # station 内部共享声明
+├── station_internal.h    # station 内部共享状态/原型
+├── station.c             # 生命周期、TX helper、RX 分发、数据面入口
+├── scan.c                # BSS 表/beacon/probe/信道
+├── join.c                # auth/assoc/deauth/VIF/connect
+├── eapol.c               # WPA2 4-way、PTK/GTK、key install
+├── data.c                # CCMP TX、RX LLC、以太网重组
 └── stats.c               # 计数器 + wifi_station_get_stats()
 
 ../security/
@@ -290,7 +294,7 @@ stage: M3 (associated)
 [mlme] ASSOCIATED aid=3 ssid=yeteng-AAA1
 ```
 
-- `mlme.c`：AP 表（beacon/probe response 解析 SSID/DS/RSN）、
+- `../station/scan.c`（原 `mlme.c`）：AP 表（beacon/probe response 解析 SSID/DS/RSN）、
   probe request、open auth、assoc request（带 AP 的 RSN IE）。
 - TX 路径：手工填 `struct rtw89_core_tx_request`（qsel=B0_MGMT、
   CCK1/OFDM6、WD page），`rtw89_hci_tx_write` + `kick_off`。
@@ -335,7 +339,7 @@ PTK/GTK 已经装进硬件 sec CAM，TX 加密被 AP 接受，RX 单播/组播
 
 | 文件 | 内容 |
 |---|---|
-| `mlme.c` | 最小 vif + `rtw89_mac_add_vif`、port/CAM H2C、4-way 状态机、msg2/msg4、CCMP TX、wl0 数据面（`rtw89_mlme_send_eth` / FromDS 解包） |
+| `../station/` | 最小 vif + `rtw89_mac_add_vif`、port/CAM H2C、4-way、CCMP TX、FromDS 解包（原 `mlme.c`，已拆） |
 | `../security/wpa.c` | PBKDF2 / HMAC-SHA1 / PTK（按 hostap `sha1_prf` 的 label+0x00+data+counter 构造）、AES-128、RFC3394 unwrap |
 | `../security/wpa.h` | WPA 密码学接口 |
 | `include/net/mac80211.h` | `ieee80211_key_conf.cipher` 改成 u32（u8 永远匹配不上 `WLAN_CIPHER_SUITE_CCMP`） |
@@ -378,7 +382,7 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
 - `net/lwip_port/netif_wifi.c`：wl0 的 netif/linkoutput/input，
   `net_init()` 加网卡并启动 DHCP，`net_poll_once()` 每轮非阻塞轮询
   WiFi RX。
-- `mlme.c`：`rtw89_mlme_send_eth()` 组 802.11 ToDS + CCMP；
+- `../station/data.c`（原 `mlme.c`）：`rtw89_mlme_send_eth()` 组 802.11 ToDS + CCMP；
   RX 只把本 BSS 的 FromDS IPv4/ARP 帧剥成以太网帧交给 lwIP。
 - lwIP：`LWIP_DHCP 1`，编入 `dhcp.c`，关 ACD。
 - **DMA 泄漏修复**：`alloc_skb()` 的 0xED000000 恒等区原来是 bump
@@ -390,7 +394,7 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
 - **RX buffer 减压**：`RTW89_PCI_RX_BUF_SIZE` 从上游的 11460 覆盖为
   **4096**（`pci.h` 的 `#ifndef` 守卫 + `drivers.mk -D`；STA 不做
   A-MPDU）。RX 环从 ~5.7 MB 降到 ~2 MB，8 MB 恒等区剩余 ~6 MB。
-- **RX skb 泄漏**：`ieee80211_rx_napi` 桩原来只调 `rtw89_mlme_rx_mgmt`，
+- **RX skb 泄漏**：`ieee80211_rx_napi` 桩原来只调 `wifi_station_rx_mgmt`，
   不释放 skb。RX 环每帧（含 beacon）分配 ~4 KB，几分钟耗尽 DMA 区，
   TX `alloc_skb` 返回 NULL（`tx eth ERR -12` / sendto ENOBUFS）。
   现在解析完 `kfree_skb(skb)`；60 次 1000 B ping + pip 下载后

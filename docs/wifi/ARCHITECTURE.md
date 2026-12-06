@@ -40,24 +40,21 @@ mac80211/cfg80211，也没有 Rust。
                     driver/wifi/rtl8852be.c (687)
         PCIe ECAM/iATU/BAR、capability、固件头解析、driver entry、/proc 状态
                               |
-                    rtw89_adapter/probe.c (288)
-        rtw89_pci_probe -> core_start -> wpa selftest -> mlme_init
-        -> rtw89_adapter_rx_probe(): 扫 1/6/11/36/149 -> rtw89_mlme_connect()
+                    rtw89_adapter/probe.c (190)
+        rtw89_pci_probe -> core_start -> wpa selftest
+        -> wifi_station_start(): MLME init -> 扫 1/6/11/36/149 -> connect
                               |
           +-------------------+-------------------+
           |                                       |
- driver/wifi/rtw89 (vendored)              rtw89_adapter/mlme.c (1376)
- pci/fw/mac/phy/cam/...                     AP 表、scan、auth/assoc、
-          |                                 EAPOL/4-way、CAM key、
- rtw89_adapter/linux_rt.c (607)                数据 RX 解包、数据 TX、
+ driver/wifi/rtw89 (vendored)              driver/wifi/station/*.c
+ pci/fw/mac/phy/cam/...                     station.c: 状态/TX/RX/入口
+          |                                 scan.c/join.c/eapol.c/data.c
+ rtw89_adapter/linux_rt.c (798)                      |
  PCI config/DMA/skb/固件加载                数据面回调
  rtw89_adapter/rt.c (170)                            |
  MMIO/hci_ops/smoke test                          |
- mac80211/mac80211_*.c (327)                    |
+ mac80211/mac80211_*.c (325)                      |
  cfg80211/生命周期占位 + RX/TX 真实现               |
-          |                                       |
-          |                         driver/wifi/station/stats.c (109)
-          |                         计数器 + wifi_station_get_stats()
           |                                       |
           +-------------------+-------------------+
                               |
@@ -75,18 +72,19 @@ driver_rtl8852be.probe()
             -> rtw89_pci_probe()            (上游: core_init + FWDL)
             -> rtw89_core_start()           (MAC/BB/RF/HCI)
             -> wifi_wpa_selftest()
-            -> rtw89_mlme_init()
-            -> rtw89_adapter_rx_probe()
+            -> wifi_station_start()
+                 -> station: MLME init
                  -> 扫 5 个信道（每信道 15 × 20ms）
-                 -> rtw89_mlme_connect()    (auth/assoc/4-way，重试)
+                 -> auth/assoc/4-way（重试）
   -> net_init()
        -> wifi_netif_add()                  (要求已经 linked)
        -> dhcp_start()
 ```
 
-这条链把 **probe、硬件初始化、扫描、关联、WPA2 握手** 全塞在驱动 probe 里，
-启动时阻塞数秒；而且 `wifi_netif_add()` 要求 `wifi_data_path_is_ready()`，所以连接
-必须先于 netif 完成。后续做 AP/重连/切换信道时，这个顺序会非常难改。
+probe 现在只做硬件初始化，然后调 `wifi_station_start()`；扫描/关联/WPA2
+已经归 station。启动仍会阻塞数秒，而且 `wifi_netif_add()` 仍要求
+`wifi_data_path_is_ready()`，所以下一步才是生命周期反转（netif 先 add、
+link up 后再 DHCP）。
 
 ### 2.2 TX
 
@@ -118,9 +116,10 @@ EAPOL 帧走同一 RX 路径，`mlme_rx_data()` 里识别 `0x888e` 后进入
 
 ## 3. 具体问题
 
-### probe 承担了连接状态机
+### probe 曾承担连接状态机（已解）
 
-`rtw89_adapter/probe.c` 的 `rtw89_adapter_rx_probe()` 在 probe 里：
+`rtw89_adapter/probe.c` 现在只做 `pci_probe/core_start`，然后调用
+`wifi_station_start()`；扫描/连接已移到 `station/station.c`。历史上这里曾：
 
 - 扫 5 个信道；
 - 调 `rtw89_mlme_connect()`；
@@ -133,9 +132,10 @@ EAPOL 帧走同一 RX 路径，`mlme_rx_data()` 里识别 `0x888e` 后进入
 - 断线重连、切 AP、AP 模式都无处挂；
 - `wifi_netif_add()` 反过来要求 `wifi_data_path_is_ready()`，进一步锁死顺序。
 
-### `mlme.c` 是单体模块
+### `mlme.c` 曾是单体模块（已拆）
 
-1376 行里仍然有：
+原来 1457 行的 `mlme.c` 已拆成 `station/station.c`、`scan.c`、`join.c`、
+`eapol.c`、`data.c`；仍保留的共享状态在 `station_internal.h`。
 
 - AP 表/beacon/probe response 解析；
 - auth/assoc/deauth 帧构造与重试；
@@ -419,7 +419,7 @@ IDLE -> SCANNING -> AUTH -> ASSOC -> EAPOL -> LINKED
   - `wifi_data_path_is_ready()`
   - `wifi_data_path_transmit()`
   - `wifi_data_path_poll()`
-- `driver/wifi/rtw89_adapter/mlme.c`：
+- `driver/wifi/station/station.c`：
   - 删除 `#include "net/wifi_netif.h"`；
   - RX 解包后调用注册的 callback，而不是直接调 `wifi_netif_input()`；
   - 在文件尾部提供 `wifi_data_path_*` 包装。
@@ -477,22 +477,22 @@ eth: tx_ok=9 tx_err=0 (mem=0 nospc=0 other=0)
 
 验收：`/proc/wifi` 字段完整；`ip addr` 显示 wl0；ping 5/5。
 
-### Station 分解（stats 已拆；继续 scan/join/eapol/data）
+### Station 分解（已完成）
 
-- 已拆：`station/stats.c`（计数器 + `wifi_station_get_stats`）；
-- `scan.c`：`mlme_note_ap`、beacon/probe 解析、AP 表、`rtw89_mlme_set_channel`；
-- `join.c`：auth/assoc/deauth、VIF/port、重试；
-- `eapol.c`：`mlme_handle_msg1/msg3`、msg2/msg4、PTK/GTK；
-- `data.c`：`mlme_tx_ccmp`、`mlme_rx_data`、`mlme_deliver_eth`；
-- 剩余部分留在 `station/station.c`（生命周期/状态机）；
-- 保留现有 `rtw89_mlme_*` 对外符号，先不改调用方。
+- `station/station.c`：状态、TX helper、RX 分发、`wifi_station_start/get_stats`；
+- `station/scan.c`：BSS 表、beacon/probe、信道；
+- `station/join.c`：auth/assoc/deauth、VIF/port、connect；
+- `station/eapol.c`：msg1..msg4、PTK/GTK、CAM key；
+- `station/data.c`：CCMP TX、RX LLC、以太网重组；
+- `station/stats.c`：计数器快照；
+- `rtw89_adapter/probe.c` 只调 `wifi_station_start()`，不再扫描/连接。
 
 验收：编译 + 上板 ping；diff 只移动代码，不改逻辑。
 
 ### 生命周期反转与配置
 
-- `rtw89_adapter_probe()` 只做 `pci_probe` + `core_start` + `wifi_station_init`；
-- 删除 `rtw89_adapter_rx_probe()` 里的扫描/连接；
+- `rtw89_adapter_probe()` 只做 `pci_probe` + `core_start`，不连接；
+- 扫描/连接已从 probe 移到 `wifi_station_start()`；
 - `net_init()` 先加 netif（link down），再 `wifi_station_connect(cfg)`；
 - 加 `wifi_config`，从 `/etc/wifi.conf` 或编译期默认值读取；
 - link-up 回调里 `netif_set_link_up()` + `dhcp_start()`；
@@ -506,7 +506,7 @@ eth: tx_ok=9 tx_err=0 (mem=0 nospc=0 other=0)
 - `rtw89_os.h` 拆 `types.h`/`skb.h`/`netdev.h`/`mac80211_types.h`；
 - `linux_rt.c` 拆 `os_mem.c`/`os_pci.c`/`os_dma.c`/`os_skb.c`/`os_fw.c`；
 - `rt.c` 的 smoke test 移到 `debug.c` 或删除；
-- `stubs.c` 已拆为 `mac80211_compat.c` / `mac80211_rx.c` / `mac80211_tx.c`；后续再修正帧分类原型。
+- `stubs.c` 已拆为 `mac80211/mac80211_*.c`；后续再修正帧分类原型。
 
 验收：无行为变化；`make clean` + 三架构编译（WiFi 仅 aarch64）。
 
