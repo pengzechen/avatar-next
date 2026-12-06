@@ -74,7 +74,8 @@ int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
     g_pdev.device = 0xB852;
     g_pdev.cfg_base = cfg_va;
     g_pdev.bar[2] = bar2_va;
-    g_pdev.irq = 0;
+    extern int rtl8852be_msi_irq(void);
+    g_pdev.irq = rtl8852be_msi_irq() ? rtl8852be_msi_irq() : 241;
 
     memset(&g_id, 0, sizeof(g_id));
     g_id.vendor = 0x10EC;
@@ -155,7 +156,9 @@ int rtw89_adapter_status_dump(char *buf, size_t len)
 
     n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc, rtw89_adapter_chip_id,
                    rtw89_adapter_cv, rtw89_adapter_efuse_valid);
-    n += rt_printf(buf + n, cap - n, "start: rc=%d wpa_selftest=%u\n", g_start_rc, rtw89_wpa_ok);
+    extern uint32_t rtw89_pci_irq_count(void);
+    n += rt_printf(buf + n, cap - n, "start: rc=%d wpa_selftest=%u irq=%u\n", g_start_rc, rtw89_wpa_ok,
+                   rtw89_pci_irq_count());
     n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u data_frames=%u auth_rx=%u assoc_rx=%u\n", st.eapol_rx,
                    st.eapol_msg1, st.rx_data_frames, st.auth_rx, st.assoc_rx);
     n += rt_printf(buf + n, cap - n, "wpa: state=%u msg2_tx=%u msg3_rx=%u msg4_tx=%u mic_ok=%u mic_bad=%u\n",

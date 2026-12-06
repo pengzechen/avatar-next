@@ -92,6 +92,13 @@ int irq_set_priority(unsigned irq, unsigned prio)
     return g_irq_ops->set_priority(irq, prio);
 }
 
+int irq_set_trigger(unsigned irq, bool edge)
+{
+    if (g_irq_ops == NULL || g_irq_ops->set_trigger == NULL)
+        return -1;
+    return g_irq_ops->set_trigger(irq, edge);
+}
+
 int irq_secondary_init(void)
 {
     if (g_irq_ops == NULL || g_irq_ops->secondary_init == NULL)

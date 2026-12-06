@@ -313,8 +313,11 @@ int wifi_data_path_transmit(const uint8_t *frame, size_t len)
     return rtw89_mlme_send_eth(frame, len);
 }
 
+void rtw89_pci_irq_service(void);
+
 void wifi_data_path_poll(void)
 {
+    rtw89_pci_irq_service();
     rtw89_mlme_poll_once();
 }
 

@@ -27,6 +27,7 @@
 #include "arch/aarch64/sysreg.h" /* SYSREG_READ / SYSREG_WRITE */
 #include "driver/driver.h"
 #include "driver/irq.h"
+#include "mm/mm_vm.h"
 
 /* GICv3 模块内基地址 */
 uintptr_t gicv3_gicd_base = 0;
@@ -68,6 +69,13 @@ static uintptr_t gicv3_find_cpu_gicr(void)
         gicr += GICR_STRIDE;
     }
     return gicv3_gicr_base;
+}
+
+uintptr_t gicv3_current_gicr_pa(void)
+{
+    if (!gicv3_gicr_base)
+        return 0;
+    return (uintptr_t)virt_to_phys((void *)gicv3_find_cpu_gicr());
 }
 
 /* ── 唤醒本核 Redistributor ──────────────────────────────────── */
@@ -559,8 +567,8 @@ static void gicv3_dispatch(void *frame)
     uint32_t iar = gicv3_read_iar();
     uint32_t irq = gicv3_iar_irqnr(iar);
 
-    /* 1020..1023 是 spurious/特殊 INTID，不参与 EOI */
-    if (irq >= 1020u)
+    /* 1020..1023 是 spurious/特殊 INTID；LPI 从 8192 开始，必须分发。 */
+    if (irq >= 1020u && irq <= 1023u)
         return;
 
     irq_dispatch(irq, frame);
@@ -582,6 +590,14 @@ static int gicv3_set_priority_api(unsigned irq, unsigned prio)
     if (irq >= 1020u)
         return -2;
     gic_set_ipriority(irq, prio & 0xFFu);
+    return 0;
+}
+
+static int gicv3_set_trigger_api(unsigned irq, bool edge)
+{
+    if (irq >= 1020u)
+        return -2;
+    gicv3_set_int_trigger(irq, edge ? 1 : 0);
     return 0;
 }
 
@@ -679,6 +695,7 @@ static const irq_ops_t gicv3_irq_ops = {
     .dispatch = gicv3_dispatch,
     .enable = gicv3_enable_api,
     .set_priority = gicv3_set_priority_api,
+    .set_trigger = gicv3_set_trigger_api,
     .secondary_init = gicv3_secondary_init_api,
     .send_ipi = gicv3_send_ipi_api,
     .register_ipi = gicv3_register_ipi_api,
