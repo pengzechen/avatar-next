@@ -573,35 +573,112 @@ void release_firmware(const struct firmware *fw)
     os_kfree((void *)fw);
 }
 
-/* ── 边角 ─────────────────────────────────────────────────────── */
-void local_bh_disable(void) { }
-void local_bh_enable(void) { }
-int napi_complete_done(struct napi_struct *n, int work) { (void)n; (void)work; return 1; }
-void napi_synchronize(const struct napi_struct *n) { (void)n; }
-void synchronize_irq(unsigned int irq) { (void)irq; }
-void complete_all(struct completion *x) { if (x) x->done = 1; }
+/*
+   ── 上游代码要求的边角符号 ─────────────────────────────────────
+
+   这些函数不是“随便加的”：每个都被编译进来的上游 .o 引用，删掉会在
+   链接阶段报 undefined reference。按语义分三类：
+
+   1) Avatar 没有对应机制，no-op 就是正确语义（热路径，不打日志）：
+      local_bh_disable/enable（无 softirq/BH）
+      napi_complete_done（RX 由 net-poll 手动轮询）
+   2) 只在上游 deinit/debug 路径用，no-op 足够（DEBUG_ONCE）：
+      napi_synchronize / synchronize_irq（没有 IRQ）
+      init_dummy_netdev / seq_printf / seq_puts（dummy netdev/debugfs）
+      cancel_delayed_work（delayed work 本身没实现，见 rtw89_os.h）
+   3) 语义不完整，必须能看见（WARN_ONCE）：
+      wait_for_completion_timeout（当前立即返回成功，并没有等 completion）
+      dev_coredumpv（没有 coredump 后端，数据被丢弃）
+*/
+void local_bh_disable(void) { /* no softirq/BH in Avatar */ }
+void local_bh_enable(void) { /* no softirq/BH in Avatar */ }
+
+/* NAPI 由 wifi_data_path_poll() 手动驱动，complete 即返回 1。 */
+int napi_complete_done(struct napi_struct *n, int work)
+{
+    (void)n;
+    (void)work;
+    return 1;
+}
+
+void napi_synchronize(const struct napi_struct *n)
+{
+    (void)n;
+    KLOG_DEBUG_ONCE("[rtw89] stub: napi_synchronize (polling mode)\n");
+}
+
+void synchronize_irq(unsigned int irq)
+{
+    (void)irq;
+    KLOG_DEBUG_ONCE("[rtw89] stub: synchronize_irq (no IRQ)\n");
+}
+
+/* 最小 completion：单一 waiter，done 是 0/1。 */
+void complete_all(struct completion *x)
+{
+    if (x)
+        x->done = 1;
+}
+
+/*
+   上游 H2C 等待用它判断 completion；当前没有实现“等待”，直接返回
+   非 0 让调用方继续。若这行在正常启动时打印，说明有路径依赖它，
+   需要改成真正的 completion 等待（或改成轮询 H2C ACK）。
+*/
 unsigned long wait_for_completion_timeout(struct completion *x, unsigned long timeout)
 {
     (void)x;
     (void)timeout;
+    KLOG_WARN_ONCE("[rtw89] stub: wait_for_completion_timeout returns success without waiting\n");
     return 1;
 }
-bool cancel_delayed_work(struct delayed_work *dwork) { (void)dwork; return false; }
-void *vzalloc(unsigned long size) { return os_kzalloc((size_t)size); }
-int init_dummy_netdev(struct net_device *dev) { (void)dev; return 0; }
-void dev_coredumpv(void *dev, void *skb, unsigned long len, unsigned int gfp)
+
+/*
+   delayed work 没有实现（rtw89_os.h 的 schedule_delayed_work 返回 0），
+   所以“没有 pending work 可取消”是当前语义；返回 false 表示没取消。
+*/
+bool cancel_delayed_work(struct delayed_work *dwork)
 {
-    (void)dev; (void)skb; (void)len; (void)gfp;
+    (void)dwork;
+    KLOG_DEBUG_ONCE("[rtw89] stub: cancel_delayed_work (no delayed work)\n");
+    return false;
 }
 
+/* 真正的分配，不是桩。 */
+void *vzalloc(unsigned long size)
+{
+    return os_kzalloc((size_t)size);
+}
+
+int init_dummy_netdev(struct net_device *dev)
+{
+    (void)dev;
+    KLOG_DEBUG_ONCE("[rtw89] stub: init_dummy_netdev\n");
+    return 0;
+}
+
+void dev_coredumpv(void *dev, void *skb, unsigned long len, unsigned int gfp)
+{
+    (void)dev;
+    (void)skb;
+    (void)len;
+    (void)gfp;
+    KLOG_WARN_ONCE("[rtw89] stub: dev_coredumpv dropped (no coredump backend)\n");
+}
+
+/* debugfs/coex 调试输出；没有 debugfs 后端。 */
 int seq_printf(struct seq_file *m, const char *fmt, ...)
 {
-    (void)m; (void)fmt;
+    (void)m;
+    (void)fmt;
+    KLOG_DEBUG_ONCE("[rtw89] stub: seq_printf\n");
     return 0;
 }
 
 int seq_puts(struct seq_file *m, const char *s)
 {
-    (void)m; (void)s;
+    (void)m;
+    (void)s;
+    KLOG_DEBUG_ONCE("[rtw89] stub: seq_puts\n");
     return 0;
 }

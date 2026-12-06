@@ -392,3 +392,29 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
 
 当前分层的详细分析、目标结构和 “数据面边界 → 统计快照 → Station 分解 → 生命周期反转 → Bus/OS 分离 → 功能扩展”的迁移计划见
 [`docs/wifi/ARCHITECTURE.md`](../../../docs/wifi/ARCHITECTURE.md)。
+
+## 边角符号审计（linux_rt.c）
+
+这些不是可选符号：用 `nm -u build/<p>/driver/*.o` 可以看到它们都被
+编译进来的上游对象引用，删掉会直接 `undefined reference`。
+
+| 符号 | 引用者 | 当前语义 | 日志 |
+|---|---|---|---|
+| `local_bh_disable/enable` | core, pci, ps | Avatar 没有 softirq/BH，no-op 正确 | 热路径，不打 |
+| `napi_complete_done` | pci | RX 由 net-poll 手动轮询，返回 1 | 热路径，不打 |
+| `napi_synchronize` | core, pci | 没有异步 NAPI，no-op | DEBUG_ONCE |
+| `synchronize_irq` | pci | 没有注册 IRQ，no-op | DEBUG_ONCE |
+| `complete_all` | fw | 最小 completion，`done=1` | 无（真实现） |
+| `wait_for_completion_timeout` | core | **未实现等待**，立即返回 1 | **WARN_ONCE** |
+| `cancel_delayed_work` | coex, core, ser | delayed work 未实现，返回 false | DEBUG_ONCE |
+| `vzalloc` | ser | `os_kzalloc`，真分配 | 无（真实现） |
+| `init_dummy_netdev` | core | dummy netdev，no-op | DEBUG_ONCE |
+| `dev_coredumpv` | ser | 无 coredump 后端，丢弃 | **WARN_ONCE** |
+| `seq_printf/seq_puts` | coex | debugfs 未实现，no-op | DEBUG_ONCE |
+
+`wait_for_completion_timeout` 是唯一需要持续盯的：如果启动日志出现
+`stub: wait_for_completion_timeout`，说明 H2C/固件路径真的在等 completion，
+需要把它改成真正的等待/ACK 轮询，而不是继续靠“立即成功”。
+
+IRQ 仍然没接；`synchronize_irq`/`napi_synchronize` 的 no-op 只在
+polling 模式成立，等以后加 IRQ 时必须替换。
