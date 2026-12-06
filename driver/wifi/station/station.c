@@ -336,8 +336,11 @@ int wifi_station_start(void *hw)
 
     /*
        默认 filter 带 B_AX_A_BCN_CHK_EN，未关联时会把 beacon 按 A1/BSSID
-       校验后丢掉。扫描/收 beacon 先清掉它，并打开 sniffer 模式。
+       校验后丢掉。扫描/收 beacon 先清掉它，并打开 sniffer 模式；关联
+       成功后再恢复默认 filter，避免 sniffer 把所有 BSS 的帧都送进
+       net-poll（实测会占掉 1000+ 帧/秒，是 RX 吞吐的主要干扰源）。
     */
+    uint32_t orig_fltr = rtwdev->hal.rx_fltr;
     uint32_t fltr = rtwdev->hal.rx_fltr & ~(B_AX_A_BCN_CHK_EN | B_AX_A_UC_CAM_MATCH | B_AX_A_BC_CAM_MATCH);
     fltr |= B_AX_SNIFFER_MODE;
     rtwdev->hal.rx_fltr = fltr;
@@ -363,5 +366,11 @@ int wifi_station_start(void *hw)
                   st.rx_frames);
     }
 
-    return rtw89_mlme_connect();
+    int rc = rtw89_mlme_connect();
+    if (rc == 0) {
+        rtwdev->hal.rx_fltr = orig_fltr;
+        rtw89_write32(rtwdev, R_AX_RX_FLTR_OPT, orig_fltr);
+        KLOG_INFO("[wifi] RX filter restored after join: 0x%08x\n", orig_fltr);
+    }
+    return rc;
 }
