@@ -205,6 +205,18 @@ MLME 直接调 `rtw89_mac_add_vif()`、`rtw89_fw_h2c_*()`、`rtw89_cam_*()`、
 `wpa.c` 是纯函数，有 selftest，这是好的；但 scan/MLME/数据路径都只能在
 真机上验证。每次改 MLME 都要上板，回归成本高。
 
+### P10：轮询模式下 RX 环满/RDU 后可能停摆（2026-12-06 观察）
+
+当前没有注册 PCIe MSI/IRQ，完全靠 `net-poll` 调 `napi_poll()`。如果
+net-poll 被长操作（DNS/TCP/大包）占住，256 个 RXBD 可能被硬件填满并
+触发 RDU；之后 `rtw89_pci_rxbd_recalc()` 看不到新帧，RX 计数器冻结，
+但 TX 仍能发（`tx_err=0`）。
+
+现场：`rx frames=7984` 后 `beacons/data` 不再增长，`ping`/`wget` 都收不到
+回复；重启恢复。P0 只改了 RX 回调，不碰 RX 环，理论上不是 P0 引入，
+但需要在做 AP/重连之前单独修：轮询侧检测 RDU、消费/重置 RX ring，或者
+恢复 IRQ/NAPI 调度。该问题与“`tx eth ERR -12`（DMA 泄漏）”是两件事。
+
 ---
 
 ## 4. 目标分层
@@ -357,14 +369,15 @@ IDLE -> SCANNING -> AUTH -> ASSOC -> EAPOL -> LINKED
   - 只使用 `wifi_link_*`；
   - `wifi_netif_add()` 注册 `wifi_netif_rx` callback。
 
-验证（真机，默认路由切 wl0）：
+验证（真机，默认路由切 wl0，启动后立即测）：
 
 ```text
 ping -c 5 -s 1000 8.8.8.8 -> 5/5，0% loss
-pip3 download six          -> 成功
 eth: tx_ok=26 tx_err=0 (mem=0 nospc=0 other=0)
 ```
 
+TCP 路径没有改变（RX 回调最终仍调用原来的 `wifi_netif_input`），但
+长时间运行后观察到 P10 的 RX 环停摆；它和 P0 的数据面解耦是两个问题。
 这一步之后，**数据面**不再有 driver -> lwIP 的 include/函数依赖；
 `probe.c`/`rtl8852be.c` 的状态显示仍然读 lwIP 的 IP，属于下一阶段要清理的
 “状态面耦合”。
