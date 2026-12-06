@@ -4,7 +4,7 @@
 # tools/rtw89_syntax.sh — 用内核工具链对 rtw89 兼容层做语法检查
 #
 # 不链接、不生成 .o，只看 driver/wifi/rtw89/ 里的上游文件能否在
-# rtw89_adapter/include 的 Linux 兼容层下解析通过。M1b 每补一个 shim，
+# linux_compat/include 的 Linux 兼容层下解析通过。M1b 每补一个 shim，
 # 就跑一遍这个脚本看还剩多少 error。
 #
 # 用法：
@@ -21,7 +21,7 @@ rtw8852b.c rtw8852be.c rtw8852b_rfk.c rtw8852b_rfk_table.c rtw8852b_table.c ser.
 
 CFLAGS="-fsyntax-only -ffreestanding -fno-builtin -std=gnu11 -w"
 CFLAGS="$CFLAGS -DARCH_AARCH64=1 -DLOG_LEVEL=3"
-CFLAGS="$CFLAGS -I$ROOT/driver/wifi/rtw89_adapter/include"
+CFLAGS="$CFLAGS -I$ROOT/driver/wifi/linux_compat/include"
 CFLAGS="$CFLAGS -I$ROOT/driver/wifi/rtw89"
 CFLAGS="$CFLAGS -I$ROOT/include -I$ROOT/include/libc"
 CFLAGS="$CFLAGS -I$ROOT/driver -I$ROOT/kernel -I$ROOT/kernel/mm"

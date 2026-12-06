@@ -5,7 +5,7 @@
 */
 
 /*
-   rt.c — rtw89 兼容层的运行期实现（第一版：MMIO + 内存 + smoke test）
+   hci.c — rtw89 兼容层的 HCI/MMIO 实现（第一版：MMIO + 内存 + smoke test）
 
    只实现 FWDL 路径最先用到的几项：
      - readl/writel/readb/writeb：BAR2 上的 MMIO（0xf2200000，M0 已验证）

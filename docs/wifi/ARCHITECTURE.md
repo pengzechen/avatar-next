@@ -49,9 +49,9 @@ mac80211/cfg80211，也没有 Rust。
  driver/wifi/rtw89 (vendored)              driver/wifi/station/*.c
  pci/fw/mac/phy/cam/...                     station.c: 状态/TX/RX/入口
           |                                 scan.c/join.c/eapol.c/data.c
- rtw89_adapter/linux_rt.c (798)                      |
+ linux_compat/linux_compat.c (798)                      |
  PCI config/DMA/skb/固件加载                数据面回调
- rtw89_adapter/rt.c (170)                            |
+ rtw89_adapter/hci.c (170)                            |
  MMIO/hci_ops/smoke test                          |
  mac80211/mac80211_*.c (325)                      |
  cfg80211/生命周期占位 + RX/TX 真实现               |
@@ -195,9 +195,9 @@ const char rtw89_wpa_psk[]  = "1234567890";
 
 - `rtw89_os.h` 874 行：基础类型、Linux 宏、`sk_buff`、`net_device`、
   `ieee80211_hw`、workqueue、DMA 类型全在一个头里；
-- `linux_rt.c` 607 行：PCI config、IRQ、DMA 分配器、skb、固件加载、NAPI、
+- `linux_compat/linux_compat.c` 798 行：PCI config、IRQ、DMA 分配器、skb、固件加载、NAPI、
   seq_file 全在一个文件；
-- `rt.c` 还保留 M1c 的 `rtw89_adapter_smoke_test()`；
+- `rtw89_adapter/hci.c` 还保留 M1c 的 `rtw89_adapter_smoke_test()`；
 - `mac80211_compat.c` 的 `ieee80211_is_beacon(void)` 等签名和上游原型不一致，靠
   “调用点没有原型/ABI 碰巧兼容”工作，改一个调用点就可能踩。
 
@@ -265,10 +265,11 @@ driver/wifi/
     mac80211_compat.c       # cfg80211/帧分类/生命周期占位 + 信道频率
     mac80211_rx.c           # RX 交给自研 MLME
     mac80211_tx.c           # TX 完成释放 skb
-  rtw89_adapter/            # rtw89 OS/硬件适配层
-    os/                     # kmalloc/time/skb/dma/pci/irq 兼容
-      linux_compat.c
-      hci.c
+  linux_compat/             # Linux kernel API shim
+    include/                # linux/、net/mac80211.h、rtw89_os.h
+    linux_compat.c          # PCI/DMA/skb/firmware/NAPI
+  rtw89_adapter/            # rtw89 专属适配
+    hci.c                   # MMIO/hci_ops
     hw_ops.c                # wifi_hw_ops 的 rtw89 实现（VIF/CAM/H2C/tx）
     probe.c                 # rtw89_pci_probe/core_start，不连接
   rtl8852be/                # PCIe 设备/板级
@@ -503,9 +504,9 @@ eth: tx_ok=9 tx_err=0 (mem=0 nospc=0 other=0)
 ### Bus 与 OS 适配层分离
 
 - `rtl8852be.c` 拆 `rk3588_pcie.c`/`probe.c`/`firmware.c`/`ids.c`；
-- `rtw89_os.h` 拆 `types.h`/`skb.h`/`netdev.h`/`mac80211_types.h`；
-- `linux_rt.c` 拆 `os_mem.c`/`os_pci.c`/`os_dma.c`/`os_skb.c`/`os_fw.c`；
-- `rt.c` 的 smoke test 移到 `debug.c` 或删除；
+- `linux_compat/include/rtw89_os.h` 拆 `types.h`/`skb.h`/`netdev.h`/`mac80211_types.h`；
+- `linux_compat/linux_compat.c` 拆 `os_mem.c`/`os_pci.c`/`os_dma.c`/`os_skb.c`/`os_fw.c`；
+- `hci.c` 的 smoke test 移到 `debug.c` 或删除；
 - `stubs.c` 已拆为 `mac80211/mac80211_*.c`；后续再修正帧分类原型。
 
 验收：无行为变化；`make clean` + 三架构编译（WiFi 仅 aarch64）。

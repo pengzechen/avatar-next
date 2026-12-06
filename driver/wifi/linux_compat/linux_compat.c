@@ -5,7 +5,7 @@
 */
 
 /*
-   linux_rt.c — rtw89 运行期需要的 Linux 内核服务
+   linux_compat.c — rtw89 运行期需要的 Linux 内核服务
 
    文件按子系统分组：time/random、内存、PCI config、PCI 生命周期、
    PCI BAR/IRQ、DMA、skb、firmware、completion、NAPI/BH、workqueue、

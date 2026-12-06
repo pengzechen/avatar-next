@@ -197,7 +197,7 @@ RK3588
   `/proc/wifi` 是 `fs/pseudofs/pseudofs.c` 里的 weak 符号 + 驱动强符号，
   没编 WiFi 驱动时文件为空；串口丢字符时用 SSH `cat /proc/wifi`。
 
-**兼容层（M1b）已完成第一版**：`driver/wifi/rtw89_adapter/include` 提供
+**兼容层（M1b）已完成第一版**：`driver/wifi/linux_compat/include` 提供
 Linux 类型/宏/list/skb/PCI/mac80211 占位，`tools/rtw89_syntax.sh` 用内核
 工具链做 `-fsyntax-only`。结果：
 
@@ -207,7 +207,7 @@ efuse.c pci.c fw.c mac.c rtw8852b.c  → 0 error
 M2/M3 再补）；cam/regd/sar/chan 为 key/法规/信道，按需补
 ```
 
-**M1c 第一段已上板**：`rtw89_adapter/rt.c` 实现 `readl/writel`、内存分配、
+**M1c 第一段已上板**：`rtw89_adapter/hci.c` 实现 `readl/writel`、内存分配、
 最小 `hci_ops`，驱动在 M0 之后调用 `rtw89_adapter_smoke_test()`，用上游的
 `struct rtw89_dev` 和 `rtw89_read32()` 读真实寄存器：
 
@@ -216,7 +216,7 @@ port: smoke=1 iso=0x51dcfee1 cfg1=0x0c491d3d
 ```
 
 **M1c-3 已链接进内核**：16 个上游 `.c`（core/pci/mac/fw/phy/efuse/
-tables）与 `rtw89_adapter/linux_rt.c`、`mac80211_*.c` 一起链进内核，289 个
+tables）与 `linux_compat/linux_compat.c`、`mac80211_*.c` 一起链进内核，289 个
 `rtw89_*` 符号；镜像 782 KB → 1.36 MB，真机启动和 `/proc/wifi` 都正常。
 运行期已实现：PCI config/BAR2、DMA 恒等区 0xED000000、skb、固件读取、
 ktime/random/napi/bh。
@@ -543,9 +543,11 @@ driver/wifi/
 │   ├── reg.h txrx.h util.h core.h
 │   ├── COPYING          # BSD-3-Clause
 │   └── README.md        # 来源、裁剪清单、许可证、收编状态
-├── rtw89_adapter/       # rtw89 的 Linux/OS 适配层
-│   ├── linux_rt.c       # PCI/DMA/skb/固件加载
-│   ├── rt.c             # MMIO/hci_ops
+├── linux_compat/        # Linux kernel API shim
+│   ├── include/         # linux/、net/mac80211.h、rtw89_os.h
+│   └── linux_compat.c   # PCI/DMA/skb/固件加载/NAPI
+├── rtw89_adapter/       # rtw89 专属适配
+│   ├── hci.c            # MMIO/hci_ops
 │   ├── probe.c          # rtw89_pci_probe/core_start + wifi_station_start()
 │   └── rtw8852be_info.c
 ├── station/             # STATION 控制面/数据面
@@ -571,7 +573,7 @@ include/driver/wifi_station.h       # station 统计（后续 scan/connect）
 
 **边界原则**：
 - `rtw89/` 里的文件保持上游原样，**不改**；需要改的行为都放 `rtw89_adapter/`。
-- `rtw89_adapter/include/net/mac80211.h` 只提供真正用到的类型/函数；
+- `linux_compat/include/net/mac80211.h` 只提供真正用到的类型/函数；
   `mac80211.c` 不编译，扫描/关联/WPA2 由 `station/` 实现。
 - `coex.c`/`ps.c`/`regd.c`/`sar.c`/`ser.c` 先做最小桩或裁剪。
 - `driver/wifi` 的数据面不 include lwIP；`net/lwip_port` 只通过

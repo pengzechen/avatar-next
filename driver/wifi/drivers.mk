@@ -10,8 +10,8 @@ WIFI ?= $(DEV_WIFI_TYPE)
 ifeq ($(WIFI),rtl8852be)
     ifeq ($(ARCH),aarch64)
         DRIVER_SRCS_CFLAGS += driver/wifi/rtl8852be.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/rt.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/linux_rt.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/hci.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/linux_compat/linux_compat.c
         DRIVER_SRCS_CFLAGS += driver/wifi/mac80211/mac80211_compat.c
         DRIVER_SRCS_CFLAGS += driver/wifi/mac80211/mac80211_rx.c
         DRIVER_SRCS_CFLAGS += driver/wifi/mac80211/mac80211_tx.c
@@ -35,7 +35,7 @@ ifeq ($(WIFI),rtl8852be)
         # 否则 256×2 个 RX skb 会占掉 8 MB 恒等 DMA 区的大部分。
         CFLAGS             += -DRTW89_PCI_RX_BUF_SIZE=4096
         CFLAGS             += -DDRIVER_WIFI_RTW89_ADAPTER=1
-        CFLAGS             += -Idriver/wifi -Idriver/wifi/rtw89_adapter/include -Idriver/wifi/rtw89
+        CFLAGS             += -Idriver/wifi -Idriver/wifi/linux_compat/include -Idriver/wifi/rtw89
     else
         $(error WIFI=rtl8852be is only supported on ARCH=aarch64)
     endif

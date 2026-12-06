@@ -13,15 +13,17 @@
 
 ```
 rtw89_adapter/
-├── include/
-│   ├── linux/            # 只放 rtw89 真正 include 的那几个头
-│   ├── net/mac80211.h    # 最小 shim：只保留我们继续使用的类型/函数
-│   └── rtw89_os.h        # 内核类型/宏/skb/netdev 聚合
-├── linux_rt.c            # PCI config、DMA、skb、固件加载、NAPI
-├── rt.c                  # MMIO、hci_ops、smoke test
+├── hci.c                 # MMIO、hci_ops、smoke test
 ├── probe.c               # rtw89_pci_probe/core_start + wifi_station_start()
 ├── rtw8852be_info.c      # chip info
 └── ...
+
+../linux_compat/
+├── include/
+│   ├── linux/            # rtw89 真正 include 的 Linux 头
+│   ├── net/mac80211.h    # 最小 mac80211 类型 shim
+│   └── rtw89_os.h        # 内核类型/宏/skb/netdev 聚合
+└── linux_compat.c        # PCI config、DMA、skb、固件加载、NAPI
 
 ../station/
 ├── station_internal.h    # station 内部共享状态/原型
@@ -46,7 +48,7 @@ rtw89_adapter/
 
 ```
 driver/wifi/station/      # station.c/scan.c/join.c/eapol.c/data.c/stats.c
-rtw89_adapter/os/         # linux_compat.c/hci.c；mac80211/ 独立
+linux_compat/            # Linux API shim（include/ + linux_compat.c）
 rtw89_adapter/hw_ops.c        # wifi_hw_ops 的 rtw89 实现
 rtw89_adapter/probe.c     # 只做 rtw89_pci_probe/core_start，不连接
 ```
@@ -60,7 +62,7 @@ rtw89_adapter/probe.c     # 只做 rtw89_pci_probe/core_start，不连接
 |---|---|---|---|
 | `ieee80211_*` | 393 | core.c (155), fw/mac/phy | `net/mac80211.h` 最小 shim + 用自研 MLME 替换 |
 | `skb_*` / `sk_buff` | 244 | fw.c (239) | 最小 skb 实现（head/data/tail/end/len/next + queue） |
-| `pci_*` | 770 | pci.c | `linux/pci.h` shim，落到 `linux_rt.c` |
+| `pci_*` | 770 | pci.c | `linux/pci.h` shim，落到 `../linux_compat/linux_compat.c` |
 | `dma_*` | 343 | pci.c, fw.c | 恒等 DMA 区 + cache clean/invalidate |
 | `debugfs` | 178 | core.c, mac.c, phy.c | 空实现（`debugfs_create_*` 返回 NULL） |
 | `read_poll_timeout` | 58 | mac.c, pci.c | 用 `timer_delay_us` 的轮询循环实现 |
@@ -87,8 +89,8 @@ rtw89_adapter/probe.c     # 只做 rtw89_pci_probe/core_start，不连接
 - `include/rtw89_os.h` 的空实现按“调试/RCU/模块/workqueue/IRQ/devm/
   completion”分组，每组上方注释说明为什么可以 no-op；统一用
   `RTW89_NOOP()` 表示空动作，不要每个宏各写一遍 `do { } while (0)`。
-- 本目录 `include/` 以外的 `.c/.h` 统一用 `uint8_t/uint16_t/uint32_t/
-  uint64_t` 和 `int8_t..int64_t`；`u8/u32/s64` 只允许出现在 `include/`
+- 本目录 `.c/.h` 以及 `../linux_compat/` 的 `.c` 统一用 `uint8_t/uint16_t/uint32_t/
+  uint64_t` 和 `int8_t..int64_t`；`u8/u32/s64` 只允许出现在 `../linux_compat/include/`
   的 Linux shim 头里，作为上游代码的兼容类型。
 - 每个 shim 函数上写清楚语义差异（尤其是 `spin_lock_bh`、`GFP_ATOMIC`、
   `dma_alloc_coherent` 的 cache 属性）。
@@ -124,7 +126,7 @@ mac.c        OK        rtw8852b.c   OK
 
 ## 运行期（M1c，2026-12-06）
 
-`rt.c` 已经实现第一版运行期函数并编进内核：
+`hci.c` 已经实现第一版运行期函数并编进内核：
 
 - `readl/writel/readb/writeb/readw/writew` → 项目 `mmio.h`；
 - `os_kmalloc/os_kzalloc/os_kfree/os_vmalloc/os_vfree` → 内核 `kmalloc`；
@@ -160,7 +162,7 @@ chanctx、key flags 后：
 
 `tools/rtw89_syntax.sh` 的默认门禁已经扩到 17 个文件（排除 regd/sar）。
 
-> ⚠️ 改 `include/` 下的任何 shim 头之后要 `make clean`：本项目不跟踪
+> ⚠️ 改 `../linux_compat/include/` 下的任何 shim 头之后要 `make clean`：本项目不跟踪
 > 头文件依赖（见根 Makefile 末尾），`struct rtw89_dev` 的布局变了但
 > `rt.o` 不重编的话，运行期会出现"寄存器地址对、结构体字段错"的幽灵 bug。
 
@@ -170,7 +172,7 @@ chanctx、key flags 后：
 kernel 从 782 KB 长到 1.36 MB；真机启动正常，`/proc/wifi` 的
 `port: smoke=1 iso=0x51dcfee1 cfg1=0x0c491d3d` 与之前一致。
 
-运行期实现（`linux_rt.c`）：
+运行期实现（`../linux_compat/linux_compat.c`）：
 
 | 类别 | 实现 |
 |---|---|
@@ -342,8 +344,8 @@ PTK/GTK 已经装进硬件 sec CAM，TX 加密被 AP 接受，RX 单播/组播
 | `../station/` | 最小 vif + `rtw89_mac_add_vif`、port/CAM H2C、4-way、CCMP TX、FromDS 解包（原 `mlme.c`，已拆） |
 | `../security/wpa.c` | PBKDF2 / HMAC-SHA1 / PTK（按 hostap `sha1_prf` 的 label+0x00+data+counter 构造）、AES-128、RFC3394 unwrap |
 | `../security/wpa.h` | WPA 密码学接口 |
-| `include/net/mac80211.h` | `ieee80211_key_conf.cipher` 改成 u32（u8 永远匹配不上 `WLAN_CIPHER_SUITE_CCMP`） |
-| `include/rtw89_os.h` | `find_next_zero_bit` / `skb_put_zero` / `atomic64_*` shim |
+| `../linux_compat/include/net/mac80211.h` | `ieee80211_key_conf.cipher` 改成 u32（u8 永远匹配不上 `WLAN_CIPHER_SUITE_CCMP`） |
+| `../linux_compat/include/rtw89_os.h` | `find_next_zero_bit` / `skb_put_zero` / `atomic64_*` shim |
 
 四个真机坑：① 地址 CAM/MAC port 没配 → 不 ACK 单播管理帧，
 `rtw89_mac_add_vif()` 修好；② EAPOL key_info 是大端；③ RX 带 4 字节
@@ -409,7 +411,7 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
 当前分层的详细分析、目标结构和 “数据面边界 → 统计快照 → Station 分解 → 生命周期反转 → Bus/OS 分离 → 功能扩展”的迁移计划见
 [`docs/wifi/ARCHITECTURE.md`](../../../docs/wifi/ARCHITECTURE.md)。
 
-## 边角符号审计（linux_rt.c）
+## 边角符号审计（linux_compat/linux_compat.c）
 
 这些不是可选符号：用 `nm -u build/<p>/driver/*.o` 可以看到它们都被
 编译进来的上游对象引用，删掉会直接 `undefined reference`。
