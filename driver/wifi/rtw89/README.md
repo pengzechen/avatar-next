@@ -3,7 +3,7 @@
 这里是从 Linux 收编的 `drivers/net/wireless/realtek/rtw89` **8852BE 子集**，
 作为 Avatar OS WiFi 驱动的硬件层参考/来源。**源码保持上游风格，未修改**；
 不要对这里跑 `make format`，也不要直接把它编进内核 —— 移植层在
-`driver/wifi/rtw89_port/`。
+`driver/wifi/rtw89_adapter/`。
 
 ## 来源
 
@@ -46,7 +46,7 @@ SPDX 头改成 MIT，也不要删掉 Realtek 的版权行。
 ## 收编状态
 
 - [x] 源码落到本仓库、保留 SPDX/版权
-- [x] `rtw89_port/` 的 Linux 兼容层（list/workqueue/skb/kref/timer…）
+- [x] `rtw89_adapter/` 的 Linux 兼容层（list/workqueue/skb/kref/timer…）
 - [x] `pci.c` + `fw.c` 先编译通过
 - [x] 固件下载在真机上跑通（M1）
 - [x] MAC/PHY 初始化（M2）

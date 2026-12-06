@@ -3,15 +3,15 @@
 
    netif_wifi.c — 把 rtw89 自研 MLME 的加密数据通路接到 lwIP（wlan0）
 
-   TX：lwIP pbuf → 以太网帧 → wifi_link_send_eth()（802.11 ToDS + CCMP）
-   RX：WiFi core 解出以太网帧 → 注册的 wifi_link RX callback → netif->input
+   TX：lwIP pbuf → 以太网帧 → wifi_data_path_transmit()（802.11 ToDS + CCMP）
+   RX：WiFi core 解出以太网帧 → 注册的 wifi_data_path RX callback → netif->input
 
    只有 WIFI=rtl8852be 的构建才编译真实内容；其它构建保留空桩，
    net_init()/net_poll_once() 可以无条件调用。
 */
 
 #include "net/wifi_netif.h"
-#include "driver/wifi_link.h"
+#include "driver/wifi_data_path.h"
 
 #include "klog.h"
 #include "string.h"
@@ -56,7 +56,7 @@ static void wifi_status_cb(struct netif *netif)
     }
 }
 
-static err_t wifi_linkoutput(struct netif *netif, struct pbuf *p)
+static err_t wifi_netif_transmit(struct netif *netif, struct pbuf *p)
 {
     uint8_t frame[1514];
     size_t off = 0;
@@ -71,7 +71,7 @@ static err_t wifi_linkoutput(struct netif *netif, struct pbuf *p)
             break;
     }
 
-    if (wifi_link_send_eth(frame, off) != 0) {
+    if (wifi_data_path_transmit(frame, off) != 0) {
         KLOG_WARN_ONCE("[net] wl0 tx dropped len=%u (not linked?)\n", (unsigned)off);
         return ERR_IF;
     }
@@ -88,13 +88,13 @@ static err_t wifi_netif_init(struct netif *netif)
 {
     uint8_t mac[6];
 
-    if (wifi_link_get_mac(mac) != 0)
+    if (wifi_data_path_get_mac(mac) != 0)
         return ERR_IF;
 
     netif->name[0] = 'w';
     netif->name[1] = 'l';
     netif->output = etharp_output;
-    netif->linkoutput = wifi_linkoutput;
+    netif->linkoutput = wifi_netif_transmit;
     netif->hwaddr_len = 6;
     memcpy(netif->hwaddr, mac, 6);
     netif->mtu = 1500;
@@ -113,12 +113,12 @@ int wifi_netif_add(void)
 
     if (g_wifi_added)
         return 0;
-    if (!wifi_link_is_up()) {
+    if (!wifi_data_path_is_ready()) {
         KLOG_WARN("[net] wl0 skipped: WiFi not associated yet\n");
         return -1;
     }
 
-    wifi_link_register_rx(wifi_netif_rx, NULL);
+    wifi_data_path_register_rx(wifi_netif_rx, NULL);
 
     IP4_ADDR(&ip, 0, 0, 0, 0);
     IP4_ADDR(&mask, 0, 0, 0, 0);
@@ -144,7 +144,7 @@ int wifi_netif_add(void)
 
 void wifi_netif_poll(void)
 {
-    wifi_link_poll();
+    wifi_data_path_poll();
 
     if (g_wifi_added && !g_ip_logged) {
         const ip4_addr_t *ip = netif_ip4_addr(&g_wifi_netif);

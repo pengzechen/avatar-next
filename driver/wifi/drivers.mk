@@ -10,16 +10,17 @@ WIFI ?= $(DEV_WIFI_TYPE)
 ifeq ($(WIFI),rtl8852be)
     ifeq ($(ARCH),aarch64)
         DRIVER_SRCS_CFLAGS += driver/wifi/rtl8852be.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/rt.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/linux_rt.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/stubs.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/rtw8852be_info.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/probe.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/mlme.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_port/wpa.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/rt.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/linux_rt.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/stubs.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/rtw8852be_info.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/probe.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/mlme.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/wpa.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/station/stats.c
 
         # rtw89 8852B 硬件层（BSD-3）。regd/sar 暂不编（法规/功率特性）。
-        # 上游目录里的文件保持原样，兼容层在 driver/wifi/rtw89_port/。
+        # 上游目录里的文件保持原样，兼容层在 driver/wifi/rtw89_adapter/。
         RTW89_SRCS := cam chan coex core debug efuse fw mac pci phy ps ser \
                       rtw8852b rtw8852b_rfk rtw8852b_rfk_table rtw8852b_table
         DRIVER_SRCS_CFLAGS += $(addprefix driver/wifi/rtw89/,$(addsuffix .c,$(RTW89_SRCS)))
@@ -27,8 +28,8 @@ ifeq ($(WIFI),rtl8852be)
         # STA 不启用 A-MPDU：RX buffer 从 11460 降到 4096，
         # 否则 256×2 个 RX skb 会占掉 8 MB 恒等 DMA 区的大部分。
         CFLAGS             += -DRTW89_PCI_RX_BUF_SIZE=4096
-        CFLAGS             += -DDRIVER_WIFI_RTW89_PORT=1
-        CFLAGS             += -Idriver/wifi/rtw89_port/include -Idriver/wifi/rtw89
+        CFLAGS             += -DDRIVER_WIFI_RTW89_ADAPTER=1
+        CFLAGS             += -Idriver/wifi -Idriver/wifi/rtw89_adapter/include -Idriver/wifi/rtw89
     else
         $(error WIFI=rtl8852be is only supported on ARCH=aarch64)
     endif

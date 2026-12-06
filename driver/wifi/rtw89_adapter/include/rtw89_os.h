@@ -15,7 +15,7 @@
      - 不改 ../rtw89/ 里的上游文件；
      - 所有 Linux 头（linux/pci.h 等）都是本目录下的一层薄 wrapper，
        统一 include 这个文件；
-     - 函数先声明，实现放 ../rtw89_port/*.c，按编译报错逐个补。
+     - 函数先声明，实现放 ../rtw89_adapter/*.c，按编译报错逐个补。
 */
 
 #ifndef RTW89_OS_H

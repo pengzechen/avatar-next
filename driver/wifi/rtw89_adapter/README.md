@@ -1,4 +1,4 @@
-# rtw89_port — rtw89 硬件层的 Linux 兼容层（设计稿）
+# rtw89_adapter — rtw89 硬件层的 Linux/OS 适配层
 
 `../rtw89/` 是上游源码（BSD-3-Clause，未修改）。这里放**所有**为了让它
 在 Avatar OS 上编译/运行而写的东西：类型、锁、workqueue、skb、PCI、DMA、
@@ -7,23 +7,40 @@
 
 ---
 
-## 1. 目录规划
+## 1. 目录布局
+
+当前（数据面边界和统计快照之后）：
 
 ```
-rtw89_port/
+rtw89_adapter/
 ├── include/
 │   ├── linux/            # 只放 rtw89 真正 include 的那几个头
-│   │   ├── pci.h  module.h  workqueue.h  firmware.h  iopoll.h
-│   │   ├── vmalloc.h  udp.h  ip.h  bitfield.h  average.h  devcoredump.h
 │   ├── net/mac80211.h    # 最小 shim：只保留我们继续使用的类型/函数
-│   └── osdep.h           # kmalloc/vmalloc/kref/completion/... 的聚合
-├── osal.c                # 内存、时间、锁、workqueue、timer、kthread
-├── skb.c                 # 最小 sk_buff + skb_queue
-├── pci_bus.c             # config 读写、BAR 映射、DMA 一致性内存
-├── fwloader.c            # request_firmware 等价物（.incbin / rootfs）
-├── mlme/                 # 自研 scan / auth / assoc
-└── wpa/                  # 自研 WPA2-PSK 4-way + CCMP key 安装
+│   └── rtw89_os.h        # 内核类型/宏/skb/netdev 聚合
+├── linux_rt.c            # PCI config、DMA、skb、固件加载、NAPI
+├── rt.c                  # MMIO、hci_ops、smoke test
+├── stubs.c               # mac80211/cfg80211 占位
+├── probe.c               # rtw89_pci_probe/core_start + 临时连接入口
+├── rtw8852be_info.c      # chip info
+├── mlme.c                # 当前 MLME/数据面；将拆到 station/
+└── wpa.c                 # WPA2 密码学
+
+../station/
+├── station_internal.h    # station 内部共享声明
+└── stats.c               # 计数器 + wifi_station_get_stats()
 ```
+
+目标（Station 分解之后）：
+
+```
+driver/wifi/station/      # station.c/scan.c/join.c/eapol.c/data.c/stats.c
+rtw89_adapter/os/         # linux_compat.c/hci.c/mac80211_stubs.c
+rtw89_adapter/hw_ops.c        # wifi_hw_ops 的 rtw89 实现
+rtw89_adapter/probe.c     # 只做 rtw89_pci_probe/core_start，不连接
+```
+
+本目录只做“让 rtw89/ 在 Avatar 上跑”的适配；802.11 状态机、WPA2 和
+数据面最终归 `station/`，不放在这里。
 
 ## 2. 依赖面（对收编子集的实测统计）
 
@@ -31,7 +48,7 @@ rtw89_port/
 |---|---|---|---|
 | `ieee80211_*` | 393 | core.c (155), fw/mac/phy | `net/mac80211.h` 最小 shim + 用自研 MLME 替换 |
 | `skb_*` / `sk_buff` | 244 | fw.c (239) | 最小 skb 实现（head/data/tail/end/len/next + queue） |
-| `pci_*` | 770 | pci.c | `linux/pci.h` shim，落到 `pci_bus.c` |
+| `pci_*` | 770 | pci.c | `linux/pci.h` shim，落到 `linux_rt.c` |
 | `dma_*` | 343 | pci.c, fw.c | 恒等 DMA 区 + cache clean/invalidate |
 | `debugfs` | 178 | core.c, mac.c, phy.c | 空实现（`debugfs_create_*` 返回 NULL） |
 | `read_poll_timeout` | 58 | mac.c, pci.c | 用 `timer_delay_us` 的轮询循环实现 |
@@ -177,7 +194,7 @@ stage: M1 (fw downloaded, efuse read)
    所有返回指针/64-bit 的运行期函数都必须在 shim 里显式声明。
 2. **FWDL "fw security fail"**：skb 数据缓冲原来用 kmalloc 的普通内存，
    设备读到的固件数据不对；改成从 0xED000000 恒等 DMA 区分配后通过。
-3. **`my_vsnprintf` 收的是 va_list**，不是变参：在 `rtw89_port_status_dump`
+3. **`my_vsnprintf` 收的是 va_list**，不是变参：在 `rtw89_adapter_status_dump`
    里直接当 printf 用，把参数当 va_list 解引用，导致整机 FD 耗尽、读
    `/proc/wifi` 挂死。加了一层 `rt_printf(va_list)` 包装。
 
@@ -370,5 +387,5 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
 
 ## 架构审计
 
-当前分层的详细分析、目标结构和 P0–P5 迁移计划见
+当前分层的详细分析、目标结构和 “数据面边界 → 统计快照 → Station 分解 → 生命周期反转 → Bus/OS 分离 → 功能扩展”的迁移计划见
 [`docs/wifi/ARCHITECTURE.md`](../../../docs/wifi/ARCHITECTURE.md)。

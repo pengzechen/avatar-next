@@ -17,7 +17,7 @@
 #include "pci.h"
 #include "reg.h"
 #include "chan.h"
-#include "driver/wifi_link.h"
+#include "driver/wifi_station.h"
 
 #include <stdarg.h>
 
@@ -53,25 +53,22 @@ static int g_start_rc = -2;
 static bool g_probe_done;
 static struct rtw89_dev *g_rtwdev;
 
-u32 rtw89_port_chip_id;
-u8 rtw89_port_cv;
+u32 rtw89_adapter_chip_id;
+u8 rtw89_adapter_cv;
 u32 rtw89_wpa_ok;
-u8 rtw89_port_efuse_valid;
+u8 rtw89_adapter_efuse_valid;
 
 int rtw89_mlme_set_channel(u8 ch);
 int rtw89_mlme_connect(void);
 void rtw89_mlme_init(struct rtw89_dev *rtwdev);
 
-void rtw89_port_rx_probe(void)
+void rtw89_adapter_rx_probe(void)
 {
     static const u8 chans[] = {1, 6, 11, 36, 149};
     struct rtw89_pci *rtwpci = (struct rtw89_pci *)g_rtwdev->priv;
 
     if (!g_rtwdev || !g_rtwdev->chip || !g_rtwdev->chip->ops)
         return;
-
-    extern u32 rtw89_rx_frames;
-    extern u32 rtw89_rx_beacons;
 
     /*
        默认 filter 带 B_AX_A_BCN_CHK_EN，未关联时会把 beacon 按 A1/BSSID
@@ -98,7 +95,9 @@ void rtw89_port_rx_probe(void)
         u8 ch = chans[c];
         enum rtw89_band band = ch >= 36 ? RTW89_BAND_5G : RTW89_BAND_2G;
         (void)band;
-        u32 before = rtw89_rx_beacons;
+        struct wifi_station_stats st;
+        wifi_station_get_stats(&st);
+        u32 before = st.rx_beacons;
         rtw89_mlme_set_channel(ch);
 
         for (int i = 0; i < 15; i++) {
@@ -107,11 +106,14 @@ void rtw89_port_rx_probe(void)
             msleep(20);
         }
 
+        wifi_station_get_stats(&st);
         KLOG_INFO("[rtw89] ch%u: +%u beacons (total %u), frames=%u\n", ch,
-                  rtw89_rx_beacons - before, rtw89_rx_beacons, rtw89_rx_frames);
+                  st.rx_beacons - before, st.rx_beacons, st.rx_frames);
     }
 
-    KLOG_INFO("[rtw89] rx scan done: frames=%u beacons=%u\n", rtw89_rx_frames, rtw89_rx_beacons);
+    struct wifi_station_stats st;
+    wifi_station_get_stats(&st);
+    KLOG_INFO("[rtw89] rx scan done: frames=%u beacons=%u\n", st.rx_frames, st.rx_beacons);
 
     (void)rtw89_mlme_connect();
 
@@ -130,7 +132,7 @@ void rtw89_port_rx_probe(void)
     }
 }
 
-int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va)
+int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
 {
     if (g_probe_done)
         return g_probe_rc;
@@ -158,11 +160,11 @@ int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va)
     struct ieee80211_hw *hw = (struct ieee80211_hw *)g_pdev.drvdata;
     if (hw && hw->priv) {
         g_rtwdev = (struct rtw89_dev *)hw->priv;
-        rtw89_port_chip_id = g_rtwdev->chip ? (u32)g_rtwdev->chip->chip_id : 0;
-        rtw89_port_cv = g_rtwdev->hal.cv;
-        rtw89_port_efuse_valid = g_rtwdev->efuse.valid ? 1U : 0U;
-        KLOG_INFO("[rtw89] probe state: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc, rtw89_port_chip_id,
-                  rtw89_port_cv, rtw89_port_efuse_valid);
+        rtw89_adapter_chip_id = g_rtwdev->chip ? (u32)g_rtwdev->chip->chip_id : 0;
+        rtw89_adapter_cv = g_rtwdev->hal.cv;
+        rtw89_adapter_efuse_valid = g_rtwdev->efuse.valid ? 1U : 0U;
+        KLOG_INFO("[rtw89] probe state: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc, rtw89_adapter_chip_id,
+                  rtw89_adapter_cv, rtw89_adapter_efuse_valid);
     }
 
     if (g_probe_rc) {
@@ -178,11 +180,11 @@ int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va)
 
     g_rtwdev = (struct rtw89_dev *)hw->priv;
     if (g_rtwdev) {
-        rtw89_port_chip_id = g_rtwdev->chip ? (u32)g_rtwdev->chip->chip_id : 0;
-        rtw89_port_cv = g_rtwdev->hal.cv;
-        rtw89_port_efuse_valid = g_rtwdev->efuse.valid ? 1U : 0U;
-        KLOG_INFO("[rtw89] pci_probe ok: chip_id=0x%x cv=%u efuse_valid=%u\n", rtw89_port_chip_id,
-                  rtw89_port_cv, rtw89_port_efuse_valid);
+        rtw89_adapter_chip_id = g_rtwdev->chip ? (u32)g_rtwdev->chip->chip_id : 0;
+        rtw89_adapter_cv = g_rtwdev->hal.cv;
+        rtw89_adapter_efuse_valid = g_rtwdev->efuse.valid ? 1U : 0U;
+        KLOG_INFO("[rtw89] pci_probe ok: chip_id=0x%x cv=%u efuse_valid=%u\n", rtw89_adapter_chip_id,
+                  rtw89_adapter_cv, rtw89_adapter_efuse_valid);
     }
 
     /* M2：FWDL 之后的 MAC/BB/RF 初始化 + HCI start */
@@ -201,32 +203,32 @@ int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va)
         rtw89_wpa_ok = rtw89_wpa_selftest(wmsg, sizeof(wmsg)) ? 1U : 0U;
         KLOG_INFO("[rtw89] %s", wmsg);
         rtw89_mlme_init(g_rtwdev);
-        rtw89_port_rx_probe();
+        rtw89_adapter_rx_probe();
     }
 
     return 0;
 }
 
-bool rtw89_port_ok(void)
+bool rtw89_adapter_ok(void)
 {
     return g_probe_rc == 0;
 }
 
-bool rtw89_port_started(void)
+bool rtw89_adapter_started(void)
 {
     return g_start_rc == 0;
 }
 
-int rtw89_port_status_dump(char *buf, size_t len)
+int rtw89_adapter_status_dump(char *buf, size_t len)
 {
     int cap = (int)len;
     int n = 0;
-    struct wifi_link_stats st;
+    struct wifi_station_stats st;
 
-    wifi_link_get_stats(&st);
+    wifi_station_get_stats(&st);
 
     n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc,
-                   rtw89_port_chip_id, rtw89_port_cv, rtw89_port_efuse_valid);
+                   rtw89_adapter_chip_id, rtw89_adapter_cv, rtw89_adapter_efuse_valid);
     n += rt_printf(buf + n, cap - n, "start: rc=%d wpa_selftest=%u\n", g_start_rc, rtw89_wpa_ok);
     n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u data_frames=%u auth_rx=%u assoc_rx=%u\n",
                    st.eapol_rx, st.eapol_msg1, st.rx_data_frames, st.auth_rx, st.assoc_rx);

@@ -63,7 +63,7 @@ void os_vfree(const void *ptr)
 /* ── MMIO：rtw89 的 readl/writel 走这里 ───────────────────────── */
 static uintptr_t g_rtw89_mmio_base;
 
-void rtw89_port_set_mmio(uintptr_t va)
+void rtw89_adapter_set_mmio(uintptr_t va)
 {
     g_rtw89_mmio_base = va;
 }
@@ -152,11 +152,11 @@ u32 rtw89_smoke_iso;
 u32 rtw89_smoke_cfg1;
 bool rtw89_smoke_ok;
 
-void rtw89_port_smoke_test(uintptr_t mmio_va)
+void rtw89_adapter_smoke_test(uintptr_t mmio_va)
 {
     static struct rtw89_dev rtwdev;
 
-    rtw89_port_set_mmio(mmio_va);
+    rtw89_adapter_set_mmio(mmio_va);
     rtwdev.hci.ops = &rtw89_smoke_hci_ops;
 
     u32 iso = rtw89_read32(&rtwdev, R_AX_SYS_ISO_CTRL);

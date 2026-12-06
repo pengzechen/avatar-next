@@ -40,7 +40,8 @@
 #include "driver/wifi.h"
 #include "driver/time.h"
 #include "fs/fs_read.h"
-#include "driver/wifi_link.h"
+#include "driver/wifi_data_path.h"
+#include "driver/wifi_station.h"
 #include "string.h"
 #include <stdarg.h>
 
@@ -584,14 +585,14 @@ static int rtl8852be_probe(const device_t *dev)
     rtl8852be_check_mmio();
     rtl8852be_fw_probe();
 
-#ifdef DRIVER_WIFI_RTW89_PORT
+#ifdef DRIVER_WIFI_RTW89_ADAPTER
     /* 验证上游 rtw89 的 struct/hci_ops/MMIO 路径已能在内核里跑 */
-    extern void rtw89_port_smoke_test(uintptr_t mmio_va);
-    rtw89_port_smoke_test(device_mmio(RTL8852BE_MMIO_PA));
+    extern void rtw89_adapter_smoke_test(uintptr_t mmio_va);
+    rtw89_adapter_smoke_test(device_mmio(RTL8852BE_MMIO_PA));
 
     /* 走上游 rtw89_pci_probe()（core_init/chip_info_setup/资源映射） */
-    extern int rtw89_port_probe(uintptr_t cfg_va, uintptr_t bar2_va);
-    (void)rtw89_port_probe(g_w.cfg, device_mmio(RTL8852BE_MMIO_PA));
+    extern int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va);
+    (void)rtw89_adapter_probe(g_w.cfg, device_mmio(RTL8852BE_MMIO_PA));
 #endif
 
     /*
@@ -637,7 +638,7 @@ int wifi_status_dump(char *buf, size_t len)
         n += wifi_printf(buf + n, cap - n, "fw: not loaded\n");
     }
 
-#ifdef DRIVER_WIFI_RTW89_PORT
+#ifdef DRIVER_WIFI_RTW89_ADAPTER
     {
         extern uint32_t rtw89_smoke_iso;
         extern uint32_t rtw89_smoke_cfg1;
@@ -646,14 +647,14 @@ int wifi_status_dump(char *buf, size_t len)
                          rtw89_smoke_iso, rtw89_smoke_cfg1);
     }
     {
-        extern int rtw89_port_status_dump(char *buf, size_t len);
-        extern bool rtw89_port_ok(void);
-        extern bool rtw89_port_started(void);
-        struct wifi_link_stats st;
-        bool wl_up = wifi_link_is_up();
+        extern int rtw89_adapter_status_dump(char *buf, size_t len);
+        extern bool rtw89_adapter_ok(void);
+        extern bool rtw89_adapter_started(void);
+        struct wifi_station_stats st;
+        bool wl_up = wifi_data_path_is_ready();
 
-        wifi_link_get_stats(&st);
-        n += rtw89_port_status_dump(buf + n, (size_t)(cap - n));
+        wifi_station_get_stats(&st);
+        n += rtw89_adapter_status_dump(buf + n, (size_t)(cap - n));
         if (wl_up)
             n += wifi_printf(buf + n, cap - n, "stage: M5 (wl0 up, DHCP)\n");
         else
@@ -661,8 +662,8 @@ int wifi_status_dump(char *buf, size_t len)
                              st.wpa_state >= 4 ? "M4 (4-way done, CCMP data ok)"
                              : st.assoc_ok ? "M3 (associated)"
                              : st.rx_beacons ? "M2b (beacon rx)"
-                             : rtw89_port_started() ? "M2 (MAC/BB/RF up)"
-                             : rtw89_port_ok() ? "M1 (fw downloaded, efuse read)"
+                             : rtw89_adapter_started() ? "M2 (MAC/BB/RF up)"
+                             : rtw89_adapter_ok() ? "M1 (fw downloaded, efuse read)"
                              : "M0 (probe failed)");
     }
 #else
