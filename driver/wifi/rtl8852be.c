@@ -40,7 +40,7 @@
 #include "driver/wifi.h"
 #include "driver/time.h"
 #include "fs/fs_read.h"
-#include "net/wifi_netif.h"
+#include "driver/wifi_link.h"
 #include "string.h"
 #include <stdarg.h>
 
@@ -649,22 +649,18 @@ int wifi_status_dump(char *buf, size_t len)
         extern int rtw89_port_status_dump(char *buf, size_t len);
         extern bool rtw89_port_ok(void);
         extern bool rtw89_port_started(void);
-        extern uint32_t rtw89_rx_beacons;
-        extern uint32_t rtw89_assoc_ok;
-        extern uint32_t rtw89_wpa_state;
-        uint8_t wip[4], wmask[4], wgw[4];
-        bool wl_up = wifi_netif_get_ip(wip, wmask, wgw) == 0;
+        struct wifi_link_stats st;
+        bool wl_up = wifi_link_is_up();
 
+        wifi_link_get_stats(&st);
         n += rtw89_port_status_dump(buf + n, (size_t)(cap - n));
         if (wl_up)
-            n += wifi_printf(buf + n, cap - n,
-                             "stage: M5 (wl0 up ip=%u.%u.%u.%u gw=%u.%u.%u.%u)\n", wip[0],
-                             wip[1], wip[2], wip[3], wgw[0], wgw[1], wgw[2], wgw[3]);
+            n += wifi_printf(buf + n, cap - n, "stage: M5 (wl0 up, DHCP)\n");
         else
             n += wifi_printf(buf + n, cap - n, "stage: %s\n",
-                             rtw89_wpa_state >= 4 ? "M4 (4-way done, CCMP data ok)"
-                             : rtw89_assoc_ok ? "M3 (associated)"
-                             : rtw89_rx_beacons ? "M2b (beacon rx)"
+                             st.wpa_state >= 4 ? "M4 (4-way done, CCMP data ok)"
+                             : st.assoc_ok ? "M3 (associated)"
+                             : st.rx_beacons ? "M2b (beacon rx)"
                              : rtw89_port_started() ? "M2 (MAC/BB/RF up)"
                              : rtw89_port_ok() ? "M1 (fw downloaded, efuse read)"
                              : "M0 (probe failed)");

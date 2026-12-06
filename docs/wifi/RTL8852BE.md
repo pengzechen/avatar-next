@@ -331,7 +331,7 @@ stage: M4 (4-way done, CCMP data ok)
 [net] wl0 mac=d0:39:57:60:e4:b1 mtu=1500
 [net] wl0 DHCP started
 [net] wl0 up ip=192.168.1.200/255.255.255.0 gw=192.168.1.1
-stage: M5 (wl0 up ip=192.168.1.200 gw=192.168.1.1)
+stage: M5 (wl0 up, DHCP)
 
 / # ping -c 2 192.168.1.1
 64 bytes from 192.168.1.1: seq=0 ttl=128 time=65.958 ms

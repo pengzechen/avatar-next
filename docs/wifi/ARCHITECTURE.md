@@ -328,7 +328,47 @@ net_init:
 - AP 模式可以在 `wifi_core_start` 里选 VIF 类型；
 - 启动不再被扫描阻塞。
 
-### 4.4 状态机
+### 4.4 RX 完成通知：现在 poll，IRQ 预留
+
+当前（无 IRQ）：
+
+```text
+net_poll_once()
+  -> wifi_link_poll()
+  -> rtw89_mlme_poll_once()
+  -> rtw89_pci_napi_poll()
+```
+
+未来 IRQ 后端不改变 netif/core 的接口，只改变“谁在什么时候调
+`wifi_link_poll()`”：
+
+```c
+enum wifi_rx_mode { WIFI_RX_POLL, WIFI_RX_IRQ };
+
+struct wifi_bus_ops {
+    int  (*irq_install)(void *bus, void (*kick)(void *), void *ctx);
+    void (*irq_enable)(void *bus);
+    void (*irq_disable)(void *bus);
+    void (*irq_ack)(void *bus);
+    /* RDU/ring stuck 恢复；poll 后端也可以调用 */
+    int  (*rx_recover)(void *bus);
+};
+```
+
+约束：
+
+- ISR 里只 `ack` + `schedule`，**不**调 `wifi_link_poll()` 以外的协议代码，
+  不分配 skb、不碰 lwIP；
+- bottom half / NAPI / workqueue 最终仍调 `wifi_link_poll()`；它保持为
+  “处理一次 RX”的唯一入口；
+- `rtw89_pci_napi_poll()` 可以直接复用为 IRQ 后端；
+- 中断注册/亲和性属于 P4 的 bus 层，core/net 不感知；
+- P10 的 RDU 恢复放在 `wifi_bus_ops->rx_recover()`，poll 模式也可以由
+  watchdog 调用，不必等 IRQ。
+
+现在只保留这个设计，不写 IRQ 代码。
+
+### 4.5 状态机
 
 建议显式状态：
 
@@ -350,7 +390,7 @@ IDLE -> SCANNING -> AUTH -> ASSOC -> EAPOL -> LINKED
 
 ---
 
-## 5. 已经完成的第一步（P0）
+## 5. 已经完成的 P0 / P1
 
 本次改动只做 **数据面解耦**，不改行为：
 
@@ -378,9 +418,29 @@ eth: tx_ok=26 tx_err=0 (mem=0 nospc=0 other=0)
 
 TCP 路径没有改变（RX 回调最终仍调用原来的 `wifi_netif_input`），但
 长时间运行后观察到 P10 的 RX 环停摆；它和 P0 的数据面解耦是两个问题。
-这一步之后，**数据面**不再有 driver -> lwIP 的 include/函数依赖；
-`probe.c`/`rtl8852be.c` 的状态显示仍然读 lwIP 的 IP，属于下一阶段要清理的
-“状态面耦合”。
+这一步之后，**数据面**不再有 driver -> lwIP 的 include/函数依赖。
+
+### P1（已完成）：统计/状态结构
+
+- `include/driver/wifi_link.h` 增加 `struct wifi_link_stats` 和
+  `wifi_link_get_stats()`；`mlme.c` 一次性拷贝所有计数器；
+- `probe.c` 删除函数内 20+ 个 `extern u32 ...`，只读 stats；
+- `rtl8852be.c` 的 stage 判断改用 `wifi_link_is_up()`/stats，不再读 lwIP IP；
+- `probe.c` 删除 `netif:` 行；driver 侧不再 include `net/`；
+- `/proc/wifi` 只保留硬件/MLME 统计，末尾 `stage: M5 (wl0 up, DHCP)`；
+  地址查 `ip addr`（netlink 已显示 wl0）。
+
+验证（真机，重启后立即测）：
+
+```text
+ip addr                  -> wl0 inet 192.168.1.200/24
+stage: M5 (wl0 up, DHCP)
+ping -c 5 -s 1000 8.8.8.8 -> 5/5，0% loss
+eth: tx_ok=9 tx_err=0 (mem=0 nospc=0 other=0)
+```
+
+这样 driver 和 net 的 include 依赖只剩 **net -> driver** 单向
+（`netif_wifi.c` 用 `wifi_link.h`），符合目标分层。
 
 ---
 
@@ -388,15 +448,14 @@ TCP 路径没有改变（RX 回调最终仍调用原来的 `wifi_netif_input`）
 
 按“每一步都能编译、能上板、能回滚”拆：
 
-### P1：统计/状态结构（低风险）
+### P1：统计/状态结构（已完成）
 
-- 新增 `struct wifi_stats`（`include/driver/wifi_link.h` 或 `wifi_stats.h`）；
-- `wifi_link_get_stats()` 一次性拷贝；
+- `struct wifi_link_stats` + `wifi_link_get_stats()`；
 - `probe.c` 删除函数内 `extern u32 ...`；
-- `/proc/wifi` 的格式化移到 `wifi_status.c`；
-- lwIP IP 状态改成 net 侧回调/查询，driver 不再 include `net/`。
+- driver 不再 include `net/`，`/proc/wifi` 不再显示 lwIP IP；
+- 格式化仍在 `probe.c`，P4 可以再移到 `status.c`。
 
-验收：`/proc/wifi` 输出字段不变；ping/pip 正常。
+验收：`/proc/wifi` 字段完整；`ip addr` 显示 wl0；ping 5/5。
 
 ### P2：拆 `mlme.c`（机械拆分，不改行为）
 
@@ -450,7 +509,7 @@ TCP 路径没有改变（RX 回调最终仍调用原来的 `wifi_netif_input`）
   一条直线堆出来的；功能一多就会互相踩。
 - 不建议推倒重写硬件层：`rtw89` + 我们已经验证过的 PCIe/FWDL/CAM/CCMP
   路径是最贵的资产。
-- 建议按 P0→P5 做**渐进式分层**：先切断数据面双向依赖（已完成），
-  再统计/状态、拆 MLME、改生命周期、拆总线/OS，最后加功能。
+- 建议按 P0→P5 做**渐进式分层**：数据面解耦（P0）和统计/状态（P1）
+  已完成；下一步拆 MLME、改生命周期、拆总线/OS，最后加功能。
 - 评价一个重构步骤的标准：**能单独编译、能上板 ping、失败能回滚**。
   任何需要同时改 MLME、netif、probe 的“大重构”都不做。

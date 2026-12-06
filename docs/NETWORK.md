@@ -320,5 +320,5 @@ make PLATFORM=rk3588-aarch64 WIFI=none kernel -j8          # 关掉
 ```
 
 有线 `av0` 仍是默认网卡；访问 AP LAN 以外的地址需要切换默认网卡。
-`ip`/`ifconfig` 目前只暴露 `av0`/`lo`，wl0 的地址看 `cat /proc/wifi`
-（`netif:` / `stage: M5`）。
+`ip addr` 现在同时显示 `lo`/`av0`/`wl0`；`/proc/wifi` 只保留硬件/MLME
+统计，末尾是 `stage: M5 (wl0 up, DHCP)`，地址以 `ip addr` 为准。

@@ -337,7 +337,7 @@ auth/assoc，固件还在切 MACID/port 状态时可能把 assoc request 丢掉�
 ```
 [net] wl0 mac=d0:39:57:60:e4:b1 mtu=1500
 [net] wl0 up ip=192.168.1.200/255.255.255.0 gw=192.168.1.1
-stage: M5 (wl0 up ip=192.168.1.200 gw=192.168.1.1)
+stage: M5 (wl0 up, DHCP)
 
 ping -c 2 192.168.1.1  ->  2 packets transmitted, 2 received, 0% loss
 wget http://192.168.1.1/  ->  4468 B HTML, 100%
