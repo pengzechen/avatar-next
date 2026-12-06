@@ -40,10 +40,9 @@ extern const struct rtw89_driver_info rtw89_8852be_info;
 int rtw89_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id);
 int rtw89_mac_partial_init(struct rtw89_dev *rtwdev);
 int rtw89_core_start(struct rtw89_dev *rtwdev);
-void rtw89_chan_create(struct rtw89_chan *chan, uint8_t center_chan, uint8_t primary_chan,
-                       enum rtw89_band band, enum rtw89_bandwidth bandwidth);
-bool rtw89_assign_entity_chan(struct rtw89_dev *rtwdev, enum rtw89_sub_entity_idx idx,
-                              const struct rtw89_chan *new);
+void rtw89_chan_create(struct rtw89_chan *chan, uint8_t center_chan, uint8_t primary_chan, enum rtw89_band band,
+                       enum rtw89_bandwidth bandwidth);
+bool rtw89_assign_entity_chan(struct rtw89_dev *rtwdev, enum rtw89_sub_entity_idx idx, const struct rtw89_chan *new);
 
 static struct pci_dev g_pdev;
 static struct pci_bus g_bus;
@@ -65,7 +64,7 @@ void rtw89_mlme_init(struct rtw89_dev *rtwdev);
 
 void rtw89_adapter_rx_probe(void)
 {
-    static const uint8_t chans[] = {1, 6, 11, 36, 149};
+    static const uint8_t chans[] = { 1, 6, 11, 36, 149 };
     struct rtw89_pci *rtwpci = (struct rtw89_pci *)g_rtwdev->priv;
 
     if (!g_rtwdev || !g_rtwdev->chip || !g_rtwdev->chip->ops)
@@ -88,8 +87,7 @@ void rtw89_adapter_rx_probe(void)
         uint32_t idx = rtw89_read32(g_rtwdev, rtwpci->rx_rings[0].bd_ring.addr.idx);
         uint32_t cfg1 = rtw89_read32(g_rtwdev, R_AX_PCIE_INIT_CFG1);
         KLOG_INFO("[rtw89] rx ring0 idx=0x%08x len=%u; cfg1=0x%08x rxhci=%u txhci=%u\n", idx,
-                  rtwpci->rx_rings[0].bd_ring.len, cfg1, !!(cfg1 & B_AX_RXHCI_EN),
-                  !!(cfg1 & B_AX_TXHCI_EN));
+                  rtwpci->rx_rings[0].bd_ring.len, cfg1, !!(cfg1 & B_AX_RXHCI_EN), !!(cfg1 & B_AX_TXHCI_EN));
     }
 
     for (unsigned c = 0; c < sizeof(chans) / sizeof(chans[0]); c++) {
@@ -108,8 +106,8 @@ void rtw89_adapter_rx_probe(void)
         }
 
         wifi_station_get_stats(&st);
-        KLOG_INFO("[rtw89] ch%u: +%u beacons (total %u), frames=%u\n", ch,
-                  st.rx_beacons - before, st.rx_beacons, st.rx_frames);
+        KLOG_INFO("[rtw89] ch%u: +%u beacons (total %u), frames=%u\n", ch, st.rx_beacons - before, st.rx_beacons,
+                  st.rx_frames);
     }
 
     struct wifi_station_stats st;
@@ -122,13 +120,12 @@ void rtw89_adapter_rx_probe(void)
     if (rtwpci) {
         struct rtw89_pci_rx_ring *rx = &rtwpci->rx_rings[RTW89_RXCH_RXQ];
         uint32_t idx = rtw89_read32(g_rtwdev, rx->bd_ring.addr.idx);
-        KLOG_INFO("[rtw89] rxq idx after=0x%08x wp=%u rp=%u len=%u dma=0x%llx\n", idx,
-                  rx->bd_ring.wp, rx->bd_ring.rp, rx->bd_ring.len,
-                  (unsigned long long)rx->bd_ring.dma);
+        KLOG_INFO("[rtw89] rxq idx after=0x%08x wp=%u rp=%u len=%u dma=0x%llx\n", idx, rx->bd_ring.wp, rx->bd_ring.rp,
+                  rx->bd_ring.len, (unsigned long long)rx->bd_ring.dma);
         if (rx->bd_ring.head) {
             uint8_t *bd = (uint8_t *)rx->bd_ring.head;
-            KLOG_INFO("[rtw89] bd0=%02x %02x %02x %02x %02x %02x %02x %02x\n", bd[0], bd[1], bd[2],
-                      bd[3], bd[4], bd[5], bd[6], bd[7]);
+            KLOG_INFO("[rtw89] bd0=%02x %02x %02x %02x %02x %02x %02x %02x\n", bd[0], bd[1], bd[2], bd[3], bd[4], bd[5],
+                      bd[6], bd[7]);
         }
     }
 }
@@ -184,8 +181,8 @@ int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
         rtw89_adapter_chip_id = g_rtwdev->chip ? (uint32_t)g_rtwdev->chip->chip_id : 0;
         rtw89_adapter_cv = g_rtwdev->hal.cv;
         rtw89_adapter_efuse_valid = g_rtwdev->efuse.valid ? 1U : 0U;
-        KLOG_INFO("[rtw89] pci_probe ok: chip_id=0x%x cv=%u efuse_valid=%u\n", rtw89_adapter_chip_id,
-                  rtw89_adapter_cv, rtw89_adapter_efuse_valid);
+        KLOG_INFO("[rtw89] pci_probe ok: chip_id=0x%x cv=%u efuse_valid=%u\n", rtw89_adapter_chip_id, rtw89_adapter_cv,
+                  rtw89_adapter_efuse_valid);
     }
 
     /* M2：FWDL 之后的 MAC/BB/RF 初始化 + HCI start */
@@ -227,35 +224,28 @@ int rtw89_adapter_status_dump(char *buf, size_t len)
 
     wifi_station_get_stats(&st);
 
-    n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc,
-                   rtw89_adapter_chip_id, rtw89_adapter_cv, rtw89_adapter_efuse_valid);
+    n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc, rtw89_adapter_chip_id,
+                   rtw89_adapter_cv, rtw89_adapter_efuse_valid);
     n += rt_printf(buf + n, cap - n, "start: rc=%d wpa_selftest=%u\n", g_start_rc, rtw89_wpa_ok);
-    n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u data_frames=%u auth_rx=%u assoc_rx=%u\n",
-                   st.eapol_rx, st.eapol_msg1, st.rx_data_frames, st.auth_rx, st.assoc_rx);
-    n += rt_printf(buf + n, cap - n,
-                   "wpa: state=%u msg2_tx=%u msg3_rx=%u msg4_tx=%u mic_ok=%u mic_bad=%u\n",
-                   st.wpa_state, st.eapol_msg2_tx, st.eapol_msg3_rx, st.eapol_msg4_tx,
-                   st.eapol_mic_ok, st.eapol_mic_bad);
-    n += rt_printf(buf + n, cap - n,
-                   "data: to_me=%u protected=%u llc_ok=%u llc_bad=%u to_stack=%u\n", st.rx_to_me,
+    n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u data_frames=%u auth_rx=%u assoc_rx=%u\n", st.eapol_rx,
+                   st.eapol_msg1, st.rx_data_frames, st.auth_rx, st.assoc_rx);
+    n += rt_printf(buf + n, cap - n, "wpa: state=%u msg2_tx=%u msg3_rx=%u msg4_tx=%u mic_ok=%u mic_bad=%u\n",
+                   st.wpa_state, st.eapol_msg2_tx, st.eapol_msg3_rx, st.eapol_msg4_tx, st.eapol_mic_ok,
+                   st.eapol_mic_bad);
+    n += rt_printf(buf + n, cap - n, "data: to_me=%u protected=%u llc_ok=%u llc_bad=%u to_stack=%u\n", st.rx_to_me,
                    st.rx_protected, st.rx_llc_ok, st.rx_llc_bad, st.rx_to_stack);
-    n += rt_printf(buf + n, cap - n, "mgmt: rx=%u auth_rx=%u assoc_rx=%u deauth_rx=%u\n",
-                   st.rx_mgmt, st.auth_rx, st.assoc_rx, st.deauth_rx);
-    n += rt_printf(buf + n, cap - n,
-                   "eth: tx_ok=%u tx_err=%u (mem=%u nospc=%u other=%u) rx_arp=%u\n", st.tx_eth_ok,
+    n += rt_printf(buf + n, cap - n, "mgmt: rx=%u auth_rx=%u assoc_rx=%u deauth_rx=%u\n", st.rx_mgmt, st.auth_rx,
+                   st.assoc_rx, st.deauth_rx);
+    n += rt_printf(buf + n, cap - n, "eth: tx_ok=%u tx_err=%u (mem=%u nospc=%u other=%u) rx_arp=%u\n", st.tx_eth_ok,
                    st.tx_eth_err, st.tx_eth_enomem, st.tx_eth_enospc, st.tx_eth_eother, st.rx_arp);
+    n += rt_printf(buf + n, cap - n, "vif: ok=%u add_rc=%u assoc_rc=%u mac_id=%u port_cfg=0x%08x cam_ctrl=0x%08x\n",
+                   st.vif_ok, st.vif_rc, st.vif_assoc_rc, st.vif_mac_id, st.vif_port_cfg, st.vif_cam_ctrl);
+    n += rt_printf(buf + n, cap - n, "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
+                   st.auth_ok, st.assoc_ok, st.assoc_aid, st.bssid[0], st.bssid[1], st.bssid[2], st.bssid[3],
+                   st.bssid[4], st.bssid[5], (const char *)st.ssid);
     n += rt_printf(buf + n, cap - n,
-                   "vif: ok=%u add_rc=%u assoc_rc=%u mac_id=%u port_cfg=0x%08x cam_ctrl=0x%08x\n",
-                   st.vif_ok, st.vif_rc, st.vif_assoc_rc, st.vif_mac_id, st.vif_port_cfg,
-                   st.vif_cam_ctrl);
-    n += rt_printf(buf + n, cap - n,
-                   "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
-                   st.auth_ok, st.assoc_ok, st.assoc_aid, st.bssid[0], st.bssid[1], st.bssid[2],
-                   st.bssid[3], st.bssid[4], st.bssid[5], (const char *)st.ssid);
-    n += rt_printf(buf + n, cap - n,
-                   "rx: frames=%u beacons=%u probe_resp=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
-                   st.rx_frames, st.rx_beacons, st.rx_probe_resp, st.rx_bssid[0], st.rx_bssid[1],
-                   st.rx_bssid[2], st.rx_bssid[3], st.rx_bssid[4], st.rx_bssid[5],
-                   (const char *)st.rx_ssid);
+                   "rx: frames=%u beacons=%u probe_resp=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n", st.rx_frames,
+                   st.rx_beacons, st.rx_probe_resp, st.rx_bssid[0], st.rx_bssid[1], st.rx_bssid[2], st.rx_bssid[3],
+                   st.rx_bssid[4], st.rx_bssid[5], (const char *)st.rx_ssid);
     return n;
 }
