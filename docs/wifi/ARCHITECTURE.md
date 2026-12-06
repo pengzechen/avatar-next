@@ -40,7 +40,7 @@ mac80211/cfg80211，也没有 Rust。
                     driver/wifi/rtl8852be.c (687)
         PCIe ECAM/iATU/BAR、capability、固件头解析、driver entry、/proc 状态
                               |
-                    rtw89_adapter/probe.c (190)
+                    probe.c (190)
         rtw89_pci_probe -> core_start -> wpa selftest
         -> wifi_station_start(): MLME init -> 扫 1/6/11/36/149 -> connect
                               |
@@ -49,7 +49,7 @@ mac80211/cfg80211，也没有 Rust。
  driver/wifi/rtw89 (vendored)              driver/wifi/station/*.c
  pci/fw/mac/phy/cam/...                     station.c: 状态/TX/RX/入口
           |                                 scan.c/join.c/eapol.c/data.c
- linux_compat/linux_compat.c (798)                      |
+ rtw89_adapter/linux_compat.c (798)                      |
  PCI config/DMA/skb/固件加载                数据面回调
  rtw89_adapter/hci.c (170)                            |
  MMIO/hci_ops/smoke test                          |
@@ -118,7 +118,7 @@ EAPOL 帧走同一 RX 路径，`mlme_rx_data()` 里识别 `0x888e` 后进入
 
 ### probe 曾承担连接状态机（已解）
 
-`rtw89_adapter/probe.c` 现在只做 `pci_probe/core_start`，然后调用
+`probe.c` 现在只做 `pci_probe/core_start`，然后调用
 `wifi_station_start()`；扫描/连接已移到 `station/station.c`。历史上这里曾：
 
 - 扫 5 个信道；
@@ -195,7 +195,7 @@ const char rtw89_wpa_psk[]  = "1234567890";
 
 - `rtw89_os.h` 874 行：基础类型、Linux 宏、`sk_buff`、`net_device`、
   `ieee80211_hw`、workqueue、DMA 类型全在一个头里；
-- `linux_compat/linux_compat.c` 798 行：PCI config、IRQ、DMA 分配器、skb、固件加载、NAPI、
+- `rtw89_adapter/linux_compat.c` 798 行：PCI config、IRQ、DMA 分配器、skb、固件加载、NAPI、
   seq_file 全在一个文件；
 - `rtw89_adapter/hci.c` 还保留 M1c 的 `rtw89_adapter_smoke_test()`；
 - `mac80211_compat.c` 的 `ieee80211_is_beacon(void)` 等签名和上游原型不一致，靠
@@ -265,11 +265,10 @@ driver/wifi/
     mac80211_compat.c       # cfg80211/帧分类/生命周期占位 + 信道频率
     mac80211_rx.c           # RX 交给自研 MLME
     mac80211_tx.c           # TX 完成释放 skb
-  linux_compat/             # Linux kernel API shim
-    include/                # linux/、net/mac80211.h、rtw89_os.h
-    linux_compat.c          # PCI/DMA/skb/firmware/NAPI
-  rtw89_adapter/            # rtw89 专属适配
+  rtw89_adapter/            # rtw89 专属适配 + Linux API shim
     hci.c                   # MMIO/hci_ops
+    linux_compat.c          # PCI/DMA/skb/firmware/NAPI
+    include/                # linux/、net/mac80211.h、rtw89_os.h
     hw_ops.c                # wifi_hw_ops 的 rtw89 实现（VIF/CAM/H2C/tx）
     probe.c                 # rtw89_pci_probe/core_start，不连接
   rtl8852be/                # PCIe 设备/板级
@@ -486,7 +485,7 @@ eth: tx_ok=9 tx_err=0 (mem=0 nospc=0 other=0)
 - `station/eapol.c`：msg1..msg4、PTK/GTK、CAM key；
 - `station/data.c`：CCMP TX、RX LLC、以太网重组；
 - `station/stats.c`：计数器快照；
-- `rtw89_adapter/probe.c` 只调 `wifi_station_start()`，不再扫描/连接。
+- `probe.c` 只调 `wifi_station_start()`，不再扫描/连接。
 
 验收：编译 + 上板 ping；diff 只移动代码，不改逻辑。
 
@@ -504,8 +503,8 @@ eth: tx_ok=9 tx_err=0 (mem=0 nospc=0 other=0)
 ### Bus 与 OS 适配层分离
 
 - `rtl8852be.c` 拆 `rk3588_pcie.c`/`probe.c`/`firmware.c`/`ids.c`；
-- `linux_compat/include/rtw89_os.h` 拆 `types.h`/`skb.h`/`netdev.h`/`mac80211_types.h`；
-- `linux_compat/linux_compat.c` 拆 `os_mem.c`/`os_pci.c`/`os_dma.c`/`os_skb.c`/`os_fw.c`；
+- `rtw89_adapter/include/rtw89_os.h` 拆 `types.h`/`skb.h`/`netdev.h`/`mac80211_types.h`；
+- `rtw89_adapter/linux_compat.c` 拆 `os_mem.c`/`os_pci.c`/`os_dma.c`/`os_skb.c`/`os_fw.c`；
 - `hci.c` 的 smoke test 移到 `debug.c` 或删除；
 - `stubs.c` 已拆为 `mac80211/mac80211_*.c`；后续再修正帧分类原型。
 
