@@ -32,7 +32,9 @@
                 "${workspaceFolder}/fs/ext4/port",
                 "${workspaceFolder}/driver/wifi/rtw89_adapter/include",
                 "${workspaceFolder}/driver/wifi/rtw89",
-                "${workspaceFolder}/driver/wifi"
+                "${workspaceFolder}/driver/wifi",
+                "${workspaceFolder}/net/lwip/src/include",
+                "${workspaceFolder}/net/lwip_port"
             ],
             "defines": [
                 "__aarch64__",

@@ -1234,6 +1234,10 @@ static void rtw89_core_update_phy_ppdu(struct rtw89_rx_phy_ppdu *phy_ppdu)
 	rssi[RF_PATH_D] = RTW89_GET_PHY_STS_RSSI_D(buf);
 }
 
+/* 最近一次 to_self PPDU 的 RSSI（dBm）；minimal station 没有 rtw89_sta，
+   core 的 ewma 路径不会走，所以单独留一个全局给软件 TX 选速用。 */
+s8 rtw89_last_rssi_dbm = -60;
+
 static int rtw89_core_rx_process_phy_ppdu(struct rtw89_dev *rtwdev,
 					  struct rtw89_rx_phy_ppdu *phy_ppdu)
 {
@@ -1242,6 +1246,8 @@ static int rtw89_core_rx_process_phy_ppdu(struct rtw89_dev *rtwdev,
 		return -EINVAL;
 	}
 	rtw89_core_update_phy_ppdu(phy_ppdu);
+	if (phy_ppdu->to_self)
+		rtw89_last_rssi_dbm = RTW89_RSSI_RAW_TO_DBM(phy_ppdu->rssi_avg);
 	ieee80211_iterate_stations_atomic(rtwdev->hw,
 					  rtw89_core_rx_process_phy_ppdu_iter,
 					  phy_ppdu);
