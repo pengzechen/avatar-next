@@ -549,11 +549,13 @@ driver/wifi/
 │   ├── stubs.c          # mac80211/cfg80211 占位
 │   ├── probe.c          # rtw89_pci_probe/core_start/临时连接入口
 │   ├── mlme.c           # 当前 MLME/数据面（将拆到 station/）
-│   ├── wpa.c            # PBKDF2/PTK/AES-KW（纯函数）
 │   └── rtw8852be_info.c
 ├── station/             # 目标：STATION 控制面/数据面
 │   ├── station_internal.h
 │   └── stats.c          # 已拆出的计数器 + wifi_station_get_stats()
+├── security/            # 硬件无关的 802.11 安全原语
+│   ├── wpa.c            # WPA2-PSK / PBKDF2 / PRF / AES-KW
+│   └── wpa.h
 └── ...
 net/lwip_port/netif_wifi.c          # lwIP wl0（只做数据面适配）
 include/driver/wifi_data_path.h     # driver <-> net 数据面接口

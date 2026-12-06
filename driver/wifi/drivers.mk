@@ -16,7 +16,7 @@ ifeq ($(WIFI),rtl8852be)
         DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/rtw8852be_info.c
         DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/probe.c
         DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/mlme.c
-        DRIVER_SRCS_CFLAGS += driver/wifi/rtw89_adapter/wpa.c
+        DRIVER_SRCS_CFLAGS += driver/wifi/security/wpa.c
         DRIVER_SRCS_CFLAGS += driver/wifi/station/stats.c
 
         # rtw89 8852B 硬件层（BSD-3）。regd/sar 暂不编（法规/功率特性）。

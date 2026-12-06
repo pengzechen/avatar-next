@@ -23,11 +23,15 @@ rtw89_adapter/
 ├── probe.c               # rtw89_pci_probe/core_start + 临时连接入口
 ├── rtw8852be_info.c      # chip info
 ├── mlme.c                # 当前 MLME/数据面；将拆到 station/
-└── wpa.c                 # WPA2 密码学
+└── ...
 
 ../station/
 ├── station_internal.h    # station 内部共享声明
 └── stats.c               # 计数器 + wifi_station_get_stats()
+
+../security/
+├── wpa.c                 # WPA2-PSK 密码学（硬件无关）
+└── wpa.h
 ```
 
 目标（Station 分解之后）：
@@ -327,8 +331,8 @@ PTK/GTK 已经装进硬件 sec CAM，TX 加密被 AP 接受，RX 单播/组播
 | 文件 | 内容 |
 |---|---|
 | `mlme.c` | 最小 vif + `rtw89_mac_add_vif`、port/CAM H2C、4-way 状态机、msg2/msg4、CCMP TX、wl0 数据面（`rtw89_mlme_send_eth` / FromDS 解包） |
-| `wpa.c` | PBKDF2 / HMAC-SHA1 / PTK（按 hostap `sha1_prf` 的 label+0x00+data+counter 构造）、AES-128、RFC3394 unwrap |
-| `wpa.h` | WPA 密码学接口 |
+| `../security/wpa.c` | PBKDF2 / HMAC-SHA1 / PTK（按 hostap `sha1_prf` 的 label+0x00+data+counter 构造）、AES-128、RFC3394 unwrap |
+| `../security/wpa.h` | WPA 密码学接口 |
 | `include/net/mac80211.h` | `ieee80211_key_conf.cipher` 改成 u32（u8 永远匹配不上 `WLAN_CIPHER_SUITE_CCMP`） |
 | `include/rtw89_os.h` | `find_next_zero_bit` / `skb_put_zero` / `atomic64_*` shim |
 

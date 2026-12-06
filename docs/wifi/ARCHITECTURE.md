@@ -74,7 +74,7 @@ driver_rtl8852be.probe()
        -> rtw89_adapter_probe()
             -> rtw89_pci_probe()            (上游: core_init + FWDL)
             -> rtw89_core_start()           (MAC/BB/RF/HCI)
-            -> rtw89_wpa_selftest()
+            -> wifi_wpa_selftest()
             -> rtw89_mlme_init()
             -> rtw89_adapter_rx_probe()
                  -> 扫 5 个信道（每信道 15 × 20ms）
@@ -212,7 +212,7 @@ MLME 直接调 `rtw89_mac_add_vif()`、`rtw89_fw_h2c_*()`、`rtw89_cam_*()`、
 
 ### 缺少测试边界
 
-`wpa.c` 是纯函数，有 selftest，这是好的；但 scan/MLME/数据路径都只能在
+`security/wpa.c` 是纯函数，有 selftest，这是好的；但 scan/MLME/数据路径都只能在
 真机上验证。每次改 MLME 都要上板，回归成本高。
 
 ### 轮询模式 RX RDU 停摆（2026-12-06 观察）
@@ -258,6 +258,9 @@ driver/wifi/
     eapol.c                 # WPA2 4-way、PTK/GTK、key install
     data.c                  # 802.11 data <-> Ethernet、LLC/SNAP、CCMP
     stats.c                 # 计数器与快照
+  security/                 # 硬件无关的 802.11 安全原语
+    wpa.c                   # WPA2-PSK / PBKDF2 / PRF / AES-KW
+    wpa.h
   rtw89_adapter/            # rtw89 OS/硬件适配层
     os/                     # kmalloc/time/skb/dma/pci/irq 兼容
       linux_compat.c

@@ -18,6 +18,7 @@
 #include "reg.h"
 #include "chan.h"
 #include "driver/wifi_station.h"
+#include "security/wpa.h"
 
 #include <stdarg.h>
 
@@ -198,9 +199,8 @@ int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
 
     /* M2b/M3：扫描 + 自研 auth/assoc */
     if (g_rtwdev && g_start_rc == 0) {
-        extern int rtw89_wpa_selftest(char *msg, size_t len);
         char wmsg[160];
-        rtw89_wpa_ok = rtw89_wpa_selftest(wmsg, sizeof(wmsg)) ? 1U : 0U;
+        rtw89_wpa_ok = wifi_wpa_selftest(wmsg, sizeof(wmsg)) ? 1U : 0U;
         KLOG_INFO("[rtw89] %s", wmsg);
         rtw89_mlme_init(g_rtwdev);
         rtw89_adapter_rx_probe();

@@ -23,7 +23,7 @@
 #include "mac.h"
 #include "fw.h"
 #include "cam.h"
-#include "wpa.h"
+#include "security/wpa.h"
 #include "driver/wifi_data_path.h"
 #include "station/station_internal.h"
 
@@ -372,7 +372,7 @@ static int mlme_send_msg2(void)
         e[100] = g_ap_rsn_len;
         memcpy(e + 101, g_ap_rsn, g_ap_rsn_len);
     }
-    rtw89_wpa_mic(g_wpa.ptk, e, elen, e + 81);
+    wifi_wpa_mic(g_wpa.ptk, e, elen, e + 81);
 
     return mlme_send_eapol(e, elen);
 }
@@ -389,7 +389,7 @@ static int mlme_send_msg4(uint64_t replay)
     mlme_put_be16(e + 5, 0x030a); /* version 2 | pairwise | MIC | secure */
     mlme_put_be16(e + 7, 16);
     mlme_put_be64(e + 9, replay);
-    rtw89_wpa_mic(g_wpa.ptk, e, sizeof(e), e + 81);
+    wifi_wpa_mic(g_wpa.ptk, e, sizeof(e), e + 81);
 
     return mlme_send_eapol(e, sizeof(e));
 }
@@ -609,7 +609,7 @@ static void mlme_handle_msg1(const uint8_t *e, unsigned int elen)
     g_wpa.replay = replay;
 
     if (!g_wpa.pmk_ready) {
-        rtw89_wpa_derive_pmk(rtw89_wpa_ssid, rtw89_wpa_psk, g_wpa.pmk);
+        wifi_wpa_derive_pmk(rtw89_wpa_ssid, rtw89_wpa_psk, g_wpa.pmk);
         g_wpa.pmk_ready = true;
     }
 
@@ -621,7 +621,7 @@ static void mlme_handle_msg1(const uint8_t *e, unsigned int elen)
         t = t * 6364136223846793005ULL + 1442695040888963407ULL;
     }
 
-    rtw89_wpa_derive_ptk(g_wpa.pmk, rtw89_mlme_bssid, g_mlme_dev->efuse.addr, g_wpa.anonce,
+    wifi_wpa_derive_ptk(g_wpa.pmk, rtw89_mlme_bssid, g_mlme_dev->efuse.addr, g_wpa.anonce,
                          g_wpa.snonce, g_wpa.ptk);
     g_wpa.state = 2;
     rtw89_wpa_state = 2;
@@ -666,7 +666,7 @@ static void mlme_handle_msg3(const uint8_t *e, unsigned int elen)
 
     memcpy(tmp, e, pdu);
     memset(tmp + 81, 0, 16);
-    rtw89_wpa_mic(g_wpa.ptk, tmp, pdu, mic);
+    wifi_wpa_mic(g_wpa.ptk, tmp, pdu, mic);
     if (memcmp(mic, e + 81, 16) != 0) {
         rtw89_eapol_mic_bad++;
         KLOG_ERROR("[mlme] msg3 MIC mismatch (pdu=%u elen=%u kdlen=%u)\n", pdu, elen,
@@ -680,7 +680,7 @@ static void mlme_handle_msg3(const uint8_t *e, unsigned int elen)
         return;
     kd = e + 99;
     if (key_info & 0x1000) {
-        if (rtw89_wpa_aes_unwrap(g_wpa.ptk + 16, kd, kdlen, plain, &plen) != 0) {
+        if (wifi_wpa_aes_unwrap(g_wpa.ptk + 16, kd, kdlen, plain, &plen) != 0) {
             KLOG_ERROR("[mlme] msg3 key unwrap failed (kdlen=%u)\n", kdlen);
             return;
         }
@@ -1230,7 +1230,7 @@ int rtw89_mlme_connect(void)
     */
     if (!g_wpa.pmk_ready) {
         uint64_t t0 = (uint64_t)ktime_get_ns();
-        rtw89_wpa_derive_pmk(rtw89_wpa_ssid, rtw89_wpa_psk, g_wpa.pmk);
+        wifi_wpa_derive_pmk(rtw89_wpa_ssid, rtw89_wpa_psk, g_wpa.pmk);
         g_wpa.pmk_ready = true;
         KLOG_INFO("[mlme] PMK derived in %llu us\n",
                   (unsigned long long)(((uint64_t)ktime_get_ns() - t0) / 1000));
