@@ -291,10 +291,18 @@ void kernel_main(void)
         uint64_t startup_task_irq_flags = arch_irq_save();
 
         if (driver_present(DRV_NET)) {
-            KLOG_NET("Starting network polling task...\n");
-            task_t *eth_task = task_create("net-poll", net_poll_task, NULL, 20);
+            /*
+               没有 MSI/IRQ，WiFi 完全靠 net-poll 抽 RX 环。把 net-poll
+               钉到 core7，避免它被迁移到别的核、和 shell/SSH 抢同一颗
+               CPU 时 RX 环长时间没人消费（RDU 停摆的诱因之一）。
+               g_num_cpus < 8 的构建没有 core7，退回 CPU_AFFINITY_ANY。
+            */
+            uint32_t net_cpu = (g_num_cpus > 7U) ? 7U : CPU_AFFINITY_ANY;
+
+            KLOG_NET("Starting network polling task on cpu%u...\n", net_cpu);
+            task_t *eth_task = task_create_affinity("net-poll", net_poll_task, NULL, 20, net_cpu);
             if (eth_task)
-                KLOG_TASK("network task created: id=%u\n", eth_task->id);
+                KLOG_INFO("[net] net-poll task id=%u pinned to cpu%u\n", eth_task->id, eth_task->cpu_affinity);
             else
                 KLOG_ERROR("Failed to create network task!\n");
         }
