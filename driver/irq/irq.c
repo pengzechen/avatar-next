@@ -92,6 +92,17 @@ int irq_set_priority(unsigned irq, unsigned prio)
     return g_irq_ops->set_priority(irq, prio);
 }
 
+/*
+   irq_set_target - 选择设备中断线的目标 CPU（SPI 路由）
+   控制器不支持定向时返回 0：调用方(如 UART)可以继续用默认路由。
+*/
+int irq_set_target(unsigned irq, uint32_t cpu_mask)
+{
+    if (g_irq_ops == NULL || g_irq_ops->set_target == NULL)
+        return 0;
+    return g_irq_ops->set_target(irq, cpu_mask);
+}
+
 int irq_secondary_init(void)
 {
     if (g_irq_ops == NULL || g_irq_ops->secondary_init == NULL)

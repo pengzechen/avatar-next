@@ -14,6 +14,8 @@
 #include "driver/time.h"
 #include "driver/driver.h"
 #include "driver/serial.h"
+#include "driver/irq.h"
+#include "barrier.h"
 
 #ifndef DEVICE_UART_BASE_RAW
 #define DEVICE_UART_BASE_RAW 0x10000000UL
@@ -64,6 +66,10 @@ typedef struct {
 static dw_uart_buffer_t tx_buffer = { 0 };
 static dw_uart_buffer_t rx_buffer = { 0 };
 static volatile bool dw_uart_initialized = false;
+/* RX 中断模式：硬件 IER.RDI + GIC 已接好，getchar 走 rx_buffer。 */
+static volatile bool dw_uart_irq_mode = false;
+/* 缓冲区/锁/FIFO 已初始化（与“中断已接好”分开）。 */
+static volatile bool dw_uart_hw_ready = false;
 
 /* 调试计数器 */
 static volatile uint32_t tx_irq_count = 0;
@@ -152,54 +158,59 @@ static void dw_uart_enable_rx_interrupt(void)
     dw_reg_w8(ier, DW_UART_IER);
 }
 
-void dw_uart_interrupt_handler(uint64_t *stack_pointer)
+/* 硬件 RX FIFO -> 软件环。调用者必须持有 rx_buffer.lock。
+   环满也要继续读硬件，否则电平中断永远不撤。 */
+static uint32_t dw_uart_rx_drain_locked(void)
 {
-    (void)stack_pointer;
+    uint32_t moved = 0;
 
-    uint32_t iir = dw_reg_r8(DW_UART_IIR) & 0xF;
-    last_iir_value = iir; /* 记录IIR值用于调试 */
-
-    if (iir == 0x4 || iir == 0xC) { /* RX 中断 */
-        rx_irq_count++;             /* 调试计数 */
-        uint64_t flags;
-        spin_lock_irqsave(&rx_buffer.lock, &flags);
-        while (dw_uart_rx_ready()) {
-            char c = (char)dw_reg_r8(DW_UART_RBR);
-            /* 不要在中断中打印！会导致死锁和重复输出 */
-            buffer_put(&rx_buffer, c);
-        }
-        spin_unlock_irqrestore(&rx_buffer.lock, flags);
+    while (dw_uart_rx_ready()) {
+        char c = (char)dw_reg_r8(DW_UART_RBR);
+        if (buffer_put(&rx_buffer, c))
+            moved++;
     }
 
-    /* 0x2 = TX Holding Register Empty */
-    if (iir == 0x2) {   /* TX 中断 */
-        tx_irq_count++; /* 调试计数 */
-        uint64_t flags;
-        spin_lock_irqsave(&tx_buffer.lock, &flags);
+    return moved;
+}
 
-        int sent = 0;
-        const int MAX_BATCH = 16;
-        while (sent < MAX_BATCH && !buffer_is_empty(&tx_buffer)) {
-            char c;
-            if (buffer_get(&tx_buffer, &c)) {
-                dw_reg_w8((uint8_t)c, DW_UART_THR);
-                sent++;
-                tx_sent_total++; /* 记录总共发送的字节数 */
-            }
+/*
+   RX IRQ handler：只搬字节，不打日志、不碰 tty/任务、不碰 TX 中断。
+   16550 的 IIR 一次只报一个最高优先级源；循环到“无中断 pending”为止。
+*/
+static void dw_uart_irq_handler(void *frame, void *ctx)
+{
+    (void)frame;
+    (void)ctx;
+
+    for (int i = 0; i < 16; i++) {
+        uint8_t iir = dw_reg_r8(DW_UART_IIR);
+        last_iir_value = iir;
+
+        if (iir & 0x1) /* bit0=1: no interrupt pending */
+            break;
+
+        switch (iir & 0x0E) {
+        case 0x04: /* received data available */
+        case 0x0C: /* character timeout */
+        {
+            uint64_t flags;
+            spin_lock_irqsave(&rx_buffer.lock, &flags);
+            rx_irq_count++;
+            (void)dw_uart_rx_drain_locked();
+            spin_unlock_irqrestore(&rx_buffer.lock, flags);
+            break;
         }
-        bool is_empty = buffer_is_empty(&tx_buffer);
-        spin_unlock_irqrestore(&tx_buffer.lock, flags);
-
-        /* 在释放锁之后再禁用TX中断, 避免竞态条件 */
-        if (is_empty) {
-            /*
-                它的意义是：
-                    当我们已经把所有待发送的数据都写给硬件时, 就没必要再关心 TX 中断了。
-                因为：
-                    硬件下次"THR 空了"时, 我们也没数据可以写；
-                    如果不关中断, 硬件会不停地产生 TX 中断, 每次都发现"没数据", 浪费 CPU。
-            */
+        case 0x06: /* receiver line status: read LSR to clear */
+            (void)dw_reg_r8(DW_UART_LSR);
+            break;
+        case 0x02: /* THRE: TX 中断本驱动不启用，防御性关掉 */
             dw_uart_disable_tx_interrupt();
+            break;
+        case 0x00: /* modem status */
+            (void)dw_reg_r8(DW_UART_MSR);
+            break;
+        default:
+            return;
         }
     }
 }
@@ -251,7 +262,7 @@ void dw_uart_early_init(void)
 
 void dw_uart_init(void)
 {
-    if (dw_uart_initialized)
+    if (dw_uart_hw_ready)
         return;
 
     spinlock_irq_init(&tx_buffer.lock);
@@ -263,34 +274,14 @@ void dw_uart_init(void)
     /* 等待 UART 空闲后再配置, 避免丢失正在发送的数据 */
     dw_uart_wait_idle();
 
-    /* 关闭所有中断 */
+    /* 关闭所有中断；RX 中断等 start 阶段注册好 GIC 后再开 */
     dw_reg_w8(0, DW_UART_IER);
 
     /* 使能 FIFO 并清空收发队列(不改波特率, OpenSBI 已配好) */
     dw_reg_w8(DW_UART_FCR_ENABLE_FIFO | DW_UART_FCR_CLEAR_RCVR | DW_UART_FCR_CLEAR_XMIT, DW_UART_FCR);
 
-    /*
-       TODO: 安装中断处理
-       irq_install(DW_UART_IRQ, dw_uart_interrupt_handler);
-    */
-
-    /* 使能 RX 中断 */
-    dw_uart_enable_rx_interrupt();
-
-    /* dw_uart_enable_tx_interrupt(); */
-
-    /*
-       TODO: 配置 GICv3 中断触发模式和目标 CPU
-       gicv3_set_int_trigger(DW_UART_IRQ, 0);  // 设置为电平触发
-       gicv3_set_int_target(DW_UART_IRQ, 0x1);  // 目标 CPU 0
-       gicv3_enable_int(DW_UART_IRQ, true);
-       if (gicv3_is_int_enabled(DW_UART_IRQ)) {
-       }
-    */
-
-    /* dw_uart_initialized = true; */
-
-    logger_info("DWC UART interrupt driver initialized\n");
+    dw_uart_hw_ready = true;
+    KLOG_UART("DWC UART hardware initialized (RX IRQ armed by start)\n");
 }
 
 static const serial_ops_t dw_uart_serial_ops = {
@@ -314,11 +305,48 @@ static int dw_uart_probe(const device_t *dev)
 
 static int dw_uart_start(const device_t *dev)
 {
-    const serial_cfg_t *cfg = dev->cfg;
+    const serial_cfg_t *cfg = dev ? (const serial_cfg_t *)dev->cfg : NULL;
 
-    if (!cfg->irq_mode)
+    if (!cfg || !cfg->irq_mode || cfg->irq == 0)
         return 0;
+    if (dw_uart_irq_mode)
+        return 0;
+
     dw_uart_init();
+
+    if (!irq_available()) {
+        KLOG_WARN("dw-uart: no IRQ controller; RX stays polled\n");
+        return 0;
+    }
+
+    if (irq_register(cfg->irq, dw_uart_irq_handler, NULL) != 0) {
+        KLOG_WARN("dw-uart: irq_register(%u) failed; RX stays polled\n", cfg->irq);
+        return 0;
+    }
+
+    /* SPI 默认可能没有目标 CPU；UART 控制台放 CPU0（BSP）。 */
+    if (irq_set_target(cfg->irq, 1U) != 0)
+        KLOG_WARN("dw-uart: irq_set_target(%u) failed; using default\n", cfg->irq);
+    (void)irq_set_priority(cfg->irq, 0xA0U);
+
+    /* 注册好之后再清/搬 FIFO，避免这段窗口里的输入丢失。 */
+    uint64_t flags;
+    spin_lock_irqsave(&rx_buffer.lock, &flags);
+    (void)dw_uart_rx_drain_locked();
+    spin_unlock_irqrestore(&rx_buffer.lock, flags);
+
+    dw_uart_enable_rx_interrupt();
+
+    if (irq_enable(cfg->irq, true) != 0) {
+        dw_reg_w8(0, DW_UART_IER);
+        KLOG_WARN("dw-uart: irq_enable(%u) failed; RX stays polled\n", cfg->irq);
+        return 0;
+    }
+
+    barrier_release();
+    dw_uart_irq_mode = true;
+
+    KLOG_INFO("[uart] dw-uart RX IRQ mode, irq=%u target=cpu0\n", cfg->irq);
     return 0;
 }
 
@@ -368,7 +396,7 @@ bool dw_uart_putchar_nb(char c)
 
 bool dw_uart_getchar_nb(char *c)
 {
-    if (!dw_uart_initialized)
+    if (!dw_uart_irq_mode)
         return false;
     uint64_t flags;
     spin_lock_irqsave(&rx_buffer.lock, &flags);
@@ -443,8 +471,8 @@ char dw_uart_getchar(void)
 {
     char c;
 
-    /* 如果已经完整初始化(中断模式), 使用缓冲区 */
-    if (dw_uart_initialized) {
+    /* RX 中断模式：从软件环取；否则直接轮询硬件 */
+    if (dw_uart_irq_mode) {
         while (!dw_uart_getchar_nb(&c)) {
             /* 等待数据到来 */
             WFI();
@@ -509,8 +537,8 @@ void dw_uart_flush(void)
 
 bool dw_uart_rx_available(void)
 {
-    if (!dw_uart_initialized)
-        /* early 模式：直接查 LSR 硬件寄存器(中断未启用, 数据不经缓冲区) */
+    if (!dw_uart_irq_mode)
+        /* 轮询模式：直接查 LSR 硬件寄存器(数据不经软件环) */
         return dw_uart_rx_ready();
     uint64_t flags;
     spin_lock_irqsave(&rx_buffer.lock, &flags);

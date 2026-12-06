@@ -585,6 +585,14 @@ static int gicv3_set_priority_api(unsigned irq, unsigned prio)
     return 0;
 }
 
+static int gicv3_set_target_api(unsigned irq, uint32_t cpu_mask)
+{
+    if (irq >= 1020u || cpu_mask == 0)
+        return -2;
+    gicv3_set_int_target(irq, (uint8_t)cpu_mask);
+    return 0;
+}
+
 static int gicv3_secondary_init_api(void)
 {
     gicv3_init_secondary();
@@ -679,6 +687,7 @@ static const irq_ops_t gicv3_irq_ops = {
     .dispatch = gicv3_dispatch,
     .enable = gicv3_enable_api,
     .set_priority = gicv3_set_priority_api,
+    .set_target = gicv3_set_target_api,
     .secondary_init = gicv3_secondary_init_api,
     .send_ipi = gicv3_send_ipi_api,
     .register_ipi = gicv3_register_ipi_api,

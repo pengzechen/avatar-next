@@ -118,6 +118,5 @@ void dw_uart_get_stats(uint32_t *tx_irqs, uint32_t *rx_irqs, uint32_t *tx_usage,
 bool dw_uart_is_tx_interrupt_enabled(void);
 uint32_t dw_uart_get_last_iir(void);
 uint32_t dw_uart_get_tx_sent_total(void);
-void dw_uart_interrupt_handler(uint64_t *stack_pointer);
 
 #endif /* __T_DW_UART_H__ */
