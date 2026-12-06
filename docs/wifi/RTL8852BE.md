@@ -536,22 +536,38 @@ tools/rk3588_power.py cycle
 
 ```
 driver/wifi/
-├── rtl8852be.c          # 板级驱动（当前是 M0 探测；M1 起扩展）
-├── rtw89/               # vendored Linux 6.2.15 rtw89 8852B 子集（BSD-3）
+├── rtl8852be.c          # PCIe 设备/板级入口（ATU/BAR/固件头、/proc 状态）
+├── rtw89/               # vendored Linux 6.2.15 rtw89 8852B 子集（BSD-3，不改）
 │   ├── pci.c fw.c mac.c phy.c efuse.c cam.c chan.c ps.c coex.c ...
 │   ├── rtw8852b*.c      # chip info / 寄存器表 / RFK 表
 │   ├── reg.h txrx.h util.h core.h
 │   ├── COPYING          # BSD-3-Clause
 │   └── README.md        # 来源、裁剪清单、许可证、收编状态
-└── rtw89_port/          # 待建：Linux 兼容层 + 自研 MLME + WPA2
+├── rtw89_port/          # Linux 兼容层 + 自研 MLME + WPA2
+│   ├── linux_rt.c       # PCI/DMA/skb/固件加载
+│   ├── rt.c             # MMIO/hci_ops
+│   ├── stubs.c          # mac80211/cfg80211 占位
+│   ├── probe.c          # rtw89_pci_probe/core_start/连接入口
+│   ├── mlme.c           # scan/auth/assoc/WPA2/数据面
+│   ├── wpa.c            # PBKDF2/PTK/AES-KW（纯函数）
+│   └── rtw8852be_info.c
+└── ...
+net/lwip_port/netif_wifi.c   # lwIP wl0（只做数据面适配）
+include/driver/wifi_link.h   # driver <-> net 数据面窄接口
 ```
 
 **边界原则**：
 - `rtw89/` 里的文件保持上游原样，**不改**；需要改的行为都放 `rtw89_port/`。
-- 不编译 `core.h` 里的 `<net/mac80211.h>` 依赖：`rtw89_port/include/net/mac80211.h`
-  只提供本驱动真正用到的类型/函数（先是很小的一层，随编译报错增长）。
-- `mac80211.c` 已删除；扫描/关联/WPA2 由 `rtw89_port/mlme/`、`wpa/` 实现。
-- `coex.c`/`ps.c`/`regd.c`/`sar.c`/`ser.c` 先做最小桩或裁剪，不追求功能完整。
+- `rtw89_port/include/net/mac80211.h` 只提供真正用到的类型/函数；
+  `mac80211.c` 不编译，扫描/关联/WPA2 由 `rtw89_port/mlme.c` 实现。
+- `coex.c`/`ps.c`/`regd.c`/`sar.c`/`ser.c` 先做最小桩或裁剪。
+- `driver/wifi` 的数据面不 include lwIP；`net/lwip_port` 只通过
+  `include/driver/wifi_link.h` 调 WiFi。
+
+**架构审计/重构路线**：当前 `probe -> scan -> connect -> lwIP` 是一条直线，
+`mlme.c` 同时承担协议/硬件/网络三层。分层问题、目标结构和 P0–P5 迁移计划见
+[`ARCHITECTURE.md`](ARCHITECTURE.md)。P0（数据面窄接口）已完成；下一步是
+统计/状态结构、拆 `mlme.c`、把连接从 probe 生命周期里拿出来。
 
 **移植顺序（每个阶段都要能单独编译/上板）**：
 1. 寄存器访问 + chip ID/efuse 读取（不下载固件）；

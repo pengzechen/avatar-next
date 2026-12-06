@@ -24,7 +24,7 @@
 #include "fw.h"
 #include "cam.h"
 #include "wpa.h"
-#include "net/wifi_netif.h"
+#include "driver/wifi_link.h"
 
 /* M4 配置：yeteng-AAA1 / 1234567890 */
 const char rtw89_wpa_ssid[] = "yeteng-AAA1";
@@ -48,6 +48,8 @@ struct mlme_ap {
 };
 
 static struct rtw89_dev *g_mlme_dev;
+static wifi_link_rx_cb_t g_link_rx_cb;
+static void *g_link_rx_ctx;
 static struct mlme_ap g_aps[MLME_MAX_AP];
 static int g_ap_count;
 static u16 g_seq;
@@ -782,7 +784,7 @@ static void mlme_deliver_eth(const u8 *p, unsigned int len, unsigned int llc_off
     eth[13] = (u8)proto;
     memcpy(eth + 14, pay, plen);
 
-    if (wifi_netif_input(eth, 14 + plen) == 0)
+    if (g_link_rx_cb && g_link_rx_cb(g_link_rx_ctx, eth, 14 + plen) == 0)
         rtw89_rx_to_stack++;
 }
 
@@ -1385,4 +1387,34 @@ void rtw89_mlme_poll_once(void)
         return;
     if (rtwdev->hci.ops && rtwdev->hci.ops->napi_poll)
         rtwdev->hci.ops->napi_poll(&rtwdev->napi, 64);
+}
+
+
+/* ── 数据面窄接口（给 net/lwip_port/netif_wifi.c；不暴露 lwIP） ── */
+
+int wifi_link_register_rx(wifi_link_rx_cb_t cb, void *ctx)
+{
+    g_link_rx_cb = cb;
+    g_link_rx_ctx = ctx;
+    return 0;
+}
+
+int wifi_link_get_mac(uint8_t mac[6])
+{
+    return rtw89_mlme_get_mac(mac);
+}
+
+int wifi_link_is_up(void)
+{
+    return rtw89_mlme_linked();
+}
+
+int wifi_link_send_eth(const uint8_t *frame, size_t len)
+{
+    return rtw89_mlme_send_eth(frame, len);
+}
+
+void wifi_link_poll(void)
+{
+    rtw89_mlme_poll_once();
 }

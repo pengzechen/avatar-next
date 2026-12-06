@@ -366,3 +366,9 @@ wget http://192.168.1.1/  ->  4468 B HTML, 100%
 
 **下一步**：速率控制（现在固定 CCK1，RTT 40~100ms）、默认路由/
 双网卡选择、TCP 吞吐、netlink 暴露 wl0。
+
+
+## 架构审计
+
+当前分层的详细分析、目标结构和 P0–P5 迁移计划见
+[`docs/wifi/ARCHITECTURE.md`](../../../docs/wifi/ARCHITECTURE.md)。
