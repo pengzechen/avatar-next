@@ -42,6 +42,14 @@
 #include "lwip/ip_addr.h"
 #include "lwip/netif.h"
 
+/*
+   recv 队列把多条 pbuf 拼成一条链挂在 recv_head 上，链的 tot_len 是 u16。
+   接收窗口必须装得下，否则链长会回绕、应用 read 算错 avail。改
+   lwipopts.h 的 TCP_WND 或打开 window scaling 之前先看这里，以及
+   ksock_tcp_recv_cb() 里按 TCP_WND 的上限检查。
+*/
+_Static_assert(TCP_WND < 0x10000, "ksock recv queue relies on TCP_WND < 64 KiB");
+
 #define KSOCK_IPPROTO_TCP 6
 #define KSOCK_TCP_NODELAY 1
 
@@ -590,11 +598,23 @@ static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, 
     }
 
     /*
-       recv_head 链的 tot_len 是 u16。64 个 1460 字节的 pbuf 就是 93 KB，
-       超过 65535 后 tot_len 回绕，应用 read 会算错 avail，表现为 SSH/SCP
-       大文件多出/丢掉几 KB。按字节数限制未读队列，保证链 < 60000 字节。
+       recv_head 链的 tot_len 是 u16，不能让它回绕（应用 read 会算错 avail）。
+       上限必须取 TCP_WND，不能取一个比窗口小的常数（原来是 60000）：
+
+       lwIP 在补上乱序空洞时，会把「刚到的段 + 后续连续 ooseq 段」拼成
+       一条 pbuf 链交给 recv 回调，长度可以接近整个接收窗口（64240）。
+       如果这里用一个更小的上限把这条链拒掉，lwIP 会把它存进
+       pcb->refused_data；之后只要 pcb->rcv_ann_wnd != 0，收到含数据的
+       重传段时 lwIP 既不重投递、也不回 ACK，直接丢弃
+       （tcp_in.c: refused_data != NULL && tcplen > 0 → goto aborted）。
+       应用侧又因为队列里没有数据可读、永远不会 tcp_recved()，窗口就
+       永久停在 TCP_WND - 链长（实测 2029 = 64240 - 62211），下载
+       在 15~22 MB 处彻底停住。
+
+       合法数据满足「应用队列 + refused_data + ooseq ≤ TCP_WND」，
+       所以按 TCP_WND 判不会误拒；同时 64240 < 65535，链长不会回绕。
     */
-    if (sk->recv_count >= KSOCK_RECV_QMAX || sk->recv_bytes + p->tot_len > 60000U) {
+    if (sk->recv_count >= KSOCK_RECV_QMAX || sk->recv_bytes + p->tot_len > TCP_WND) {
         return ERR_MEM;
     }
 

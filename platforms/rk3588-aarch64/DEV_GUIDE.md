@@ -18,8 +18,8 @@ SD 卡布局（MBR）
 
 宿主机 (192.168.100.1)                       RK3588 (192.168.100.2)
   enx207bd2d4d4e9  ──── 网线 ────  2.5G 网口 (PCIe RTL8125)
-  /dev/ttyUSB0  ──── 调试串口 ────  UART2 1500000 8N1
-  /dev/ttyUSB1  ──── 继电器 ──────  板子电源
+  /dev/ttyUSB1  ──── 调试串口 ────  UART2 1500000 8N1
+  /dev/ttyUSB0  ──── 继电器 ──────  板子电源
 ```
 
 ## 1. 编译
@@ -287,6 +287,7 @@ r8169 改成 RX 256 / TX 16 + 非阻塞 TX 后，从宿主本地 HTTP 下载到
 |---|---|---|
 | 5 MiB | 0.45 s | **~11.1 MB/s（≈89 Mbps）** |
 | 10 MiB | 0.91 s | **~11.0 MB/s** |
+| 256 MiB | 22.6 s | **~11.3 MB/s（≈91 Mbps）** |
 
 这已经贴着 host 侧 USB `cdc_ncm` 100M 网卡的线速。之前每次下载刷屏的
 `rx status=0x0015/0x0011` 是 RX overflow；日志本身在 1.5 Mbaud 串口上
@@ -306,12 +307,38 @@ pip 一边收一边写 cache/解包到 `site-packages`，lwext4 的 2–4 KiB �
 受卡的程序延迟限制。96 MiB 块缓存只加速读（`driver/blk/blk_cache.c`
 是 read-only + 写失效），不加速写。
 
-另外，host 侧 `cdc_ncm` 在 20 MB 以上的连续下载偶尔丢一个包（`ss` 里
-`snd_wnd` 缩到 2029、`lost:1/retrans:1/10`、`tx_reason_ntb_full/timeout`
-很高），lwIP 的窗口会因此卡在很小；5/10 MiB 稳定，20/50 MiB 会停。
-这是 host USB NCM + lwIP 丢包恢复的问题，不是 r8169 描述符环；要彻底
-解决需要换稳定网卡或改 lwIP 的窗口/丢包恢复。
 - rootfs 里没有 `scp`/`sftp`（dropbearmulti 不带 scp），需要传文件时
   可以用 `ssh ... 'cat > ...'`；注意大流量 `cat` 目前仍有 dropbear/ksock
   的流式数据问题（`nc`/内核 TCP 64 KiB 已 md5 校验通过，说明网卡和
   TCP 路径正常）。
+
+### 8.2 20 MB 以上下载停住：已修复（ksocket 上限，不是网卡）
+
+以前这里记的是「host `cdc_ncm` 在 20 MB 以上丢一个包 → `snd_wnd` 缩到
+2029 → 5/10 MiB 稳定、20/50 MiB 会停，要换稳定网卡」。丢包只是触发条件，
+真正根因在 `kernel/linux/net/ksocket.c`：
+
+- `ksock_tcp_recv_cb()` 把 60000 字节写死成未读队列上限；
+- lwIP 补乱序空洞时交上来的 pbuf 链可以接近整个 `TCP_WND`（64240），
+  超过 60000 的链被**永远**拒收 → 进 `pcb->refused_data`；
+- 之后 `tcp_in.c` 在 `refused_data != NULL && tcplen > 0` 且窗口非 0 时
+  既不重投递、也不回 ACK，重传段被静默丢弃；
+- 应用侧队列没有数据，`poll()` 不可读，永远不会 `tcp_recved()` → 窗口
+  永久停在 2029（= 64240 - 62211），下载彻底停住。
+
+修复是把上限改成 `TCP_WND`（64240 < 65535，u16 链长不会回绕），并加
+`_Static_assert`。修复后在 0.1% / 0.5% / 1% netem 丢包下，256 MB 都完整
+下完；1% 丢包复测窗口最低到 1460（在途约 62780 字节，远超旧上限），
+690 次重传后仍 rc=0。clean 22.6 s。
+根因、抓包证据和验证数据见
+[`docs/bugfix/RK3588_ETH_TCP_STALL.md`](../../docs/bugfix/RK3588_ETH_TCP_STALL.md)。
+
+宿主侧另有一个坑：`enx207bd2d4d4e9` 上的 `192.168.100.1/24` 原来是手工
+地址，板子重启/链路 down-up 后会被 NetworkManager 清掉（U-Boot TFTP 报
+`ARP Retry count exceeded`）。现已加进 `k3-direct` profile，重启后仍在；
+换机器/profile 被删时补：
+
+```bash
+sudo nmcli con mod k3-direct +ipv4.addresses 192.168.100.1/24
+sudo nmcli device reapply enx207bd2d4d4e9
+```
