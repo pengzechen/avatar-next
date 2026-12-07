@@ -259,7 +259,7 @@ static void rtl8852be_read_bars(void)
     }
 
     if (g_w.bar_is_io[0] || g_w.bar[0] == 0U) {
-        KLOG_WARN("\n[rtl8852be] BAR0 is %s (addr=0x%llx); 8852BE expects a memory BAR0\n",
+        KLOG_WARN("[rtl8852be] BAR0 is %s (addr=0x%llx); 8852BE expects a memory BAR0\n",
                   g_w.bar_is_io[0] ? "I/O" : "empty", (unsigned long long)g_w.bar[0]);
     }
 }
