@@ -336,7 +336,7 @@ void rtw89_mlme_poll_once(void)
     if (!rtwdev)
         return;
     if (rtwdev->hci.ops && rtwdev->hci.ops->napi_poll)
-        rtwdev->hci.ops->napi_poll(&rtwdev->napi, 64);
+        rtwdev->hci.ops->napi_poll(&rtwdev->napi, 16);
 }
 
 /* ── 数据面窄接口（给 net/lwip_port/netif_wifi.c；不暴露 lwIP） ── */

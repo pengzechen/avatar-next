@@ -40,6 +40,7 @@
 #include "lwip/raw.h"
 #include "lwip/ip.h"
 #include "lwip/ip_addr.h"
+#include "lwip/netif.h"
 
 #define KSOCK_IPPROTO_TCP 6
 #define KSOCK_TCP_NODELAY 1
@@ -1184,6 +1185,15 @@ static int ksock_send_locked(int si, const void *buf, size_t len, int flags)
         ret = ksock_sendto_locked(si, buf, len, flags, sk->remote_addr, sk->remote_port);
     }
 
+    /*
+       127.0.0.1 的包只挂在 netif->loop_first 上，正常由 net-poll 的
+       netif_poll_all() 排空；net-poll 同时还要跑 WiFi/eth 轮询，localhost
+       的 RTT 会被拖到几十~几百 ms。发送后在本进程持 core lock 的上下文里
+       立即排空一次，localhost 的 echo reply 当场进 raw socket。
+    */
+    if (ret >= 0)
+        netif_poll_all();
+
 out:
     return ret;
 }
@@ -1355,6 +1365,9 @@ static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, u
     pbuf_free(p);
 
     ret = rc == ERR_OK ? (int)len : -105;
+
+    if (ret >= 0)
+        netif_poll_all();
 
 out:
     return ret;

@@ -236,18 +236,29 @@ void net_poll_once(void)
     if (!g_net_ready)
         return;
 
-    net_core_lock();
-    avatar_lwip_poll_rx(&g_lwip_netif);
-    /* WiFi RX + DHCP 进度（无 WiFi 构建是空桩） */
-    wifi_netif_poll();
     /*
-       NO_SYS=1 下 lo 的发送队列只能由应用主循环排空：netif_loop_output()
-       只是把包挂到 netif->loop_first，真正送回 ip_input() 的是
-       netif_poll()。漏掉这一句的症状是 TCP 三次握手包留在队列里，
-       127.0.0.1 的 connect 一直重传直到超时。
+       把一次 poll 拆成几段持锁，loopback 放最前面：
+       net-poll 在 CPU7 上持续跑 WiFi/eth，若整段都持着 lwIP core lock，
+       userspace 的 sendto/recvfrom（ping localhost、SSH）会被 WiFi 的
+       64 帧 napi 轮询挡在锁外 50~500ms。拆开后每一段的持锁时间大幅缩短，
+       且 loopback 不再排在 WiFi RX 后面。
     */
+    net_core_lock();
     netif_poll_all();
     sys_check_timeouts();
+    net_core_unlock();
+
+    net_core_lock();
+    avatar_lwip_poll_rx(&g_lwip_netif);
+    net_core_unlock();
+
+    /* WiFi RX + DHCP 进度（无 WiFi 构建是空桩） */
+    net_core_lock();
+    wifi_netif_poll();
+    net_core_unlock();
+
+    net_core_lock();
+    netif_poll_all();
     bwtest_poll();
     net_core_unlock();
 }
