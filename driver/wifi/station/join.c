@@ -65,6 +65,19 @@ int mlme_send_assoc(const struct mlme_ap *ap)
     *p++ = 0x60;
     *p++ = 0x6c;
 
+    /* WMM Parameter IE（AP 需要 AC 参数） */
+    *p++ = 221;
+    *p++ = 24;
+    *p++ = 0x00; *p++ = 0x50; *p++ = 0xf2; *p++ = 0x01;
+    *p++ = 0x01; /* version */
+    *p++ = 0x00; /* QoS info */
+    *p++ = 0x00; /* reserved */
+    *p++ = 0x03; *p++ = 0xa4; *p++ = 0x00; *p++ = 0x00; /* BE */
+    *p++ = 0x27; *p++ = 0xa4; *p++ = 0x00; *p++ = 0x00; /* BK */
+    *p++ = 0x42; *p++ = 0x43; *p++ = 0x5e; *p++ = 0x00; /* VI */
+    *p++ = 0x62; *p++ = 0x32; *p++ = 0x2f; *p++ = 0x00; /* VO */
+    *p++ = 0x00;
+
     /*
        STA 的 HT Capabilities IE（AP 在 beacon 里带 HT IE 才发）：
        20MHz only + SGI20，MCS0..7，不启用 A-MPDU（先测 HT 单帧）。
