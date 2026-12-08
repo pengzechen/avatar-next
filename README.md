@@ -53,7 +53,10 @@
   [K3 执行类设计](docs/hetero/K3_EXEC_CLASS.md)
 - **RK3588**：[RK3588_PORTING.md](platforms/rk3588-aarch64/RK3588_PORTING.md)、
   [AARCH64_GUEST_NPU.md](docs/vmm/AARCH64_GUEST_NPU.md)
-- **SG2002**：[SG2002 Busybox Bring-up](docs/bugfix/hardware/SG2002_BUSYBOX_BRINGUP_NOTES.md)
+- **SG2002**（LicheeRV Nano / Milk-V Duo S）：
+  [SG2002 Busybox Bring-up](docs/bugfix/hardware/SG2002_BUSYBOX_BRINGUP_NOTES.md)、
+  [SG2002_QUICKSTART.md](platforms/sg2002-riscv64/SG2002_QUICKSTART.md)（串口 / 造卡 / 上电 / 预期输出）、
+  [SG2002_PORTING.md](platforms/sg2002-riscv64/SG2002_PORTING.md)（板级差异、启动链、Bug 记录）
 
 ---
 
