@@ -43,7 +43,9 @@
 #include "driver/wifi_data_path.h"
 #include "driver/wifi_station.h"
 #include "string.h"
-#include <stdarg.h>
+#include "wifi_log.h"
+#include "wifi_pci_cfg.h"
+#include "rtw89_adapter/adapter.h"
 
 /* ── PCI 配置空间 ─────────────────────────────────────────────────── */
 #define PCI_CFG_VENDOR_ID   0x00U
@@ -142,28 +144,6 @@ static struct {
     uint8_t fw_ver[4];
 } g_w;
 
-static inline uint32_t wifi_cfg_rd32(uint32_t off)
-{
-    return read32((const volatile void *)(g_w.cfg + off));
-}
-
-static inline void wifi_cfg_wr32(uint32_t off, uint32_t val)
-{
-    write32(val, (volatile void *)(g_w.cfg + off));
-}
-
-static inline uint8_t wifi_cfg_rd8(uint32_t off)
-{
-    uint32_t v = wifi_cfg_rd32(off & ~0x3U);
-    return (uint8_t)(v >> ((off & 0x3U) * 8U));
-}
-
-static inline uint16_t wifi_cfg_rd16(uint32_t off)
-{
-    uint32_t v = wifi_cfg_rd32(off & ~0x3U);
-    return (uint16_t)(v >> ((off & 0x2U) * 8U));
-}
-
 /*
    把 iATU 的 region 0 编程成 "CPU 0xf2000000 -> 指定 (bus,dev,fn) 的
    config 空间"。完全照搬 DWC 的 dw_pcie_prog_outbound_atu(CFG0)：
@@ -193,15 +173,15 @@ static bool rk_pcie_atu_prog_cfg0(uintptr_t atu, uint32_t busdev)
 
 static void rtl8852be_read_caps(void)
 {
-    uint16_t status = wifi_cfg_rd16(PCI_CFG_STATUS);
-    uint8_t ptr = wifi_cfg_rd8(PCI_CFG_CAP_PTR);
+    uint16_t status = wifi_cfg_read16(g_w.cfg, PCI_CFG_STATUS);
+    uint8_t ptr = wifi_cfg_read8(g_w.cfg, PCI_CFG_CAP_PTR);
 
     if (!(status & PCI_STATUS_CAP_LIST) || ptr == 0U)
         return;
 
     for (unsigned i = 0; i < 48U && ptr != 0U; i++) {
-        uint8_t id = wifi_cfg_rd8(ptr);
-        uint8_t next = wifi_cfg_rd8(ptr + 1U);
+        uint8_t id = wifi_cfg_read8(g_w.cfg, ptr);
+        uint8_t next = wifi_cfg_read8(g_w.cfg, ptr + 1U);
 
         switch (id) {
         case PCI_CAP_ID_PM:
@@ -232,7 +212,7 @@ static void rtl8852be_read_bars(void)
 {
     for (unsigned i = 0; i < 6U; i++) {
         uint32_t off = PCI_CFG_BAR0 + i * 4U;
-        uint32_t lo = wifi_cfg_rd32(off);
+        uint32_t lo = wifi_cfg_read32(g_w.cfg, off);
         bool io = (lo & 0x1U) != 0U;
         uint64_t addr = (uint64_t)(lo & ~0xFU);
 
@@ -243,7 +223,7 @@ static void rtl8852be_read_bars(void)
            不是独立的 BAR。I/O BAR 永远是 32 位。
         */
         if (!io && (lo & 0x4U) != 0U && i < 5U) {
-            addr |= (uint64_t)wifi_cfg_rd32(off + 4U) << 32;
+            addr |= (uint64_t)wifi_cfg_read32(g_w.cfg, off + 4U) << 32;
             g_w.bar[i] = addr;
             i++;
             g_w.bar[i] = 0;
@@ -287,7 +267,7 @@ static bool rtl8852be_find(uint32_t preferred)
             if (!rk_pcie_atu_prog_cfg0(g_w.atu, b << 24))
                 return false;
 
-            uint32_t id = wifi_cfg_rd32(PCI_CFG_VENDOR_ID);
+            uint32_t id = wifi_cfg_read32(g_w.cfg, PCI_CFG_VENDOR_ID);
             uint16_t dev = (uint16_t)(id >> 16);
 
             if ((uint16_t)id == PCI_VENDOR_ID_REALTEK &&
@@ -316,22 +296,22 @@ static bool rtl8852be_setup_mmio_bar(void)
     }
 
     uint32_t off = PCI_CFG_BAR0 + RTL8852BE_BAR_IDX * 4U;
-    uint32_t old_lo = wifi_cfg_rd32(off);
-    uint32_t old_hi = wifi_cfg_rd32(off + 4U);
+    uint32_t old_lo = wifi_cfg_read32(g_w.cfg, off);
+    uint32_t old_hi = wifi_cfg_read32(g_w.cfg, off + 4U);
 
     /* 先关 memory decode，再改 BAR，避免改到一半的地址被设备解码 */
-    uint16_t cmd = wifi_cfg_rd16(PCI_CFG_COMMAND);
-    wifi_cfg_wr32(PCI_CFG_COMMAND, (uint32_t)(cmd & ~PCI_CMD_MEM_SPACE));
+    uint16_t cmd = wifi_cfg_read16(g_w.cfg, PCI_CFG_COMMAND);
+    wifi_cfg_write32(g_w.cfg, PCI_CFG_COMMAND, (uint32_t)(cmd & ~PCI_CMD_MEM_SPACE));
 
-    wifi_cfg_wr32(off, RTL8852BE_MMIO_PA);
-    wifi_cfg_wr32(off + 4U, 0);
+    wifi_cfg_write32(g_w.cfg, off, RTL8852BE_MMIO_PA);
+    wifi_cfg_write32(g_w.cfg, off + 4U, 0);
 
     /* 打开 memory decode + bus master */
-    wifi_cfg_wr32(PCI_CFG_COMMAND, (uint32_t)(cmd | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER));
+    wifi_cfg_write32(g_w.cfg, PCI_CFG_COMMAND, (uint32_t)(cmd | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER));
 
-    uint32_t new_lo = wifi_cfg_rd32(off);
-    uint32_t new_hi = wifi_cfg_rd32(off + 4U);
-    uint16_t new_cmd = wifi_cfg_rd16(PCI_CFG_COMMAND);
+    uint32_t new_lo = wifi_cfg_read32(g_w.cfg, off);
+    uint32_t new_hi = wifi_cfg_read32(g_w.cfg, off + 4U);
+    uint16_t new_cmd = wifi_cfg_read16(g_w.cfg, PCI_CFG_COMMAND);
 
     KLOG_DRIVER("[rtl8852be] BAR%u 0x%08x%08x -> 0x%08x%08x cmd=0x%04x\n", RTL8852BE_BAR_IDX, old_hi, old_lo, new_hi,
                 new_lo, new_cmd);
@@ -554,11 +534,11 @@ static int rtl8852be_probe(const device_t *dev)
         return -1;
     }
 
-    g_w.revision = wifi_cfg_rd8(PCI_CFG_REVISION);
-    g_w.header_type = wifi_cfg_rd8(PCI_CFG_HEADER_TYPE);
-    g_w.class_rev[0] = wifi_cfg_rd8(PCI_CFG_CLASS - 2U); /* prog-if */
-    g_w.class_rev[1] = wifi_cfg_rd8(PCI_CFG_CLASS - 1U); /* subclass */
-    g_w.class_rev[2] = wifi_cfg_rd8(PCI_CFG_CLASS);      /* base class */
+    g_w.revision = wifi_cfg_read8(g_w.cfg, PCI_CFG_REVISION);
+    g_w.header_type = wifi_cfg_read8(g_w.cfg, PCI_CFG_HEADER_TYPE);
+    g_w.class_rev[0] = wifi_cfg_read8(g_w.cfg, PCI_CFG_CLASS - 2U); /* prog-if */
+    g_w.class_rev[1] = wifi_cfg_read8(g_w.cfg, PCI_CFG_CLASS - 1U); /* subclass */
+    g_w.class_rev[2] = wifi_cfg_read8(g_w.cfg, PCI_CFG_CLASS);      /* base class */
 
     KLOG_DRIVER("[rtl8852be] bus=0x%x %04x:%04x rev=%02x class=%02x%02x%02x header=%02x\n", g_w.bus, g_w.vendor,
                 g_w.device, g_w.revision, g_w.class_rev[2], g_w.class_rev[1], g_w.class_rev[0], g_w.header_type);
@@ -587,11 +567,12 @@ static int rtl8852be_probe(const device_t *dev)
 
 #ifdef DRIVER_WIFI_RTW89_ADAPTER
     /* 验证上游 rtw89 的 struct/hci_ops/MMIO 路径已能在内核里跑 */
-    extern void rtw89_adapter_smoke_test(uintptr_t mmio_va);
     rtw89_adapter_smoke_test(device_mmio(RTL8852BE_MMIO_PA));
 
-    /* 走上游 rtw89_pci_probe()（core_init/chip_info_setup/资源映射） */
-    extern int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va);
+    /*
+       走上游 rtw89_pci_probe()，随后同步跑 core_start 和 station 的
+       扫描/关联/4-way。返回 0 只代表“没有硬失败”，连接结果看 /proc/wifi。
+    */
     (void)rtw89_adapter_probe(g_w.cfg, device_mmio(RTL8852BE_MMIO_PA));
 #endif
 
@@ -605,74 +586,65 @@ static int rtl8852be_probe(const device_t *dev)
     return 0;
 }
 
-/* /proc/wifi：串口丢字符时的可靠读出口。见 fs/pseudofs/pseudofs.c 的 wifi_read */
-extern int my_vsnprintf(char *buf, int size, const char *fmt, va_list va);
-
-static int wifi_printf(char *buf, int size, const char *fmt, ...)
+/*
+   里程碑字符串：只按“已做到哪一步”往回退，顺序不能换。
+   M5 由 wl0 是否 up 单独判断（DHCP 完成比 4-way 更靠后）。
+*/
+static const char *wifi_stage_name(const struct wifi_station_stats *st)
 {
-    va_list ap;
-    int n;
-
-    va_start(ap, fmt);
-    n = my_vsnprintf(buf, size, fmt, ap);
-    va_end(ap);
-    return n;
+    if (st->wpa_state >= 4)
+        return "M4 (4-way done, CCMP data ok)";
+    if (st->assoc_ok)
+        return "M3 (associated)";
+    if (st->rx_beacons)
+        return "M2b (beacon rx)";
+    if (rtw89_adapter_started())
+        return "M2 (MAC/BB/RF up)";
+    if (rtw89_adapter_ok())
+        return "M1 (fw downloaded, efuse read)";
+    return "M0 (probe failed)";
 }
 
+/* /proc/wifi：串口丢字符时的可靠读出口。见 fs/pseudofs/pseudofs.c 的 wifi_read */
 int wifi_status_dump(char *buf, size_t len)
 {
-    int cap = (int)len;
-    int n = 0;
+    struct wifi_dump d;
 
     if (!buf || len == 0)
         return 0;
 
-    n += wifi_printf(buf + n, cap - n, "pci: %04x:%04x bus=0x%x bar2=0x%x link=%u ltssm=0x%08x\n", g_w.vendor,
-                     g_w.device, g_w.bus, RTL8852BE_MMIO_PA, g_w.link_up ? 1U : 0U, g_w.ltssm);
+    wifi_dump_init(&d, buf, len);
+
+    wifi_dump_printf(&d, "pci: %04x:%04x bus=0x%x bar2=0x%x link=%u ltssm=0x%08x\n", g_w.vendor, g_w.device, g_w.bus,
+                     RTL8852BE_MMIO_PA, g_w.link_up ? 1U : 0U, g_w.ltssm);
 
     if (g_w.fw_path) {
-        n += wifi_printf(buf + n, cap - n, "fw: %s size=%llu mfw=%u nr=%u normal=%u ver=%u.%u.%u.%u\n",
-                         g_w.fw_path, (unsigned long long)g_w.fw_size, g_w.fw_mfw ? 1U : 0U, g_w.fw_nr,
-                         g_w.fw_normal, g_w.fw_ver[0], g_w.fw_ver[1], g_w.fw_ver[2], g_w.fw_ver[3]);
+        wifi_dump_printf(&d, "fw: %s size=%llu mfw=%u nr=%u normal=%u ver=%u.%u.%u.%u\n", g_w.fw_path,
+                         (unsigned long long)g_w.fw_size, g_w.fw_mfw ? 1U : 0U, g_w.fw_nr, g_w.fw_normal, g_w.fw_ver[0],
+                         g_w.fw_ver[1], g_w.fw_ver[2], g_w.fw_ver[3]);
     } else {
-        n += wifi_printf(buf + n, cap - n, "fw: not loaded\n");
+        wifi_dump_printf(&d, "fw: not loaded\n");
     }
 
 #ifdef DRIVER_WIFI_RTW89_ADAPTER
+    wifi_dump_printf(&d, "port: smoke=%u iso=0x%08x cfg1=0x%08x\n", rtw89_smoke_ok ? 1U : 0U, rtw89_smoke_iso,
+                     rtw89_smoke_cfg1);
     {
-        extern uint32_t rtw89_smoke_iso;
-        extern uint32_t rtw89_smoke_cfg1;
-        extern bool rtw89_smoke_ok;
-        n += wifi_printf(buf + n, cap - n, "port: smoke=%u iso=0x%08x cfg1=0x%08x\n", rtw89_smoke_ok ? 1U : 0U,
-                         rtw89_smoke_iso, rtw89_smoke_cfg1);
-    }
-    {
-        extern int rtw89_adapter_status_dump(char *buf, size_t len);
-        extern bool rtw89_adapter_ok(void);
-        extern bool rtw89_adapter_started(void);
         struct wifi_station_stats st;
         bool wl_up = wifi_data_path_is_ready();
 
         wifi_station_get_stats(&st);
-        n += rtw89_adapter_status_dump(buf + n, (size_t)(cap - n));
+        rtw89_adapter_status_dump(&d);
         if (wl_up)
-            n += wifi_printf(buf + n, cap - n, "stage: M5 (wl0 up, DHCP)\n");
+            wifi_dump_printf(&d, "stage: M5 (wl0 up, DHCP)\n");
         else
-            n += wifi_printf(buf + n, cap - n, "stage: %s\n",
-                             st.wpa_state >= 4 ? "M4 (4-way done, CCMP data ok)"
-                             : st.assoc_ok ? "M3 (associated)"
-                             : st.rx_beacons ? "M2b (beacon rx)"
-                             : rtw89_adapter_started() ? "M2 (MAC/BB/RF up)"
-                             : rtw89_adapter_ok() ? "M1 (fw downloaded, efuse read)"
-                             : "M0 (probe failed)");
+            wifi_dump_printf(&d, "stage: %s\n", wifi_stage_name(&st));
     }
 #else
-    n += wifi_printf(buf + n, cap - n, "stage: M0 (no rtw89 port)\n");
+    wifi_dump_printf(&d, "stage: M0 (no rtw89 port)\n");
 #endif
 
-    if (n > cap)
-        n = cap;
-    return n;
+    return wifi_dump_end(&d);
 }
 
 DRIVER_ENTRY(driver_rtl8852be) = {

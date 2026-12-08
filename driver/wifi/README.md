@@ -3,32 +3,81 @@
 `rtw89/` 是上游 Linux 6.2.15 的 8852B 子集（BSD-3-Clause，未修改）。
 本目录其余部分负责把它接到 Avatar OS，并在上面实现 station/WPA2。
 
-## 1. 目录布局
+## 1. 目录布局与分层
 
 ```text
 driver/wifi/
-├── rtl8852be.c          # 8852BE PCIe/设备入口
-├── probe.c              # rtw89_pci_probe/core_start + wifi_station_start()
-├── rtw8852be_info.c     # 8852BE chip info
+├── rtl8852be.c              # 板级入口：iATU / BAR2 重定位 / 固件头 / 可见性探测
+├── probe.c                  # rtw89_pci_probe -> core_start -> wifi_station_start 编排
+├── rtw8852be_info.c         # 8852BE chip/bus 描述体（无 Linux 入口）
+├── wifi_log.h               # /proc dump 累积器（wifi_dump_*）
+├── wifi_pci_cfg.h           # config 窗口 8/16/32-bit 访问（板级 + shim 共用）
 │
-├── rtw89_adapter/       # rtw89 专属适配 + Linux API shim
-│   ├── hci.c            # MMIO、hci_ops、smoke test
-│   ├── linux_compat.c   # PCI config、DMA、skb、固件加载、NAPI
-│   └── include/         # linux/、net/mac80211.h、rtw89_os.h
+├── station/                 # 自研 802.11 STA —— 不碰 PCIe / BAR / 描述符
+│   ├── station.c            #   状态、TX 服务、RX 分发、数据面入口
+│   ├── scan.c               #   BSS 表、beacon/probe 解析、信道设置
+│   ├── join.c               #   auth/assoc/deauth、vif/port、connect 编排
+│   ├── eapol.c              #   WPA2-PSK 4-way、PTK/GTK 安装
+│   ├── data.c               #   CCMP TX、RX LLC 解包、交给网络栈
+│   ├── frame.c              #   802.11 帧头 / LLC-SNAP 构造（纯字节操作）
+│   ├── stats.c              #   计数器所有者 + /proc 快照
+│   ├── config.c             #   /boot/wifi.conf、/etc/wifi.conf
+│   └── station_internal.h   #   私有状态（g_mlme_stats / g_mlme_target）与原型
 │
-├── station/             # 802.11 STA：scan/join/EAPOL/data/stats
-├── security/            # WPA2-PSK 密码学（硬件无关）
-├── mac80211/            # rtw89 -> station 的兼容桥
-└── rtw89/               # vendored，保持不动
+├── security/                # WPA2-PSK 密码学（硬件无关）
+├── mac80211/                # rtw89 -> station 的兼容桥（rx / tx / compat）
+├── rtw89_adapter/           # OS 适配 + Linux API shim
+│   ├── adapter.h            #   板级驱动 <-> 适配层的唯一接口
+│   ├── hci.c                #   MMIO、hci_ops、smoke test
+│   ├── linux_compat.c       #   时间/随机数/内存/hw 分配/固件/空桩
+│   ├── compat_pci.c         #   PCI config、生命周期、BAR、IRQ 向量
+│   ├── compat_dma.c         #   DMA 恒等区分配器 + mask/cache
+│   ├── compat_dma.h         #   分配器与 skb 共享的对齐粒度
+│   ├── compat_skb.c         #   sk_buff 最小实现
+│   └── include/             #   linux/、net/mac80211.h
+│       ├── rtw89_os.h       #   umbrella：include 子头 + 余下的对象/原型
+│       ├── rtw89_types.h    #   标量类型/属性/位宏/字节序
+│       └── rtw89_noop.h     #   语义不完整的空实现（含审计表）
+└── rtw89/                   # vendored（Linux 6.2.15 的 8852B 子集），保持不动
 ```
 
-`rtw89_adapter` 同时包含：
-- rtw89 专属的 HCI/MMIO（`hci.c`）；
-- Linux 内核 API shim（`linux_compat.c` + `include/`）。
+依赖方向（箭头 = 调用/数据流）：
 
-`station/`、`security/`、`mac80211/` 不直接碰 PCIe；目前 station 仍
-include rtw89 的类型/头，后续用 `wifi_hw_ops` 解耦。换 OS 时主要替换
-`rtw89_adapter` 的 shim 和网络适配层。
+```text
+              net/lwip_port/netif_wifi.c
+                   │ eth frame              ▲ eth frame
+                   ▼                        │
+      ┌──────────────── station/ ─────────────────┐
+      │ frame  scan  join  eapol  data  stats      │  802.11 语义 / WPA2 / BSS
+      └──────┬────────────────────────────▲───────┘
+             │ tx_request(desc_info)      │ ieee80211_rx_napi
+             ▼                            │
+      ┌──────────── rtw89/（vendored）─────────────┐
+      │ core  fw  mac  phy  pci  cam  efuse  ... │  desc / TX-RX 环 / FWDL
+      └──────┬────────────────────────────▲───────┘
+             │ hci.ops                    │ napi_poll
+             ▼                            │
+      ┌──────── rtw89_adapter/ ────────────────────┐
+      │ hci.c  compat_{pci,dma,skb}.c  linux_compat│  MMIO / skb / DMA / PCI
+      └──────┬────────────────────────────▲───────┘
+             │ BAR2 MMIO 0xf2200000      │ DMA 环
+             ▼                            │
+          RTL8852BE  (RF -> BB -> MAC -> PCIe)
+```
+
+四条边界规则：
+
+1. **只有 `rtl8852be.c` 碰 config 窗口和 BAR**；`station/` 里出现寄存器地址
+   就说明分层破了。
+2. `rtw89_adapter/` 只做“Linux 语义 → Avatar 语义”的转换，不承载 802.11
+   策略；策略在 `station/`。
+3. `rtw89/` 保持上游原样。要改行为只能在 adapter 里包一层，或者在
+   station 里自己构造帧（现在的 TX 就是后者）。
+4. 对外只暴露两个头：控制面 `driver/wifi_station.h`，数据面
+   `driver/wifi_data_path.h`。`station_internal.h` 不出这个目录。
+
+`station/` 目前仍 include rtw89 的类型/头（`struct rtw89_dev`、H2C API），
+这是已知的下一层解耦点：将来用 `wifi_hw_ops` 把这几个调用收成函数表。
 
 ## 2. 依赖面（对收编子集的实测统计）
 
@@ -36,7 +85,7 @@ include rtw89 的类型/头，后续用 `wifi_hw_ops` 解耦。换 OS 时主要�
 |---|---|---|---|
 | `ieee80211_*` | 393 | core.c (155), fw/mac/phy | `net/mac80211.h` 最小 shim + 用自研 MLME 替换 |
 | `skb_*` / `sk_buff` | 244 | fw.c (239) | 最小 skb 实现（head/data/tail/end/len/next + queue） |
-| `pci_*` | 770 | pci.c | `linux/pci.h` shim，落到 `rtw89_adapter/linux_compat.c` |
+| `pci_*` | 770 | pci.c | `linux/pci.h` shim，落到 `rtw89_adapter/compat_pci.c` |
 | `dma_*` | 343 | pci.c, fw.c | 恒等 DMA 区 + cache clean/invalidate |
 | `debugfs` | 178 | core.c, mac.c, phy.c | 空实现（`debugfs_create_*` 返回 NULL） |
 | `read_poll_timeout` | 58 | mac.c, pci.c | 用 `timer_delay_us` 的轮询循环实现 |
@@ -146,7 +195,7 @@ chanctx、key flags 后：
 kernel 从 782 KB 长到 1.36 MB；真机启动正常，`/proc/wifi` 的
 `port: smoke=1 iso=0x51dcfee1 cfg1=0x0c491d3d` 与之前一致。
 
-运行期实现（`rtw89_adapter/linux_compat.c`）：
+运行期实现（`rtw89_adapter/linux_compat.c` + `compat_pci.c` / `compat_dma.c` / `compat_skb.c`）：
 
 | 类别 | 实现 |
 |---|---|
@@ -191,7 +240,8 @@ stage: M1 (fw downloaded, efuse read)
    设备读到的固件数据不对；改成从 0xED000000 恒等 DMA 区分配后通过。
 3. **`my_vsnprintf` 收的是 va_list**，不是变参：在 `rtw89_adapter_status_dump`
    里直接当 printf 用，把参数当 va_list 解引用，导致整机 FD 耗尽、读
-   `/proc/wifi` 挂死。加了一层 `rt_printf(va_list)` 包装。
+   `/proc/wifi` 挂死。当时加了一层 `va_list` 包装；现在统一收敛到
+   `wifi_log.h` 的 `wifi_dump_printf()`（见 §1 的目录布局）。
 
 ## M2 达成：MAC/BB/RF 初始化 + HCI start（2026-12-06）
 
@@ -406,7 +456,7 @@ psk=1234567890
 当前分层的详细分析、目标结构和 “数据面边界 → 统计快照 → Station 分解 → 生命周期反转 → Bus/OS 分离 → 功能扩展”的迁移计划见
 [`docs/wifi/ARCHITECTURE.md`](../../../docs/wifi/ARCHITECTURE.md)。
 
-## 边角符号审计（rtw89_adapter/linux_compat.c）
+## 边角符号审计（rtw89_adapter/linux_compat.c，PCI/DMA/skb 见 compat_*.c）
 
 这些不是可选符号：用 `nm -u build/<p>/driver/*.o` 可以看到它们都被
 编译进来的上游对象引用，删掉会直接 `undefined reference`。

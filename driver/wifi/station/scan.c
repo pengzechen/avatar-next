@@ -77,9 +77,9 @@ void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
     }
 
     if (probe_resp)
-        rtw89_rx_probe_resp++;
+        g_mlme_stats.rx_probe_resp++;
     else
-        rtw89_rx_beacons++;
+        g_mlme_stats.rx_beacons++;
 
     int slot = -1;
     for (int i = 0; i < g_ap_count; i++) {
@@ -97,11 +97,11 @@ void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
 
     struct mlme_ap *ap = &g_aps[slot];
     memcpy(ap->bssid, bssid, 6);
-    memcpy(rtw89_rx_bssid, bssid, 6);
+    memcpy(g_mlme_stats.rx_bssid, bssid, 6);
     ap->ssid_len = ssid_len;
     memcpy(ap->ssid, ssid, ssid_len);
     ap->ssid[ssid_len] = 0;
-    memcpy(rtw89_rx_ssid, ap->ssid, 33);
+    memcpy(g_mlme_stats.rx_ssid, ap->ssid, 33);
     ap->ch = ch;
     ap->band = ch >= 36 ? RTW89_BAND_5G : RTW89_BAND_2G;
     ap->capab = capab;
@@ -116,7 +116,3 @@ void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
         KLOG_INFO("[mlme] found AP %s (%02x:%02x:%02x:%02x:%02x:%02x) ch%u rsn=%u\n", ap->ssid, bssid[0], bssid[1],
                   bssid[2], bssid[3], bssid[4], bssid[5], ch, rsn_len);
 }
-
-/* ── WPA2-PSK 4-way（M4）─────────────────────────────────────── */
-
-/* 把一段 EAPOL 帧包进 802.11 Data(ToDS) + LLC/SNAP(0x888e) 发出去 */

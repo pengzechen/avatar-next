@@ -20,21 +20,12 @@ int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
 {
     uint8_t f[24 + 8 + 1600];
     uint64_t pn = ++g_wpa.tx_pn;
-    uint8_t *h = f + 24;
+    uint8_t *h;
 
     if (plen > 1600)
         return -EINVAL;
 
-    f[0] = 0x08;
-    f[1] = 0x41; /* Data, ToDS, Protected */
-    f[2] = 0;
-    f[3] = 0;
-    memcpy(f + 4, rtw89_mlme_bssid, 6);        /* addr1: BSSID */
-    memcpy(f + 10, g_mlme_dev->efuse.addr, 6); /* addr2: SA */
-    memcpy(f + 16, da, 6);                     /* addr3: DA */
-    f[22] = (uint8_t)((g_seq << 4) & 0xff);
-    f[23] = (uint8_t)(((g_seq << 4) >> 8) & 0xff);
-    g_seq++;
+    h = mlme_put_data_hdr(f, 0x41 /* Data, ToDS, Protected */, g_mlme_target.bssid, da);
 
     /* CCMP header：PN5 PN4 0 (ExtIV|keyid) PN3 PN2 PN1 PN0 */
     h[0] = (uint8_t)(pn >> 40);
@@ -46,17 +37,9 @@ int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
     h[6] = (uint8_t)(pn >> 8);
     h[7] = (uint8_t)pn;
 
-    memcpy(f + 32, payload, plen);
+    memcpy(h + 8, payload, plen);
     return mlme_tx_ex_sec(f, 32 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
 }
-
-/*
-   4-way 完成后的加密通路自检：发一个 CCMP 加密的 ARP request
-   （问网关 192.168.100.1，源 IP 用 192.168.100.50，避免和有线网卡冲突）。
-   AP 解密并转发后，网关的 ARP reply 会加密回来；RX 侧能解出 LLC/0x0806
-   就证明 PTK/GTK 装进硬件且双向加解密都通了。
-*/
-
 
 /* 把 AP→STA 的 802.11 Data 帧解成以太网帧交给 lwIP */
 void mlme_deliver_eth(const uint8_t *p, unsigned int len, unsigned int llc_off, uint16_t proto)
@@ -96,7 +79,7 @@ void mlme_deliver_eth(const uint8_t *p, unsigned int len, unsigned int llc_off, 
     memcpy(eth + 14, pay, plen);
 
     if (g_link_rx_cb && g_link_rx_cb(g_link_rx_ctx, eth, 14 + plen) == 0)
-        rtw89_rx_to_stack++;
+        g_mlme_stats.rx_to_stack++;
 }
 
 /* 数据帧里的 EAPOL：802.11 头 + LLC/SNAP(0x888e) + EAPOL */
@@ -111,16 +94,16 @@ void mlme_rx_data(const uint8_t *p, unsigned int len)
     unsigned int llc_off = off;
     bool llc;
 
-    rtw89_rx_data_frames++;
+    g_mlme_stats.rx_data_frames++;
     if (to_me)
-        rtw89_rx_to_me++;
+        g_mlme_stats.rx_to_me++;
     if (to_me && (fc & 0x4000)) {
-        rtw89_rx_protected++;
-        if (rtw89_rx_protected <= 6)
+        g_mlme_stats.rx_protected++;
+        if (g_mlme_stats.rx_protected <= 6)
             KLOG_INFO(
                 "[mlme] protected#%u: fc=0x%04x len=%u off=%u a1=%02x:%02x:%02x:%02x:%02x:%02x a3=%02x:%02x:%02x:%02x:%02x:%02x first=%02x%02x%02x%02x\n",
-                rtw89_rx_protected, fc, len, off, p[4], p[5], p[6], p[7], p[8], p[9], p[16], p[17], p[18], p[19], p[20],
-                p[21], p[off], p[off + 1], p[off + 2], p[off + 3]);
+                g_mlme_stats.rx_protected, fc, len, off, p[4], p[5], p[6], p[7], p[8], p[9], p[16], p[17], p[18], p[19],
+                p[20], p[21], p[off], p[off + 1], p[off + 2], p[off + 3]);
     }
 
     if (len < off + 8)
@@ -133,8 +116,8 @@ void mlme_rx_data(const uint8_t *p, unsigned int len)
     }
     if (!llc) {
         if (to_me && protected) {
-            rtw89_rx_llc_bad++;
-            if (rtw89_rx_llc_bad <= 4)
+            g_mlme_stats.rx_llc_bad++;
+            if (g_mlme_stats.rx_llc_bad <= 4)
                 KLOG_INFO("[mlme] protected LLC not found: fc=0x%04x len=%u bytes=%02x%02x%02x%02x %02x%02x%02x%02x\n",
                           fc, len, p[off], p[off + 1], p[off + 2], p[off + 3], p[off + 4], p[off + 5], p[off + 6],
                           p[off + 7]);
@@ -144,21 +127,21 @@ void mlme_rx_data(const uint8_t *p, unsigned int len)
 
     uint16_t proto = (uint16_t)((p[llc_off + 6] << 8) | p[llc_off + 7]);
     if (to_me || group) {
-        rtw89_rx_llc_ok++;
-        if (rtw89_rx_llc_ok <= 10)
-            KLOG_INFO("[mlme] rx llc#%u: proto=0x%04x fc=0x%04x len=%u llc_off=%u to_me=%u group=%u\n", rtw89_rx_llc_ok,
-                      proto, fc, len, llc_off, to_me ? 1 : 0, group ? 1 : 0);
+        g_mlme_stats.rx_llc_ok++;
+        if (g_mlme_stats.rx_llc_ok <= 10)
+            KLOG_INFO("[mlme] rx llc#%u: proto=0x%04x fc=0x%04x len=%u llc_off=%u to_me=%u group=%u\n",
+                      g_mlme_stats.rx_llc_ok, proto, fc, len, llc_off, to_me ? 1 : 0, group ? 1 : 0);
 
         const uint8_t *pay = p + llc_off + 8;
         unsigned int paylen = len - llc_off - 8;
         if (proto == 0x0806) {
-            rtw89_rx_arp++;
+            g_mlme_stats.rx_arp++;
         }
-        if (proto == 0x0806 && paylen >= 28 && rtw89_rx_llc_ok <= 20) {
+        if (proto == 0x0806 && paylen >= 28 && g_mlme_stats.rx_llc_ok <= 20) {
             KLOG_INFO("[mlme] ARP: op=%u sha=%02x:%02x:%02x:%02x:%02x:%02x spa=%u.%u.%u.%u tpa=%u.%u.%u.%u\n",
                       (pay[6] << 8) | pay[7], pay[8], pay[9], pay[10], pay[11], pay[12], pay[13], pay[14], pay[15],
                       pay[16], pay[17], pay[24], pay[25], pay[26], pay[27]);
-        } else if (proto == 0x0800 && paylen >= 20 && rtw89_rx_llc_ok <= 20) {
+        } else if (proto == 0x0800 && paylen >= 20 && g_mlme_stats.rx_llc_ok <= 20) {
             unsigned int ihl = (unsigned int)(pay[0] & 0x0f) * 4;
             KLOG_INFO("[mlme] IPv4: %u.%u.%u.%u -> %u.%u.%u.%u proto=%u len=%u\n", pay[12], pay[13], pay[14], pay[15],
                       pay[16], pay[17], pay[18], pay[19], pay[9], (pay[2] << 8) | pay[3]);
@@ -180,7 +163,7 @@ void mlme_rx_data(const uint8_t *p, unsigned int len)
         */
         bool from_ds = (fc & 0x0200) != 0;
         bool tods = (fc & 0x0100) != 0;
-        if (from_ds && !tods && memcmp(p + 10, rtw89_mlme_bssid, 6) == 0 && proto != 0x888e)
+        if (from_ds && !tods && memcmp(p + 10, g_mlme_target.bssid, 6) == 0 && proto != 0x888e)
             mlme_deliver_eth(p, len, llc_off, proto);
     }
     if (proto != 0x888e)
@@ -190,15 +173,15 @@ void mlme_rx_data(const uint8_t *p, unsigned int len)
     unsigned int elen = len - llc_off - 8;
     uint8_t etype = e[1];
 
-    rtw89_eapol_rx++;
-    if (rtw89_eapol_rx <= 8) {
+    g_mlme_stats.eapol_rx++;
+    if (g_mlme_stats.eapol_rx <= 8) {
         uint16_t ki = elen >= 7 ? mlme_be16(e + 5) : 0;
         unsigned int pdu = elen >= 4 ? 4u + mlme_be16(e + 2) : 0;
         unsigned int kdl = elen >= 99 ? mlme_be16(e + 97) : 0;
         KLOG_INFO(
             "[mlme] eapol#%u: fc=0x%04x len=%u off=%u etype=%u elen=%u pdu=%u kdlen=%u key_info=0x%04x a1=%02x:%02x:%02x:%02x:%02x:%02x a2=%02x:%02x:%02x:%02x:%02x:%02x\n",
-            rtw89_eapol_rx, fc, len, llc_off, etype, elen, pdu, kdl, ki, p[4], p[5], p[6], p[7], p[8], p[9], p[10],
-            p[11], p[12], p[13], p[14], p[15]);
+            g_mlme_stats.eapol_rx, fc, len, llc_off, etype, elen, pdu, kdl, ki, p[4], p[5], p[6], p[7], p[8], p[9],
+            p[10], p[11], p[12], p[13], p[14], p[15]);
     }
     if (etype != 3 || elen < 99)
         return;

@@ -15,34 +15,16 @@
 #include "rtw89_os.h"
 #include "core.h"
 #include "pci.h"
-#include "reg.h"
-#include "chan.h"
 #include "driver/wifi_station.h"
 #include "security/wpa.h"
+#include "wifi_log.h"
+#include "rtw89_adapter/adapter.h"
 
-#include <stdarg.h>
-
-extern int my_vsnprintf(char *buf, int size, const char *fmt, va_list va);
-
-/* my_vsnprintf 收的是 va_list，不能在变参函数里直接当 printf 用 */
-static int rt_printf(char *buf, int size, const char *fmt, ...)
-{
-    va_list ap;
-    int n;
-
-    va_start(ap, fmt);
-    n = my_vsnprintf(buf, size, fmt, ap);
-    va_end(ap);
-    return n;
-}
-
+/*
+   8852BE 的 chip/bus 描述体只在 rtw8852be_info.c 里定义（上游同名文件
+   带 module_pci_driver 入口，没有编进来），没有头文件声明。
+*/
 extern const struct rtw89_driver_info rtw89_8852be_info;
-int rtw89_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id);
-int rtw89_mac_partial_init(struct rtw89_dev *rtwdev);
-int rtw89_core_start(struct rtw89_dev *rtwdev);
-void rtw89_chan_create(struct rtw89_chan *chan, uint8_t center_chan, uint8_t primary_chan, enum rtw89_band band,
-                       enum rtw89_bandwidth bandwidth);
-bool rtw89_assign_entity_chan(struct rtw89_dev *rtwdev, enum rtw89_sub_entity_idx idx, const struct rtw89_chan *new);
 
 static struct pci_dev g_pdev;
 static struct pci_bus g_bus;
@@ -53,10 +35,22 @@ static int g_start_rc = -2;
 static bool g_probe_done;
 static struct rtw89_dev *g_rtwdev;
 
-uint32_t rtw89_adapter_chip_id;
-uint8_t rtw89_adapter_cv;
-uint32_t rtw89_wpa_ok;
-uint8_t rtw89_adapter_efuse_valid;
+/* probe 后缓存的芯片身份，只给 /proc/wifi 的 dump 用。 */
+static uint32_t g_chip_id;
+static uint8_t g_cv;
+static uint8_t g_efuse_valid;
+static uint32_t g_wpa_selftest_ok;
+
+static void adapter_capture_identity(struct rtw89_dev *rtwdev)
+{
+    g_rtwdev = rtwdev;
+    if (!rtwdev)
+        return;
+
+    g_chip_id = rtwdev->chip ? (uint32_t)rtwdev->chip->chip_id : 0;
+    g_cv = rtwdev->hal.cv;
+    g_efuse_valid = rtwdev->efuse.valid ? 1U : 0U;
+}
 
 int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
 {
@@ -85,12 +79,9 @@ int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
 
     struct ieee80211_hw *hw = (struct ieee80211_hw *)g_pdev.drvdata;
     if (hw && hw->priv) {
-        g_rtwdev = (struct rtw89_dev *)hw->priv;
-        rtw89_adapter_chip_id = g_rtwdev->chip ? (uint32_t)g_rtwdev->chip->chip_id : 0;
-        rtw89_adapter_cv = g_rtwdev->hal.cv;
-        rtw89_adapter_efuse_valid = g_rtwdev->efuse.valid ? 1U : 0U;
-        KLOG_INFO("[rtw89] probe state: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc, rtw89_adapter_chip_id,
-                  rtw89_adapter_cv, rtw89_adapter_efuse_valid);
+        adapter_capture_identity((struct rtw89_dev *)hw->priv);
+        KLOG_INFO("[rtw89] probe state: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc, g_chip_id, g_cv,
+                  g_efuse_valid);
     }
 
     if (g_probe_rc) {
@@ -104,14 +95,9 @@ int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
         return g_probe_rc;
     }
 
-    g_rtwdev = (struct rtw89_dev *)hw->priv;
-    if (g_rtwdev) {
-        rtw89_adapter_chip_id = g_rtwdev->chip ? (uint32_t)g_rtwdev->chip->chip_id : 0;
-        rtw89_adapter_cv = g_rtwdev->hal.cv;
-        rtw89_adapter_efuse_valid = g_rtwdev->efuse.valid ? 1U : 0U;
-        KLOG_INFO("[rtw89] pci_probe ok: chip_id=0x%x cv=%u efuse_valid=%u\n", rtw89_adapter_chip_id, rtw89_adapter_cv,
-                  rtw89_adapter_efuse_valid);
-    }
+    adapter_capture_identity((struct rtw89_dev *)hw->priv);
+    if (g_rtwdev)
+        KLOG_INFO("[rtw89] pci_probe ok: chip_id=0x%x cv=%u efuse_valid=%u\n", g_chip_id, g_cv, g_efuse_valid);
 
     /* M2：FWDL 之后的 MAC/BB/RF 初始化 + HCI start */
     if (g_rtwdev) {
@@ -125,7 +111,7 @@ int rtw89_adapter_probe(uintptr_t cfg_va, uintptr_t bar2_va)
     /* M2b/M3：扫描 + 自研 auth/assoc */
     if (g_rtwdev && g_start_rc == 0) {
         char wmsg[160];
-        rtw89_wpa_ok = wifi_wpa_selftest(wmsg, sizeof(wmsg)) ? 1U : 0U;
+        g_wpa_selftest_ok = wifi_wpa_selftest(wmsg, sizeof(wmsg)) ? 1U : 0U;
         KLOG_INFO("[rtw89] %s", wmsg);
         int rc = wifi_station_start(g_rtwdev);
         if (rc)
@@ -145,36 +131,34 @@ bool rtw89_adapter_started(void)
     return g_start_rc == 0;
 }
 
-int rtw89_adapter_status_dump(char *buf, size_t len)
+void rtw89_adapter_status_dump(struct wifi_dump *d)
 {
-    int cap = (int)len;
-    int n = 0;
     struct wifi_station_stats st;
 
+    /*
+       计数器是 u32、无锁：先整体拷一份再格式化，避免同一行里前后取到
+       不同时刻的值。
+    */
     wifi_station_get_stats(&st);
 
-    n += rt_printf(buf + n, cap - n, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc, rtw89_adapter_chip_id,
-                   rtw89_adapter_cv, rtw89_adapter_efuse_valid);
-    n += rt_printf(buf + n, cap - n, "start: rc=%d wpa_selftest=%u\n", g_start_rc, rtw89_wpa_ok);
-    n += rt_printf(buf + n, cap - n, "eapol: rx=%u msg1=%u data_frames=%u auth_rx=%u assoc_rx=%u\n", st.eapol_rx,
-                   st.eapol_msg1, st.rx_data_frames, st.auth_rx, st.assoc_rx);
-    n += rt_printf(buf + n, cap - n, "wpa: state=%u msg2_tx=%u msg3_rx=%u msg4_tx=%u mic_ok=%u mic_bad=%u\n",
-                   st.wpa_state, st.eapol_msg2_tx, st.eapol_msg3_rx, st.eapol_msg4_tx, st.eapol_mic_ok,
-                   st.eapol_mic_bad);
-    n += rt_printf(buf + n, cap - n, "data: to_me=%u protected=%u llc_ok=%u llc_bad=%u to_stack=%u\n", st.rx_to_me,
-                   st.rx_protected, st.rx_llc_ok, st.rx_llc_bad, st.rx_to_stack);
-    n += rt_printf(buf + n, cap - n, "mgmt: rx=%u auth_rx=%u assoc_rx=%u deauth_rx=%u\n", st.rx_mgmt, st.auth_rx,
-                   st.assoc_rx, st.deauth_rx);
-    n += rt_printf(buf + n, cap - n, "eth: tx_ok=%u tx_err=%u (mem=%u nospc=%u other=%u) rx_arp=%u\n", st.tx_eth_ok,
-                   st.tx_eth_err, st.tx_eth_enomem, st.tx_eth_enospc, st.tx_eth_eother, st.rx_arp);
-    n += rt_printf(buf + n, cap - n, "vif: ok=%u add_rc=%u assoc_rc=%u mac_id=%u port_cfg=0x%08x cam_ctrl=0x%08x\n",
-                   st.vif_ok, st.vif_rc, st.vif_assoc_rc, st.vif_mac_id, st.vif_port_cfg, st.vif_cam_ctrl);
-    n += rt_printf(buf + n, cap - n, "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
-                   st.auth_ok, st.assoc_ok, st.assoc_aid, st.bssid[0], st.bssid[1], st.bssid[2], st.bssid[3],
-                   st.bssid[4], st.bssid[5], (const char *)st.ssid);
-    n += rt_printf(buf + n, cap - n,
-                   "rx: frames=%u beacons=%u probe_resp=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n", st.rx_frames,
-                   st.rx_beacons, st.rx_probe_resp, st.rx_bssid[0], st.rx_bssid[1], st.rx_bssid[2], st.rx_bssid[3],
-                   st.rx_bssid[4], st.rx_bssid[5], (const char *)st.rx_ssid);
-    return n;
+    wifi_dump_printf(d, "probe: rc=%d chip_id=0x%x cv=%u efuse=%u\n", g_probe_rc, g_chip_id, g_cv, g_efuse_valid);
+    wifi_dump_printf(d, "start: rc=%d wpa_selftest=%u\n", g_start_rc, g_wpa_selftest_ok);
+    wifi_dump_printf(d, "eapol: rx=%u msg1=%u data_frames=%u auth_rx=%u assoc_rx=%u\n", st.eapol_rx, st.eapol_msg1,
+                     st.rx_data_frames, st.auth_rx, st.assoc_rx);
+    wifi_dump_printf(d, "wpa: state=%u msg2_tx=%u msg3_rx=%u msg4_tx=%u mic_ok=%u mic_bad=%u\n", st.wpa_state,
+                     st.eapol_msg2_tx, st.eapol_msg3_rx, st.eapol_msg4_tx, st.eapol_mic_ok, st.eapol_mic_bad);
+    wifi_dump_printf(d, "data: to_me=%u protected=%u llc_ok=%u llc_bad=%u to_stack=%u\n", st.rx_to_me, st.rx_protected,
+                     st.rx_llc_ok, st.rx_llc_bad, st.rx_to_stack);
+    wifi_dump_printf(d, "mgmt: rx=%u auth_rx=%u assoc_rx=%u deauth_rx=%u\n", st.rx_mgmt, st.auth_rx, st.assoc_rx,
+                     st.deauth_rx);
+    wifi_dump_printf(d, "eth: tx_ok=%u tx_err=%u (mem=%u nospc=%u other=%u) rx_arp=%u\n", st.tx_eth_ok, st.tx_eth_err,
+                     st.tx_eth_enomem, st.tx_eth_enospc, st.tx_eth_eother, st.rx_arp);
+    wifi_dump_printf(d, "vif: ok=%u add_rc=%u assoc_rc=%u mac_id=%u port_cfg=0x%08x cam_ctrl=0x%08x\n", st.vif_ok,
+                     st.vif_rc, st.vif_assoc_rc, st.vif_mac_id, st.vif_port_cfg, st.vif_cam_ctrl);
+    wifi_dump_printf(d, "mlme: auth=%u assoc=%u aid=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n", st.auth_ok,
+                     st.assoc_ok, st.assoc_aid, st.bssid[0], st.bssid[1], st.bssid[2], st.bssid[3], st.bssid[4],
+                     st.bssid[5], (const char *)st.ssid);
+    wifi_dump_printf(d, "rx: frames=%u beacons=%u probe_resp=%u bssid=%02x:%02x:%02x:%02x:%02x:%02x ssid=%s\n",
+                     st.rx_frames, st.rx_beacons, st.rx_probe_resp, st.rx_bssid[0], st.rx_bssid[1], st.rx_bssid[2],
+                     st.rx_bssid[3], st.rx_bssid[4], st.rx_bssid[5], (const char *)st.rx_ssid);
 }

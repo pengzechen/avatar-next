@@ -10,36 +10,16 @@
 
 #include "station_internal.h"
 
-int mlme_send_eapol_start(const uint8_t *bssid)
+/*
+   EAPOL-Start 就是一个没有 key data 的 EAPOL PDU：version=2, type=1,
+   length=0。帧头/LLC 封装和后面的 msg2/msg4 完全一样，直接复用
+   mlme_send_eapol()，不再抄一份 802.11 + SNAP 的构造。
+*/
+int mlme_send_eapol_start(void)
 {
-    uint8_t f[64];
-    uint8_t *p = f;
-    *p++ = 0x08;
-    *p++ = 0x01;
-    *p++ = 0;
-    *p++ = 0;
-    memcpy(p, bssid, 6);
-    p += 6;
-    memcpy(p, g_mlme_dev->efuse.addr, 6);
-    p += 6;
-    memcpy(p, bssid, 6);
-    p += 6;
-    *p++ = (uint8_t)((g_seq << 4) & 0xff);
-    *p++ = (uint8_t)((g_seq << 4) >> 8);
-    g_seq++;
-    *p++ = 0xaa;
-    *p++ = 0xaa;
-    *p++ = 0x03;
-    *p++ = 0;
-    *p++ = 0;
-    *p++ = 0;
-    *p++ = 0x88;
-    *p++ = 0x8e;
-    *p++ = 2;
-    *p++ = 1;
-    *p++ = 0;
-    *p++ = 0;
-    return mlme_tx_ex(f, (size_t)(p - f), RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0);
+    static const uint8_t eapol_start[4] = { 2, 1, 0, 0 };
+
+    return mlme_send_eapol(eapol_start, sizeof(eapol_start));
 }
 
 
@@ -48,29 +28,15 @@ int mlme_send_eapol_start(const uint8_t *bssid)
 int mlme_send_eapol(const uint8_t *eapol, size_t elen)
 {
     uint8_t f[32 + MLME_EAPOL_MAX];
+    uint8_t *p;
 
     if (!g_mlme_dev || elen > MLME_EAPOL_MAX)
         return -EINVAL;
 
-    f[0] = 0x08;
-    f[1] = 0x01; /* Data, ToDS */
-    f[2] = 0;
-    f[3] = 0;
-    memcpy(f + 4, rtw89_mlme_bssid, 6);
-    memcpy(f + 10, g_mlme_dev->efuse.addr, 6);
-    memcpy(f + 16, rtw89_mlme_bssid, 6);
-    f[22] = (uint8_t)((g_seq << 4) & 0xff);
-    f[23] = (uint8_t)(((g_seq << 4) >> 8) & 0xff);
-    g_seq++;
-    f[24] = 0xaa;
-    f[25] = 0xaa;
-    f[26] = 0x03;
-    f[27] = 0;
-    f[28] = 0;
-    f[29] = 0;
-    f[30] = 0x88;
-    f[31] = 0x8e;
-    memcpy(f + 32, eapol, elen);
+    /* EAPOL 阶段还没装 PTK，帧不加密；addr3 就是 BSSID。 */
+    p = mlme_put_data_hdr(f, 0x01 /* Data, ToDS */, g_mlme_target.bssid, g_mlme_target.bssid);
+    p = mlme_put_llc_snap(p, 0x888e);
+    memcpy(p, eapol, elen);
 
     return mlme_tx_ex(f, 32 + elen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0);
 }
@@ -121,13 +87,6 @@ int mlme_send_msg4(uint64_t replay)
 
     return mlme_send_eapol(e, sizeof(e));
 }
-
-/*
-   加密数据帧发送：802.11 Data(ToDS,Protected) + 8 字节 CCMP 头 + LLC/SNAP + payload。
-   8852B 的 hw_sec_hdr=false，mac80211 路径由 IEEE80211_KEY_FLAG_GENERATE_IV
-   要求主机把 CCMP 头（含 PN）插进 skb；这里手工做同样的事，硬件只负责加密。
-*/
-
 
 /* msg3 的 key data：GTK KDE（00:0f:ac / type 1） */
 void mlme_parse_kdes(const uint8_t *kd, size_t len)
@@ -189,12 +148,12 @@ void mlme_handle_msg1(const uint8_t *e, unsigned int elen)
     uint16_t key_info = mlme_be16(e + 5);
     (void)elen;
 
-    rtw89_eapol_msg1++;
+    g_mlme_stats.eapol_msg1++;
 
     /* AP 没收到 msg2 会重发 msg1：沿用 SNonce/PTK 直接补发 msg2 */
     if (g_wpa.state >= 2 && replay == g_wpa.replay && memcmp(e + 17, g_wpa.anonce, 32) == 0) {
         int ret = mlme_send_msg2();
-        rtw89_eapol_msg2_tx++;
+        g_mlme_stats.eapol_msg2_tx++;
         KLOG_INFO("[mlme] msg1 retry replay=%llu -> msg2 retx %d\n", (unsigned long long)replay, ret);
         return;
     }
@@ -215,12 +174,12 @@ void mlme_handle_msg1(const uint8_t *e, unsigned int elen)
         t = t * 6364136223846793005ULL + 1442695040888963407ULL;
     }
 
-    wifi_wpa_derive_ptk(g_wpa.pmk, rtw89_mlme_bssid, g_mlme_dev->efuse.addr, g_wpa.anonce, g_wpa.snonce, g_wpa.ptk);
+    wifi_wpa_derive_ptk(g_wpa.pmk, g_mlme_target.bssid, g_mlme_dev->efuse.addr, g_wpa.anonce, g_wpa.snonce, g_wpa.ptk);
     g_wpa.state = 2;
-    rtw89_wpa_state = 2;
+    g_mlme_stats.wpa_state = 2;
 
     int ret = mlme_send_msg2();
-    rtw89_eapol_msg2_tx++;
+    g_mlme_stats.eapol_msg2_tx++;
     KLOG_INFO("[mlme] msg1: key_info=0x%04x replay=%llu -> msg2 tx=%d\n", key_info, (unsigned long long)replay, ret);
 }
 
@@ -237,7 +196,7 @@ void mlme_handle_msg3(const uint8_t *e, unsigned int elen)
     uint64_t replay = mlme_be64(e + 9);
     int ret;
 
-    rtw89_eapol_msg3_rx++;
+    g_mlme_stats.eapol_msg3_rx++;
     if (elen < 99)
         return;
 
@@ -260,11 +219,11 @@ void mlme_handle_msg3(const uint8_t *e, unsigned int elen)
     memset(tmp + 81, 0, 16);
     wifi_wpa_mic(g_wpa.ptk, tmp, pdu, mic);
     if (memcmp(mic, e + 81, 16) != 0) {
-        rtw89_eapol_mic_bad++;
+        g_mlme_stats.eapol_mic_bad++;
         KLOG_ERROR("[mlme] msg3 MIC mismatch (pdu=%u elen=%u kdlen=%u)\n", pdu, elen, mlme_be16(e + 97));
         return;
     }
-    rtw89_eapol_mic_ok++;
+    g_mlme_stats.eapol_mic_ok++;
 
     kdlen = mlme_be16(e + 97);
     if (99u + kdlen > pdu)
@@ -287,10 +246,8 @@ void mlme_handle_msg3(const uint8_t *e, unsigned int elen)
         mlme_install_key("GTK", g_wpa.gtk_keyidx, g_wpa.gtk, g_wpa.gtk_len, false);
 
     ret = mlme_send_msg4(replay);
-    rtw89_eapol_msg4_tx++;
+    g_mlme_stats.eapol_msg4_tx++;
     g_wpa.state = 4;
-    rtw89_wpa_state = 4;
+    g_mlme_stats.wpa_state = 4;
     KLOG_INFO("[mlme] msg3: key_info=0x%04x replay=%llu -> msg4 tx=%d\n", key_info, (unsigned long long)replay, ret);
 }
-
-/* 把 AP→STA 的 802.11 Data 帧解成以太网帧交给 lwIP */

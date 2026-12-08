@@ -201,9 +201,9 @@ void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len)
     uint8_t type = (uint8_t)((fc >> 2) & 3);
     uint8_t subtype = (uint8_t)((fc >> 4) & 0xf);
 
-    rtw89_rx_frames++;
+    g_mlme_stats.rx_frames++;
     if (type == 0)
-        rtw89_mgmt_rx++;
+        g_mlme_stats.rx_mgmt++;
 
     if (type == 2) {
         mlme_rx_data(p, len);
@@ -221,8 +221,8 @@ void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len)
     case 10: /* disassoc */
         if (len >= 26 && memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0) {
             uint16_t reason = (uint16_t)(p[24] | (p[25] << 8));
-            rtw89_deauth_rx++;
-            if (rtw89_deauth_rx <= 4)
+            g_mlme_stats.deauth_rx++;
+            if (g_mlme_stats.deauth_rx <= 4)
                 KLOG_WARN("[mlme] %s from %02x:%02x:%02x:%02x:%02x:%02x reason=%u\n",
                           subtype == 12 ? "deauth" : "disassoc", p[10], p[11], p[12], p[13], p[14], p[15], reason);
         }
@@ -233,13 +233,13 @@ void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len)
             uint16_t trans = (uint16_t)(p[26] | (p[27] << 8));
             uint16_t status = (uint16_t)(p[28] | (p[29] << 8));
             if (alg == 0 && trans == 2) {
-                rtw89_auth_status = status;
-                rtw89_auth_rx++;
-                if (rtw89_auth_rx <= 10)
-                    KLOG_INFO("[mlme] auth rsp#%u: fc=0x%04x retry=%u status=%u\n", rtw89_auth_rx, fc, !!(fc & 0x0800),
-                              status);
+                g_mlme_stats.auth_status = status;
+                g_mlme_stats.auth_rx++;
+                if (g_mlme_stats.auth_rx <= 10)
+                    KLOG_INFO("[mlme] auth rsp#%u: fc=0x%04x retry=%u status=%u\n", g_mlme_stats.auth_rx, fc,
+                              !!(fc & 0x0800), status);
                 if (status == 0)
-                    rtw89_auth_ok = 1;
+                    g_mlme_stats.auth_ok = 1;
             }
         }
         break;
@@ -249,19 +249,19 @@ void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len)
             uint16_t aid = (uint16_t)(p[28] | (p[29] << 8));
             bool mine = memcmp(p + 4, g_mlme_dev->efuse.addr, 6) == 0;
 
-            rtw89_assoc_rx++;
-            if (rtw89_assoc_rx <= 10)
+            g_mlme_stats.assoc_rx++;
+            if (g_mlme_stats.assoc_rx <= 10)
                 KLOG_INFO(
                     "[mlme] assoc rsp#%u: fc=0x%04x retry=%u status=%u aid=%u mine=%u a1=%02x:%02x:%02x:%02x:%02x:%02x a2=%02x:%02x:%02x:%02x:%02x:%02x\n",
-                    rtw89_assoc_rx, fc, !!(fc & 0x0800), status, aid & 0x3fff, mine ? 1 : 0, p[4], p[5], p[6], p[7],
+                    g_mlme_stats.assoc_rx, fc, !!(fc & 0x0800), status, aid & 0x3fff, mine ? 1 : 0, p[4], p[5], p[6], p[7],
                     p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
             if (!mine)
                 break;
 
-            rtw89_assoc_status = status;
+            g_mlme_stats.assoc_status = status;
             if (status == 0) {
-                rtw89_assoc_ok = 1;
-                rtw89_assoc_aid = aid & 0x3fff;
+                g_mlme_stats.assoc_ok = 1;
+                g_mlme_stats.assoc_aid = aid & 0x3fff;
             }
         }
         break;
@@ -296,33 +296,26 @@ int rtw89_mlme_send_eth(const uint8_t *eth, size_t len)
         return -1;
 
     plen = len - 14;
-    payload[0] = 0xaa;
-    payload[1] = 0xaa;
-    payload[2] = 0x03;
-    payload[3] = 0;
-    payload[4] = 0;
-    payload[5] = 0;
-    payload[6] = eth[12]; /* ethertype */
-    payload[7] = eth[13];
+    (void)mlme_put_llc_snap(payload, (uint16_t)((eth[12] << 8) | eth[13]));
     memcpy(payload + 8, eth + 14, plen);
 
     /* ToDS：addr3 = 以太网目的地址，addr1 = BSSID（见 mlme_tx_ccmp） */
     int ret = mlme_tx_ccmp(eth, payload, 8 + plen);
 
     if (ret) {
-        rtw89_tx_eth_err++;
+        g_mlme_stats.tx_eth_err++;
         if (ret == -ENOMEM)
-            rtw89_tx_eth_enomem++;
+            g_mlme_stats.tx_eth_enomem++;
         else if (ret == -ENOSPC)
-            rtw89_tx_eth_enospc++;
+            g_mlme_stats.tx_eth_enospc++;
         else
-            rtw89_tx_eth_eother++;
-        if (rtw89_tx_eth_err <= 32)
+            g_mlme_stats.tx_eth_eother++;
+        if (g_mlme_stats.tx_eth_err <= 32)
             KLOG_WARN("[mlme] tx eth ERR %d type=0x%04x len=%u\n", ret, (eth[12] << 8) | eth[13], (unsigned)len);
     } else {
-        rtw89_tx_eth_ok++;
-        if (rtw89_tx_eth_ok <= 8)
-            KLOG_INFO("[mlme] tx eth #%u type=0x%04x len=%u dst=%02x:%02x:%02x:%02x:%02x:%02x\n", rtw89_tx_eth_ok,
+        g_mlme_stats.tx_eth_ok++;
+        if (g_mlme_stats.tx_eth_ok <= 8)
+            KLOG_INFO("[mlme] tx eth #%u type=0x%04x len=%u dst=%02x:%02x:%02x:%02x:%02x:%02x\n", g_mlme_stats.tx_eth_ok,
                       (eth[12] << 8) | eth[13], (unsigned)len, eth[0], eth[1], eth[2], eth[3], eth[4], eth[5]);
     }
     return ret;

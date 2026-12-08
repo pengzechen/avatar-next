@@ -21,8 +21,7 @@
 #include "reg.h"
 
 #include "mmio.h"
-#include "mm/mm_vm.h"
-#include "fs/fs_read.h"
+#include "rtw89_adapter/adapter.h"
 
 /* rtw89_os.h 把 kmalloc 定义成 (size, gfp) 的宏；这里要调内核的真函数 */
 #undef kmalloc
@@ -46,7 +45,7 @@ void *os_kzalloc(size_t size)
 void os_kfree(const void *ptr)
 {
     if (ptr)
-        kfree(ptr);
+        kfree((void *)ptr); /* kfree 不收 const；这里只是拆掉调用方给的 const 视图 */
 }
 
 void *os_vmalloc(size_t size)
@@ -57,7 +56,7 @@ void *os_vmalloc(size_t size)
 void os_vfree(const void *ptr)
 {
     if (ptr)
-        kfree(ptr);
+        kfree((void *)ptr);
 }
 
 /* ── MMIO：rtw89 的 readl/writel 走这里 ───────────────────────── */

@@ -5,27 +5,32 @@
 */
 
 /*
-   rtw89_os.h — rtw89 硬件层在 Avatar OS 上的 Linux 兼容层（第一版）
+   rtw89_os.h — rtw89 硬件层在 Avatar OS 上的 Linux 兼容层（umbrella）
 
-   这是"让上游 rtw89 的 C 代码能编译"的最小类型/宏/函数声明集合，
-   不是完整的 Linux。真正会执行的只有 PCIe / 固件下载 / MAC 初始化
-   这条路径；mac80211 相关的结构体只是占位，用来满足编译。
+   上游 rtw89 只 include <linux/...>；本目录 linux/ 里的头都是薄 wrapper，
+   统一 include 这个文件。它本身只负责两件事：include 子头，以及定义
+   剩下的内核对象/内联助手/函数原型。
+
+   已拆出去的子头：
+     - rtw89_types.h：标量类型、属性/修饰、位/算术宏、字节序
+     - rtw89_noop.h ：所有“语义不完整”的空实现（文件头有审计表）
+
+   本文件保留：
+     - 通用设施：list、自旋锁、内存/时间、日志与断言；
+     - 内核对象：device / pci / netdev / skb / firmware / completion；
+     - 位图、802.11/IP 结构体与内联助手；
+     - 运行期函数原型（实现在 rtw89_adapter 的 .c 里）。
 
    约定：
      - 不改 ../rtw89/ 里的上游文件；
-     - 所有 Linux 头（linux/pci.h 等）都是本目录下的一层薄 wrapper，
-       统一 include 这个文件；
-     - 函数先声明，实现放 ../rtw89_adapter/*.c，按编译报错逐个补。
+     - 函数先声明，实现在 rtw89_adapter 的 .c 里，按编译报错逐个补；
+     - 热路径空实现（BH/NAPI）不打日志；语义不完整处在 .c 里 WARN_ONCE。
 
-   空实现按用途分组，每组上方写明“为什么可以 no-op / 什么时候必须补”：
-     - 调试/锁断言：没有 lockdep/RTNL；
-     - RCU：没有 RCU，单线程/锁保护；
-     - 模块/导出：静态链接；
-     - workqueue：没有 delayed work 调度；
-     - IRQ/tasklet/NAPI/netdev：polling 模式，没有 IRQ；
-     - completion：request_firmware_nowait 是同步回调；
-     - devm/PCI resource：没有 devm/resource tree。
-   热路径空实现（BH/NAPI）不打日志；语义不完整处在 .c 里 WARN_ONCE。
+   文件结构（按出现顺序）：
+     1. 通用设施：list、自旋锁、内存/时间、日志与断言
+     2. 内核对象：device / pci / netdev / skb / firmware / completion
+     3. 位图、802.11/IP 结构体与内联助手
+     4. 运行期函数原型
 */
 
 #ifndef RTW89_OS_H
@@ -38,207 +43,10 @@
 #include "task/mutex.h"
 #include "driver/time.h"
 #include "arch.h"
+#include "mm/page.h" /* PAGE_SIZE/PAGE_SHIFT/PAGE_MASK：不要在本头重复定义 */
 #include "linux/errno.h"
 
-/*
-   空动作：集中表示“这个 Linux API 对当前实现没有动作”。
-   用它代替每个宏各写一遍 do { } while (0)，便于搜索/审计。
-*/
-#define RTW89_NOOP() ((void)0)
-
-/* ── Linux 标量类型 ───────────────────────────────────────────── */
-typedef uint8_t u8;
-typedef int8_t s8;
-typedef uint16_t u16;
-typedef int16_t s16;
-typedef uint32_t u32;
-typedef int32_t s32;
-typedef uint64_t u64;
-typedef int64_t s64;
-
-typedef uint8_t __u8;
-typedef int8_t __s8;
-typedef uint16_t __u16;
-typedef int16_t __s16;
-typedef uint32_t __u32;
-typedef int32_t __s32;
-typedef uint64_t __u64;
-typedef int64_t __s64;
-
-typedef uint16_t __le16;
-typedef uint32_t __le32;
-typedef uint64_t __le64;
-typedef uint16_t __be16;
-typedef uint32_t __be32;
-typedef uint64_t __be64;
-typedef uint16_t __sum16;
-
-typedef uintptr_t dma_addr_t;
-typedef uint64_t phys_addr_t;
-typedef unsigned int gfp_t;
-typedef int irqreturn_t;
-typedef unsigned long kernel_ulong_t;
-
-typedef struct {
-    int counter;
-} atomic_t;
-
-typedef struct {
-    int64_t counter;
-} atomic64_t;
-
-static inline int64_t atomic64_read(const atomic64_t *v)
-{
-    return v->counter;
-}
-
-static inline void atomic64_set(atomic64_t *v, int64_t i)
-{
-    v->counter = i;
-}
-
-static inline int64_t atomic64_inc_return(atomic64_t *v)
-{
-    return ++v->counter;
-}
-
-#ifndef ETH_ALEN
-#define ETH_ALEN 6
-#endif
-#ifndef ETH_HLEN
-#define ETH_HLEN 14
-#endif
-
-/* ── 属性/修饰 ────────────────────────────────────────────────── */
-#ifndef __packed
-#define __packed PACKED
-#endif
-#define __aligned(x) __attribute__((aligned(x)))
-#define __iomem
-#define __force
-#define __bitwise
-#define __user
-#define __rcu
-#define __must_check
-#define __maybe_unused UNUSED
-#define __init
-#define __exit
-#define __ref
-#define __always_inline       inline __attribute__((always_inline))
-#define noinline              __attribute__((noinline))
-#define __printf(a, b)        __attribute__((format(printf, a, b)))
-#define fallthrough           __attribute__((fallthrough))
-#define ____cacheline_aligned __attribute__((aligned(64)))
-
-#ifndef likely
-#define likely(x)   __builtin_expect(!!(x), 1)
-#define unlikely(x) __builtin_expect(!!(x), 0)
-#endif
-
-/* ── 位/算术宏 ────────────────────────────────────────────────── */
-#ifndef GENMASK
-#define GENMASK(h, l) (((~0UL) << (l)) & (~0UL >> (63 - (h))))
-#endif
-#ifndef GENMASK_ULL
-#define GENMASK_ULL(h, l) (((~0ULL) << (l)) & (~0ULL >> (63 - (h))))
-#endif
-#ifndef FIELD_PREP
-#define FIELD_PREP(mask, val) (((mask) & ((val) << __builtin_ctzll(mask))))
-#endif
-#ifndef FIELD_GET
-#define FIELD_GET(mask, val) (((val) & (mask)) >> __builtin_ctzll(mask))
-#endif
-
-#define lower_32_bits(n)           ((u32)((n) & 0xffffffffU))
-#define upper_32_bits(n)           ((u32)(((n) >> 16) >> 16))
-#define IS_ERR_OR_NULL(p)          (!(p))
-#define PTR_ERR(p)                 (-1L)
-#define ERR_PTR(e)                 ((void *)(long)(e))
-#define IS_ERR(p)                  (0)
-#define UINT_MAX                   0xffffffffU
-#define S8_MIN                     (-128)
-#define S8_MAX                     127
-#define U8_MAX                     255U
-#define S16_MIN                    (-32768)
-#define S16_MAX                    32767
-#define U16_MAX                    65535U
-#define S32_MIN                    (-2147483647 - 1)
-#define S32_MAX                    2147483647
-#define U32_MAX                    0xffffffffU
-#define INT_MAX                    0x7fffffff
-#define MAX_ORDER                  11
-#define PAGE_SHIFT                 12
-#define PAGE_SIZE                  4096UL
-#define HZ                         100U
-#define DEFINE_MUTEX(m)            struct mutex m = { 0 }
-#define DECLARE_BITMAP(name, bits) unsigned long name[((bits) + 63) / 64]
-#define BITS_PER_LONG              64
-#define BITS_TO_LONGS(n)           (((n) + 63) / 64)
-#ifndef round_up
-#define round_up(x, y) ((((x) + (y) - 1) / (y)) * (y))
-#endif
-#define ALIGN(x, a)          ALIGN_UP(x, a)
-#define __ALIGN_KERNEL(x, a) ALIGN_UP(x, a)
-#define min_t(t, a, b)       ((t)(a) < (t)(b) ? (t)(a) : (t)(b))
-#define clamp_t(t, v, lo, hi) \
-    ({ \
-        t __v = (t)(v); \
-        __v < (t)(lo) ? (t)(lo) : (__v > (t)(hi) ? (t)(hi) : __v); \
-    })
-#define clamp_val(v, lo, hi) clamp_t(__typeof__(v), v, lo, hi)
-#define IS_ENABLED(x)        0
-#ifndef static_assert
-#define static_assert _Static_assert
-#endif
-
-enum dma_data_direction {
-    DMA_BIDIRECTIONAL = 0,
-    DMA_TO_DEVICE = 1,
-    DMA_FROM_DEVICE = 2,
-    DMA_NONE = 3,
-};
-#define max_t(t, a, b) ((t)(a) > (t)(b) ? (t)(a) : (t)(b))
-
-/* 字节序：RK3588 是 little-endian */
-#define cpu_to_le16(x) ((__le16)(x))
-#define htons(x)       cpu_to_be16(x)
-#define ntohs(x)       be16_to_cpu(x)
-#define ip_hdr(skb)    ((struct iphdr *)((skb)->data))
-#define udp_hdr(skb)   ((struct udphdr *)((skb)->data))
-#define ipv6_hdr(skb)  ((skb)->data)
-#define le16_to_cpu(x) ((u16)(x))
-#define cpu_to_le32(x) ((__le32)(x))
-#define le32_to_cpu(x) ((u32)(x))
-#define cpu_to_le64(x) ((__le64)(x))
-#define le64_to_cpu(x) ((u64)(x))
-#define cpu_to_be16(x) ((__be16)(((x) >> 8) | (((x) & 0xff) << 8)))
-#define cpu_to_be32(x) ((__be32)__builtin_bswap32((u32)(x)))
-#define be16_to_cpu(x) cpu_to_be16(x)
-#define be32_to_cpu(x) __builtin_bswap32((u32)(x))
-
-static inline u32 le32_get_bits(__le32 v, u32 mask)
-{
-    return ((u32)v & mask) >> __builtin_ctzll(mask);
-}
-
-static inline void le32p_replace_bits(__le32 *p, u32 v, u32 mask)
-{
-    u32 val = (u32)*p;
-    val &= ~mask;
-    val |= FIELD_PREP(mask, v);
-    *p = (__le32)val;
-}
-
-static inline __le16 le16_encode_bits(u16 v, u16 mask)
-{
-    return (__le16)(((u32)v << __builtin_ctz((unsigned)mask)) & mask);
-}
-
-static inline u16 le16_get_bits(__le16 v, u16 mask)
-{
-    return (u16)(((u16)v & mask) >> __builtin_ctz((unsigned)mask));
-}
-
+#include "rtw89_types.h"
 /* ── list ─────────────────────────────────────────────────────── */
 struct list_head {
     struct list_head *next, *prev;
@@ -317,7 +125,7 @@ static inline void list_del_init(struct list_head *entry)
    （常见是 0）会被当成指针解引用 —— rtw89_pci_enable_intr_lock 里
    直接 str 到 NULL。自引用宏不会递归展开，最终调的是下面的 inline 函数。
 */
-#define spin_lock_irqsave(l, flags)      spin_lock_irqsave((l), &(flags))
+#define spin_lock_irqsave(l, flags)      spin_lock_irqsave((l), (uint64_t *)&(flags))
 #define spin_unlock_irqrestore(l, flags) spin_unlock_irqrestore((l), (flags))
 #define mutex_destroy(m)                 ((void)(m))
 
@@ -335,21 +143,22 @@ void os_vfree(const void *ptr);
 #define kzalloc(sz, g)    os_kzalloc(sz)
 #define kcalloc(n, sz, g) os_kzalloc((n) * (sz))
 void *kmemdup(const void *src, size_t len, gfp_t gfp);
-#define kfree(p)             os_kfree(p)
-#define vmalloc(sz)          os_vmalloc(sz)
-#define vfree(p)             os_vfree(p)
-#define vmalloc_user(sz)     os_vmalloc(sz)
-#define msleep(ms)           timer_delay_ms(ms)
-#define mdelay(ms)           timer_delay_ms(ms)
-#define udelay(us)           timer_delay_us(us)
-#define fsleep(us)           timer_delay_us((us) < 1000 ? (us) : 1000)
-#define usleep_range(a, b)   timer_delay_us(a)
-#define jiffies              ((unsigned long)(timer_get_ns() / 10000000ULL))
-#define msecs_to_jiffies(ms) ((unsigned long)(ms) / 10U)
-#define usecs_to_jiffies(us) 1UL
-#define time_after(a, b)     ((long)((b) - (a)) < 0)
-#define time_before(a, b)    time_after(b, a)
-#define time_after_eq(a, b)  ((long)((a) - (b)) >= 0)
+#define kfree(p)                  os_kfree(p)
+#define vmalloc(sz)               os_vmalloc(sz)
+#define vfree(p)                  os_vfree(p)
+#define vmalloc_user(sz)          os_vmalloc(sz)
+#define msleep(ms)                timer_delay_ms(ms)
+#define mdelay(ms)                timer_delay_ms(ms)
+#define udelay(us)                timer_delay_us(us)
+#define fsleep(us)                timer_delay_us((us) < 1000 ? (us) : 1000)
+#define usleep_range(a, b)        timer_delay_us(a)
+#define jiffies                   ((unsigned long)(timer_get_ns() / 10000000ULL))
+#define msecs_to_jiffies(ms)      ((unsigned long)(ms) / 10U)
+#define usecs_to_jiffies(us)      1UL
+#define time_after(a, b)          ((long)((b) - (a)) < 0)
+#define time_before(a, b)         time_after(b, a)
+#define time_after_eq(a, b)       ((long)((a) - (b)) >= 0)
+#define round_jiffies_relative(j) (j)
 
 /* ── 打印/断言（最小实现） ────────────────────────────────────── */
 /*
@@ -361,10 +170,14 @@ void *kmemdup(const void *src, size_t len, gfp_t gfp);
 #define dev_err(dev, fmt, ...)            KLOG_ERROR(fmt, ##__VA_ARGS__)
 #define dev_dbg(dev, fmt, ...)            KLOG_DRIVER(fmt, ##__VA_ARGS__)
 #define dev_err_probe(dev, err, fmt, ...) (KLOG_ERROR(fmt, ##__VA_ARGS__), (err))
-#define pr_info(fmt, ...)                 KLOG_INFO(fmt, ##__VA_ARGS__)
-#define pr_warn(fmt, ...)                 KLOG_WARN(fmt, ##__VA_ARGS__)
-#define pr_err(fmt, ...)                  KLOG_ERROR(fmt, ##__VA_ARGS__)
-#define pr_debug(fmt, ...)                KLOG_DRIVER(fmt, ##__VA_ARGS__)
+/*
+   klog.h 已经提供 pr_info/pr_warn/pr_err（对象式宏，直接映射 KLOG_*），
+   这里不再重复定义。只有 pr_debug 要覆盖：上游的调试日志希望带 driver
+   模块标签（LOG_MODULES=driver 才显示），而 klog.h 的 pr_debug 是全局
+   KLOG_DEBUG。
+*/
+#undef pr_debug
+#define pr_debug(fmt, ...) KLOG_DRIVER(fmt, ##__VA_ARGS__)
 #define WARN_ON(c) \
     ({ \
         int __c = !!(c); \
@@ -381,31 +194,6 @@ void *kmemdup(const void *src, size_t len, gfp_t gfp);
         } \
     } while (0)
 #define WARN(c, fmt, ...) WARN_ON(c)
-
-/* ── 空实现：调试/锁断言（没有 lockdep/RTNL） ───────────────── */
-/*
-   might_sleep/lockdep/ASSERT_RTNL 只用于上游标注“这里可能睡眠/持锁”，
-   Avatar 没有 lockdep 和 RTNL，保留为空宏；不要把它们当成运行时检查。
-*/
-#define might_sleep()          RTW89_NOOP()
-#define lockdep_assert_held(l) RTW89_NOOP()
-#define ASSERT_RTNL()          RTW89_NOOP()
-
-/* ── 空实现：模块/导出（静态链接，模块元数据全部丢弃） ───────── */
-#define EXPORT_SYMBOL(s)
-#define EXPORT_SYMBOL_GPL(s)
-#define THIS_MODULE NULL
-#define MODULE_LICENSE(l)
-#define MODULE_DESCRIPTION(d)
-#define MODULE_AUTHOR(a)
-#define MODULE_DEVICE_TABLE(t, n)
-#define MODULE_FIRMWARE(f)
-#define MODULE_PARM_DESC(a, b)
-#define module_param(n, t, p)
-#define module_param_named(a, b, c, d)
-#define module_init(f)
-#define module_exit(f)
-#define KBUILD_MODNAME "rtw89"
 
 /* ── PCI/IRQ 常量 ─────────────────────────────────────────────── */
 #define NAPI_POLL_WEIGHT           64
@@ -424,13 +212,6 @@ void *kmemdup(const void *src, size_t len, gfp_t gfp);
 #define IRQ_HANDLED                1
 #define IRQ_NONE                   0
 #define IRQ_WAKE_THREAD            2
-
-/* ── 空实现：RCU（没有 RCU，读侧由单线程/锁保护） ─────────────── */
-#define rcu_dereference(p)       (p)
-#define rcu_assign_pointer(p, v) ((p) = (v))
-#define rcu_read_lock()          RTW89_NOOP()
-#define rcu_read_unlock()        RTW89_NOOP()
-#define synchronize_rcu()        RTW89_NOOP()
 
 /* ── device / pci ─────────────────────────────────────────────── */
 struct device {
@@ -533,34 +314,6 @@ struct workqueue_struct {
     int dummy;
 };
 
-/* ── 空实现：workqueue（schedule 不排队，cancel/flush no-op） ── */
-/*
-   当前没有 delayed work 调度器：schedule/queue 返回 0，cancel/flush 只是
-   让上游 deinit/coex 流程继续。coex/ps 的 delayed work 不会真的执行；
-   将来做 AP/coex 时必须补一个真正的 workqueue。
-*/
-#define INIT_WORK(w, f) \
-    do { \
-        (w)->func = (f); \
-        (w)->scheduled = 0; \
-    } while (0)
-#define INIT_DELAYED_WORK(w, f) \
-    do { \
-        (w)->work.func = (f); \
-        (w)->delay_ms = 0; \
-    } while (0)
-#define schedule_work(w)            (0)
-#define schedule_delayed_work(w, d) (0)
-#define queue_work(q, w)            (0)
-#define queue_delayed_work(q, w, d) (0)
-#define mod_delayed_work(q, w, d)   (0)
-#define cancel_work_sync(w)         RTW89_NOOP()
-#define cancel_delayed_work_sync(w) RTW89_NOOP()
-#define flush_work(w)               RTW89_NOOP()
-#define flush_workqueue(q)          RTW89_NOOP()
-#define destroy_workqueue(q)        RTW89_NOOP()
-#define alloc_workqueue(...)        ((struct workqueue_struct *)1)
-
 /* ── skb ──────────────────────────────────────────────────────── */
 struct sk_buff {
     struct sk_buff *next, *prev;
@@ -604,8 +357,10 @@ void skb_reserve(struct sk_buff *skb, int len);
 void skb_put_data(struct sk_buff *skb, const void *data, unsigned int len);
 void skb_queue_head_init(struct sk_buff_head *list);
 void skb_unlink(struct sk_buff *skb, struct sk_buff_head *list);
-void skb_queue_head(struct sk_buff_head *list, struct sk_buff *skb);
-void skb_queue_splice_tail_init(struct sk_buff_head *from, struct sk_buff_head *to);
+/*
+   Linux 的 skb_queue_head() / skb_queue_splice_tail_init() 没有提供：
+   本驱动子集不用它们。将来用到时在 compat_skb.c 里补实现，别只加声明。
+*/
 #define skb_queue_walk_safe(list, skb, tmp) \
     for (skb = (list)->next, tmp = skb->next; skb != (struct sk_buff *)(list); skb = tmp, tmp = skb->next)
 void skb_queue_tail(struct sk_buff_head *list, struct sk_buff *skb);
@@ -664,45 +419,6 @@ struct completion {
 
 #define read_poll_timeout_atomic(op, val, cond, sleep_us, timeout_us, sleep_before_read, args...) \
     read_poll_timeout(op, val, cond, sleep_us, timeout_us, sleep_before_read, args)
-
-/* ── 空实现：devm（没有 devm 资源管理） ─────────────────────── */
-/*
-   devm_* 直接转发到非 devm 版本；devm_ioremap 返回恒等 VA；
-   devm_ioremap_resource 没有 resource tree，返回 NULL。当前 probe
-   不走这些分支，别把返回 NULL 当成“资源已映射”。
-*/
-#define REGULATOR_SUPPLY(name, dev)     0
-#define devm_kzalloc(dev, sz, g)        kzalloc(sz)
-#define devm_kfree(dev, p)              kfree(p)
-#define devm_ioremap(dev, addr, len)    ((void *)(uintptr_t)(addr))
-#define devm_ioremap_resource(dev, res) NULL
-
-/* ── 空实现：IRQ/tasklet/NAPI/netdev（polling，没有 IRQ） ─────── */
-/*
-   request_irq/devm_request_irq 返回 -1 表示“没有中断可用”；
-   free/enable/disable 是配对 no-op。tasklet/NAPI/netif 都不跑，
-   RX 由 net-poll 手动 poll；没有 RTNL 锁。
-
-   注意：上游实际走的是 devm_request_threaded_irq()，它在 linux_rt.c
-   里返回 0（未注册 handler）；这里的 -1 只给 legacy 分支用。
-*/
-#define devm_request_irq(...) (-1)
-#define request_irq(...)      (-1)
-#define free_irq(...)         RTW89_NOOP()
-#define enable_irq(...)       RTW89_NOOP()
-#define disable_irq(...)      RTW89_NOOP()
-#define tasklet_init(...)     RTW89_NOOP()
-#define tasklet_schedule(...) RTW89_NOOP()
-#define tasklet_kill(...)     RTW89_NOOP()
-#define napi_enable(...)      RTW89_NOOP()
-#define napi_disable(...)     RTW89_NOOP()
-#define napi_schedule(...)    RTW89_NOOP()
-#define netif_napi_add(...)   RTW89_NOOP()
-#define netif_napi_del(...)   RTW89_NOOP()
-#define eth_hw_addr_set(...)  RTW89_NOOP()
-#define SET_NETDEV_DEV(...)   RTW89_NOOP()
-#define rtnl_lock()           RTW89_NOOP()
-#define rtnl_unlock()         RTW89_NOOP()
 
 /* ── bitmap ──────────────────────────────────────────────────── */
 static inline void bitmap_zero(unsigned long *dst, unsigned int nbits)
@@ -769,6 +485,10 @@ struct udphdr {
     u16 check;
 } PACKED;
 
+#define ip_hdr(skb)   ((struct iphdr *)((skb)->data))
+#define udp_hdr(skb)  ((struct udphdr *)((skb)->data))
+#define ipv6_hdr(skb) ((skb)->data)
+
 struct ieee80211_hdr {
     u16 frame_control;
     u16 duration_id;
@@ -789,21 +509,6 @@ static inline bool ieee80211_has_fromds(u16 fc)
 }
 
 /* ── Linux 内联助手（必须有定义，否则上游会生成外部引用）────── */
-#ifndef abs
-#define abs(x) ((x) < 0 ? -(x) : (x))
-#endif
-#ifndef clamp
-#define clamp(v, lo, hi) ((v) < (lo) ? (lo) : ((v) > (hi) ? (hi) : (v)))
-#endif
-#ifndef min
-#define min(a, b) ((a) < (b) ? (a) : (b))
-#define max(a, b) ((a) > (b) ? (a) : (b))
-#endif
-#define DMA_BIT_MASK(n)          ((n) == 64 ? ~0ULL : ((1ULL << (n)) - 1))
-#define DIV_ROUND_DOWN_ULL(a, b) ((a) / (b))
-#define BUILD_BUG_ON(c)          ((void)0)
-#define READ_ONCE(x)             (*(volatile __typeof__(x) *)&(x))
-#define WRITE_ONCE(x, v)         (*(volatile __typeof__(x) *)&(x) = (v))
 
 static inline int __ffs(unsigned long x)
 {
@@ -885,8 +590,6 @@ static inline int test_and_clear_bit(int nr, volatile unsigned long *addr)
     clear_bit(nr, addr);
     return old;
 }
-
-#define round_jiffies_relative(j) (j)
 
 static inline void ether_addr_copy(u8 *dst, const u8 *src)
 {
@@ -977,6 +680,13 @@ int pci_write_config_dword(struct pci_dev *pdev, int where, u32 val);
 int pcie_capability_read_word(struct pci_dev *pdev, int pos, u16 *val);
 int pci_find_ext_capability(struct pci_dev *pdev, int cap);
 
+enum dma_data_direction {
+    DMA_BIDIRECTIONAL = 0,
+    DMA_TO_DEVICE = 1,
+    DMA_FROM_DEVICE = 2,
+    DMA_NONE = 3,
+};
+
 void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *dma_handle, gfp_t flag);
 void dma_free_coherent(struct device *dev, size_t size, void *cpu_addr, dma_addr_t dma_handle);
 dma_addr_t dma_map_single(struct device *dev, void *ptr, size_t size, enum dma_data_direction dir);
@@ -992,5 +702,7 @@ s64 ktime_get_ns(void);
 u32 get_random_u32(void);
 void get_random_mask_addr(u8 *addr, const u8 *addr_mask, const u8 *mask);
 int init_dummy_netdev(struct net_device *dev);
+
+#include "rtw89_noop.h"
 
 #endif /* RTW89_OS_H */

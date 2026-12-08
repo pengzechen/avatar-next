@@ -88,49 +88,78 @@ extern char rtw89_wpa_psk[64];
 
 int wifi_station_config_load(void);
 
-/* counters (stats.c) */
-extern uint32_t rtw89_rx_frames;
-extern uint32_t rtw89_mgmt_rx;
-extern uint32_t rtw89_rx_beacons;
-extern uint32_t rtw89_rx_probe_resp;
-extern uint32_t rtw89_auth_ok;
-extern uint32_t rtw89_assoc_ok;
-extern uint32_t rtw89_auth_status;
-extern uint32_t rtw89_assoc_status;
-extern uint32_t rtw89_assoc_aid;
-extern uint32_t rtw89_eapol_rx;
-extern uint32_t rtw89_rx_data_frames;
-extern uint32_t rtw89_rx_to_me;
-extern uint32_t rtw89_rx_protected;
-extern uint32_t rtw89_rx_llc_ok;
-extern uint32_t rtw89_rx_llc_bad;
-extern uint32_t rtw89_rx_to_stack;
-extern uint32_t rtw89_rx_arp;
-extern uint32_t rtw89_tx_eth_ok;
-extern uint32_t rtw89_tx_eth_err;
-extern uint32_t rtw89_tx_eth_enomem;
-extern uint32_t rtw89_tx_eth_enospc;
-extern uint32_t rtw89_tx_eth_eother;
-extern uint32_t rtw89_eapol_msg1;
-extern uint32_t rtw89_eapol_msg2_tx;
-extern uint32_t rtw89_eapol_msg3_rx;
-extern uint32_t rtw89_eapol_msg4_tx;
-extern uint32_t rtw89_eapol_mic_ok;
-extern uint32_t rtw89_eapol_mic_bad;
-extern uint32_t rtw89_wpa_state;
-extern uint32_t rtw89_auth_rx;
-extern uint32_t rtw89_assoc_rx;
-extern uint32_t rtw89_deauth_rx;
-extern uint32_t rtw89_vif_ok;
-extern uint32_t rtw89_vif_rc;
-extern uint32_t rtw89_vif_port_cfg;
-extern uint32_t rtw89_vif_cam_ctrl;
-extern uint32_t rtw89_vif_mac_id;
-extern uint32_t rtw89_vif_assoc_rc;
-extern uint8_t rtw89_rx_bssid[6];
-extern uint8_t rtw89_rx_ssid[33];
-extern uint8_t rtw89_mlme_bssid[6];
-extern uint8_t rtw89_mlme_ssid[33];
+/*
+   ── 运行期状态 ────────────────────────────────────────────────────
+
+   以前这里是 40 多个独立的 uint32_t/uint8_t 全局：任何一个文件都能改，
+   谁拥有它们、哪些是“只增计数器”、哪些是“最近一次采样”全靠命名猜。
+   现在收成两个对象：
+
+     g_mlme_stats  —— 计数器 + 最近一次 beacon 采样。只增（快照允许轻微
+                     跳动），对外由 wifi_station_get_stats() 拷贝；
+     g_mlme_target —— 当前关联目标 BSSID/SSID。connect 时写，TX/RX 只读。
+
+   注意：这里刻意不加锁。原有语义就是“单写者 + 采样允许不一致”，加锁
+   只会给 RX 热路径增加开销；需要一致性快照时用 get_stats()。
+*/
+struct mlme_stats {
+    uint32_t rx_frames;
+    uint32_t rx_mgmt;
+    uint32_t rx_beacons;
+    uint32_t rx_probe_resp;
+    uint32_t auth_ok;
+    uint32_t assoc_ok;
+    uint32_t auth_status; /* 0xffff = 还没收到 auth response */
+    uint32_t assoc_status;
+    uint32_t assoc_aid;
+    uint32_t eapol_rx;
+    uint32_t eapol_msg1;
+    uint32_t eapol_msg2_tx;
+    uint32_t eapol_msg3_rx;
+    uint32_t eapol_msg4_tx;
+    uint32_t eapol_mic_ok;
+    uint32_t eapol_mic_bad;
+    uint32_t wpa_state;
+    uint32_t rx_data_frames;
+    uint32_t rx_to_me;
+    uint32_t rx_protected;
+    uint32_t rx_llc_ok;
+    uint32_t rx_llc_bad;
+    uint32_t rx_to_stack;
+    uint32_t rx_arp;
+    uint32_t tx_eth_ok;
+    uint32_t tx_eth_err;
+    uint32_t tx_eth_enomem;
+    uint32_t tx_eth_enospc;
+    uint32_t tx_eth_eother;
+    uint32_t auth_rx;
+    uint32_t assoc_rx;
+    uint32_t deauth_rx;
+    uint32_t vif_ok;
+    uint32_t vif_rc; /* 0xffff = 还没试过 add_vif */
+    uint32_t vif_assoc_rc;
+    uint32_t vif_mac_id; /* 0xff   = 还没分配 */
+    uint32_t vif_port_cfg;
+    uint32_t vif_cam_ctrl;
+    uint8_t rx_bssid[6]; /* 最近一个 beacon/probe resp 的 BSSID */
+    uint8_t rx_ssid[33];
+};
+
+struct mlme_target {
+    uint8_t bssid[6];
+    uint8_t ssid[33];
+};
+
+extern struct mlme_stats g_mlme_stats;
+extern struct mlme_target g_mlme_target;
+
+/* counters/snapshot 所有者：stats.c */
+void wifi_station_get_stats(struct wifi_station_stats *out);
+
+/* frame.c：802.11 帧头构造（纯字节操作 + 推进 g_seq） */
+uint8_t *mlme_put_mgmt_hdr(uint8_t *p, uint8_t fc0, uint8_t fc1, const uint8_t *bssid);
+uint8_t *mlme_put_data_hdr(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const uint8_t *da);
+uint8_t *mlme_put_llc_snap(uint8_t *p, uint16_t ethertype);
 
 /* station.c */
 uint16_t mlme_be16(const uint8_t *p);
@@ -141,6 +170,8 @@ void rtw89_mlme_init(struct rtw89_dev *rtwdev);
 void mlme_poll(int ms);
 void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len);
 int mlme_tx(const uint8_t *buf, size_t len);
+int mlme_tx_ex(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type, uint8_t qsel);
+int mlme_tx_ex_sec(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type, uint8_t qsel, bool sec);
 int rtw89_mlme_get_mac(uint8_t mac[6]);
 int rtw89_mlme_linked(void);
 int rtw89_mlme_send_eth(const uint8_t *eth, size_t len);
@@ -160,7 +191,7 @@ int mlme_vif_assoc(uint16_t aid);
 int rtw89_mlme_connect(void);
 
 /* eapol.c */
-int mlme_send_eapol_start(const uint8_t *bssid);
+int mlme_send_eapol_start(void);
 int mlme_send_eapol(const uint8_t *eapol, size_t elen);
 int mlme_send_msg2(void);
 int mlme_send_msg4(uint64_t replay);
