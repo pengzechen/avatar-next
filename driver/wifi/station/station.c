@@ -396,7 +396,7 @@ int wifi_data_path_is_ready(void)
     return rtw89_mlme_linked();
 }
 
-#define TX_AGG_FRAMES 4
+#define TX_AGG_FRAMES 16
 
 struct tx_pending {
     uint16_t len;

@@ -124,3 +124,17 @@ Caveat: `wifi_data_path_transmit` currently returns success even when the
 queue flush hits `-ENOSPC`, so `udpflood` reports a bogus 103 MB/s; the real
 air rate is the host RX number. Backpressure (return `-ENOSPC` to lwIP) is
 the next fix. RX is unchanged (~3.6 MB/s); the AP already sends 11g/54M.
+
+## A-MPDU N sweep and backpressure attempt
+
+| N | host RX |
+|---|---|
+| 4 | 3.17 ~ 3.81 MB/s |
+| 8 | 4.47 MB/s |
+| **16** | **4.59 ~ 4.76 MB/s** |
+| 32 | 4.56 MB/s |
+
+N=16 is the sweet spot. A naive backpressure (return `-ENOSPC` when the
+flush fails) collapsed throughput to **1.00 MB/s**: partial batches and
+missing BA/TX-completion handling make the driver stop draining. Reverted.
+Proper flow control needs BA-aware TX completion, not just an error return.
