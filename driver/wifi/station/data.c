@@ -100,8 +100,15 @@ void mlme_deliver_eth(const uint8_t *p, unsigned int len, unsigned int llc_off, 
     eth[13] = (uint8_t)proto;
     memcpy(eth + 14, pay, plen);
 
-    if (g_link_rx_cb && g_link_rx_cb(g_link_rx_ctx, eth, 14 + plen) == 0)
-        g_mlme_stats.rx_to_stack++;
+    if (!g_link_rx_cb) {
+        KLOG_WARN_ONCE("[mlme] rx no link cb proto=0x%04x len=%u\n", proto, 14 + plen);
+    } else {
+        int rc = g_link_rx_cb(g_link_rx_ctx, eth, 14 + plen);
+        if (rc == 0)
+            g_mlme_stats.rx_to_stack++;
+        else
+            KLOG_WARN_SAMPLE("[mlme] rx cb err=%d proto=0x%04x len=%u\n", rc, proto, 14 + plen);
+    }
 }
 
 /* 数据帧里的 EAPOL：802.11 头 + LLC/SNAP(0x888e) + EAPOL */
