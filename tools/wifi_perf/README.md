@@ -41,3 +41,18 @@ the board. Host must be on the same AP (SSID/PSK in `/boot/wifi.conf`).
 2. Force OFDM54 (or make the rate thresholds configurable) and re-measure.
 3. Add HT Capabilities IE + HT MCS7 TX rate (802.11n 20 MHz) and re-measure.
 4. A-MPDU/BA session (vendor H2C + aggregated TX) — the big jump.
+
+## Forced OFDM54 (first experiment)
+
+`mlme_pick_data_rate()` normally caps at OFDM36; forcing OFDM54:
+
+| Metric | OFDM36 | OFDM54 forced |
+|---|---|---|
+| driver `sendto` accepted | 4.89 MB/s | 3.30 MB/s |
+| host actually received | 0.72 MB/s | **0.80 MB/s** |
+| TX errors | -ENOSPC | -ENOSPC (more) |
+
+Only ~11% better end-to-end, and the accepted rate drops (retries fill the TX
+ring). The test topology is two hops (board -> AP -> host), so this measures
+the AP forwarding path as much as the driver. Need a one-hop setup (host as
+AP) before drawing conclusions about the driver's TX ceiling.
