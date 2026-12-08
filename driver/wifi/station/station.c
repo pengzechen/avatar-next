@@ -90,15 +90,14 @@ static uint16_t mlme_pick_data_rate(void)
         g_tx_rssi = (s8)((g_tx_rssi * 3 + rssi) / 4);
 
     if (g_ht_enabled) {
-        /* 4-way/EAPOL 阶段用 1SS MCS7，BA 建立后再上 2SS MCS15 */
-        rate = g_ba_established ? RTW89_HW_RATE_MCS15 : RTW89_HW_RATE_MCS7;
-        mbps = g_ba_established ? 130 : 65;
+        rate = RTW89_HW_RATE_OFDM54; /* 先走非 HT 最高速率 */
+        mbps = 54;
     } else if (g_tx_rssi >= -50) {
         rate = RTW89_HW_RATE_OFDM54; mbps = 54;
     } else if (g_tx_rssi >= -58) {
         rate = RTW89_HW_RATE_OFDM48; mbps = 48;
     } else if (g_tx_rssi >= -66) {
-        rate = RTW89_HW_RATE_OFDM36; mbps = 36;
+        rate = RTW89_HW_RATE_OFDM36; mbps = 54;
     } else if (g_tx_rssi >= -74) {
         rate = RTW89_HW_RATE_OFDM24; mbps = 24;
     } else if (g_tx_rssi >= -82) {
@@ -110,7 +109,7 @@ static uint16_t mlme_pick_data_rate(void)
     /* 非 HT 仍封顶 36M；HT 用 MCS7。 */
     if (!g_ht_enabled && rate > RTW89_HW_RATE_OFDM36) {
         rate = RTW89_HW_RATE_OFDM36;
-        mbps = 36;
+        mbps = 54;
     }
 
     if (rate != g_tx_data_rate) {
@@ -163,11 +162,8 @@ int mlme_tx_ex_sec(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type,
     else
         req.desc_info.data_rate = g_ch <= 14 ? RTW89_HW_RATE_CCK1 : RTW89_HW_RATE_OFDM6;
 
-    if (type == RTW89_CORE_TX_TYPE_DATA && g_tx_ampdu_num && g_ba_established) {
-        req.desc_info.agg_en = true;
-        req.desc_info.ampdu_num = g_tx_ampdu_num;
-        req.desc_info.ampdu_density = 0;
-    }
+    /* A-MPDU 聚合在当前描述符/BA 配置下会丢包，先全部单 MPDU 发送。 */
+    (void)g_tx_ampdu_num;
 
     uint32_t cnt = rtw89_hci_check_and_reclaim_tx_resource(rtwdev, req.desc_info.ch_dma);
     if (cnt == 0) {
@@ -579,6 +575,8 @@ int wifi_station_start(void *hw)
             msleep(10);
         }
         KLOG_WARN("[mlme] ADDBA: established=%u\n", g_ba_established ? 1U : 0U);
+        /* 数据接收不依赖 UC/BC CAM 匹配（站模式没有 peer sta 条目） */
+        orig_fltr &= ~(B_AX_A_UC_CAM_MATCH | B_AX_A_BC_CAM_MATCH);
         rtwdev->hal.rx_fltr = orig_fltr;
         rtw89_write32(rtwdev, R_AX_RX_FLTR_OPT, orig_fltr);
         KLOG_INFO("[wifi] RX filter restored after join: 0x%08x\n", orig_fltr);

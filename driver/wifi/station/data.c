@@ -42,7 +42,7 @@ int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
         h[7] = (uint8_t)pn;
         memcpy(h + 8, payload, plen);
         g_tx_bmc = 1;
-        int ret = mlme_tx_ex_sec(f, 32 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
+        int ret = mlme_tx_ex_sec(f, 34 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
         g_tx_bmc = 0;
         return ret;
     }
@@ -60,7 +60,7 @@ int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
     h[7] = (uint8_t)pn;
 
     memcpy(h + 8, payload, plen);
-    return mlme_tx_ex_sec(f, 32 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
+    return mlme_tx_ex_sec(f, 34 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
 }
 
 /* 把 AP→STA 的 802.11 Data 帧解成以太网帧交给 lwIP */

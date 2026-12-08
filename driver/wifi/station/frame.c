@@ -49,7 +49,7 @@ uint8_t *mlme_put_mgmt_hdr(uint8_t *p, uint8_t fc0, uint8_t fc1, const uint8_t *
 */
 uint8_t *mlme_put_data_hdr(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const uint8_t *da)
 {
-    *p++ = 0x08;
+    *p++ = 0x88; /* Data + QoS (WMM) */
     *p++ = fc1;
     *p++ = 0; /* duration */
     *p++ = 0;
@@ -62,6 +62,8 @@ uint8_t *mlme_put_data_hdr(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const 
     *p++ = (uint8_t)((g_seq << 4) & 0xff);
     *p++ = (uint8_t)(((g_seq << 4) >> 8) & 0xff);
     g_seq++;
+    *p++ = 0; /* QoS control: TID 0, normal ack */
+    *p++ = 0;
 
     return p;
 }
