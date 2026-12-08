@@ -214,6 +214,14 @@ void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len)
     if (type == 0)
         g_mlme_stats.rx_mgmt++;
 
+    /* ADDBA Response: category 3, action 1, dialog 1, status 0 */
+    if (subtype == 0x0d && len >= 29 && p[24] == 3 && p[25] == 1 && p[26] == 1) {
+        uint16_t status = (uint16_t)(p[27] | (p[28] << 8));
+        if (status == 0)
+            g_ba_established = true;
+        KLOG_WARN("[mlme] ADDBA response: status=%u\n", status);
+    }
+
     if (type == 2) {
         mlme_rx_data(p, len);
         return;
@@ -438,6 +446,13 @@ int wifi_station_start(void *hw)
 
     int rc = rtw89_mlme_connect();
     if (rc == 0) {
+        mlme_send_addba_req();
+        for (int i = 0; i < 10 && !g_ba_established; i++) {
+            if (rtwdev->hci.ops && rtwdev->hci.ops->napi_poll)
+                rtwdev->hci.ops->napi_poll(&rtwdev->napi, 64);
+            msleep(10);
+        }
+        KLOG_WARN("[mlme] ADDBA: established=%u\n", g_ba_established ? 1U : 0U);
         rtwdev->hal.rx_fltr = orig_fltr;
         rtw89_write32(rtwdev, R_AX_RX_FLTR_OPT, orig_fltr);
         KLOG_INFO("[wifi] RX filter restored after join: 0x%08x\n", orig_fltr);

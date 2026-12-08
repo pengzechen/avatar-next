@@ -26,6 +26,7 @@ int mlme_send_auth(const uint8_t *bssid)
 }
 
 bool g_ht_enabled;
+bool g_ba_established;
 
 int mlme_send_assoc(const struct mlme_ap *ap)
 {
@@ -94,6 +95,26 @@ int mlme_send_assoc(const struct mlme_ap *ap)
         memcpy(p, ap->rsn, ap->rsn_len);
         p += ap->rsn_len;
     }
+
+    return mlme_tx(f, (size_t)(p - f));
+}
+
+int mlme_send_addba_req(void)
+{
+    uint8_t f[64];
+    uint8_t *p = mlme_put_mgmt_hdr(f, 0xd0, 0x00, g_mlme_target.bssid);
+
+    *p++ = 3; /* category: Block Ack */
+    *p++ = 0; /* action: ADDBA Request */
+    *p++ = 1; /* dialog token */
+    uint16_t params = (uint16_t)((1U << 1) | (0U << 2) | (64U << 6));
+    *p++ = (uint8_t)(params & 0xff);
+    *p++ = (uint8_t)(params >> 8);
+    *p++ = 0;
+    *p++ = 0; /* timeout */
+    uint16_t ssc = (uint16_t)((g_seq & 0xfffU) << 4);
+    *p++ = (uint8_t)(ssc & 0xff);
+    *p++ = (uint8_t)(ssc >> 8);
 
     return mlme_tx(f, (size_t)(p - f));
 }

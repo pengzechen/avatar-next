@@ -95,3 +95,17 @@ Much better than `pzcgt6`: no large-frame loss, stable RTT. Still two hops, so
 absolute TX includes AP forwarding, but it is good for A/B experiments
 (rate/HT changes) because the link is clean. RX is not capped by the board's
 OFDM36 TX limit (that cap only affects board TX).
+
+## ADDBA handshake (done)
+
+After the 4-way handshake the station sends an ADDBA Request (TID0, buffer
+64, immediate BA, SSN = current seq). The AP accepts:
+
+```text
+[mlme] ADDBA response: status=0
+[mlme] ADDBA: established=1
+start: rc=0 ... ht=1 ba=1 rate=0x87
+```
+
+`/proc/wifi` now reports `ht=` and `ba=`. A-MPDU TX aggregation itself is the
+next step; current TX is still one MPDU per descriptor (~1 MB/s).
