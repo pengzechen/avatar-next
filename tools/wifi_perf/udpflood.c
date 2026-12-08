@@ -9,13 +9,19 @@
 int main(int argc, char **argv)
 {
     if (argc < 5) {
-        printf("usage: %s <ip> <port> <seconds> <size>\n", argv[0]);
+        printf("usage: %s <ip> <port> <seconds> <size> [pps]\n", argv[0]);
         return 1;
     }
     const char *ip = argv[1];
     int port = atoi(argv[2]);
     int secs = atoi(argv[3]);
     int size = atoi(argv[4]);
+    int pps = (argc > 5) ? atoi(argv[5]) : 0;
+    struct timespec interval;
+    if (pps > 0) {
+        interval.tv_sec = 0;
+        interval.tv_nsec = 1000000000L / pps;
+    }
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) { perror("socket"); return 1; }
     struct sockaddr_in a;
@@ -35,6 +41,8 @@ int main(int argc, char **argv)
         }
         ssize_t n = sendto(fd, buf, (size_t)size, 0, (struct sockaddr *)&a, sizeof(a));
         if (n > 0) { pkts++; bytes += (unsigned long long)n; }
+        if (pps > 0)
+            nanosleep(&interval, NULL);
     }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double dt = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;

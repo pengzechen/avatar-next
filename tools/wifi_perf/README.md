@@ -70,3 +70,13 @@ driver TX ceiling. Large-frame loss is on the air/AP side, not the driver
 (the board accepted 1.35 MB/s of sendto).
 
 Next options: 5 GHz hostapd, or an external AP with a wired-backhaul peer.
+
+## hostapd 2.4 GHz ch1 + HT/WMM (also inconclusive)
+
+With `ieee80211n=1`, `wmm_enabled=1`, channel 1:
+
+- large ping (1400B) both directions: 20/20, 0% loss, RTT ~2 ms;
+- but sustained traffic collapses: UDP ~0.04 MB/s, `wget` over HTTP stalls.
+
+The Intel AP can do single large frames but not bursts, so it still cannot
+measure the driver ceiling. External AP remains the only stable peer.
