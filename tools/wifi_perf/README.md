@@ -152,3 +152,23 @@ the drop. Real TCP is much slower:
 TCP is losing to queue drops/retransmits; A-MPDU alone does not fix TCP flow
 control. Next: throttle before lwIP queues (socket/netif credit) or block the
 producer briefly, and make TX completion BA-aware.
+
+## Socket-layer TX credit (honest numbers)
+
+`wifi_tx_try_reserve()` (6 MB/s token bucket) is now checked in the UDP
+`sendto` path before lwIP queues the packet; exhausted credit returns
+`-105` (ENOBUFS).
+
+| Metric | Board `sendto` | Host RX |
+|---|---|---|
+| before credit | 103 MB/s (fake) | 4.5 MB/s |
+| **with credit** | **5.96 MB/s (35328 pkts/7.9s)** | **4.51 MB/s** |
+
+TCP is a different story: `wget` downloads data **host -> board** (RX path,
+board only sends ACKs), so A-MPDU TX does not help it:
+
+- 1.4 MB: 4.33 s -> **0.33 MB/s**
+- 8 MB: ~6.8 MB in 20 s -> **~0.34 MB/s**
+
+Need a TCP upload test (board as sender) and/or RX/TCP tuning to evaluate the
+TX path under TCP.

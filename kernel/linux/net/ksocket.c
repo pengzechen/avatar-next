@@ -41,6 +41,8 @@
 #include "lwip/ip.h"
 #include "lwip/ip_addr.h"
 #include "lwip/netif.h"
+#include "lwip/ip4.h"
+#include "net/wifi_netif.h"
 
 /*
    recv 队列把多条 pbuf 拼成一条链挂在 recv_head 上，链的 tot_len 是 u16。
@@ -1381,6 +1383,13 @@ static int ksock_sendto_locked(int si, const void *buf, size_t len, int flags, u
 
     ip_addr_t dest;
     ip_addr_set_ip4_u32(&dest, addr);
+    if (wifi_tx_try_reserve(len) != 0) {
+        pbuf_free(p);
+        ret = -105; /* ENOBUFS: WiFi TX credit exhausted */
+        KLOG_WARN_ONCE("[ksock] wifi tx credit full\n");
+        goto out;
+    }
+
     err_t rc = udp_sendto(sk->udp_pcb, p, &dest, port);
     pbuf_free(p);
 

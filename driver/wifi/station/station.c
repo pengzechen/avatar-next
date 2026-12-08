@@ -420,6 +420,31 @@ static void mlme_txq_flush(void)
     g_tx_ampdu_num = 0;
 }
 
+#define TX_RATE_BPS   (6ULL * 1024ULL * 1024ULL)
+#define TX_BURST      (32ULL * 1024ULL)
+
+static uint64_t g_tx_tokens;
+static uint64_t g_tx_tokens_ns;
+
+int wifi_tx_try_reserve(size_t len)
+{
+    uint64_t now = timer_get_ns();
+
+    if (!g_tx_tokens_ns) {
+        g_tx_tokens_ns = now;
+        g_tx_tokens = TX_BURST;
+    } else {
+        g_tx_tokens += (now - g_tx_tokens_ns) * TX_RATE_BPS / 1000000000ULL;
+        if (g_tx_tokens > TX_BURST)
+            g_tx_tokens = TX_BURST;
+        g_tx_tokens_ns = now;
+    }
+    if (g_tx_tokens < len)
+        return -ENOSPC;
+    g_tx_tokens -= len;
+    return 0;
+}
+
 int wifi_data_path_transmit(const uint8_t *frame, size_t len)
 {
     if (!frame || len < 14 || len > 1514)

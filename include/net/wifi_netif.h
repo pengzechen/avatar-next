@@ -28,5 +28,6 @@ int wifi_netif_get_ip(uint8_t ip[4], uint8_t mask[4], uint8_t gw[4]);
 /* 取 wl0 的 lwIP netif 指针；没加入/没编 WiFi 时返回 NULL。 */
 struct netif;
 struct netif *wifi_netif_get(void);
+int wifi_tx_try_reserve(size_t len);
 
 #endif /* NET_WIFI_NETIF_H */
