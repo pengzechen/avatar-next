@@ -189,3 +189,12 @@ yeteng-AAA1 never sends one, so RX A-MPDU is still off.
 
 A 2SS (MCS15) attempt made association fail (M3, no DHCP), so it was reverted
 to 1SS MCS7.
+
+## 2SS RX on 2.4G yeteng
+
+Advertise MCS8..15 in the HT MCS set while keeping TX at 1SS MCS7:
+
+- yeteng-AAA1: M5, `ht=1 ba=1 rate=0x87` (TX MCS7);
+- LAN TCP 8MB (httpget, 64KB reads): **0.96 -> 1.13 MB/s**.
+
+TX MCS15 with 2SS previously broke the 4-way (M3); RX-only 2SS is safe.
