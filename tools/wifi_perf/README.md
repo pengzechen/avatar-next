@@ -109,3 +109,18 @@ start: rc=0 ... ht=1 ba=1 rate=0x87
 
 `/proc/wifi` now reports `ht=` and `ba=`. A-MPDU TX aggregation itself is the
 next step; current TX is still one MPDU per descriptor (~1 MB/s).
+
+## A-MPDU TX (N=4) + BA CAM — first real gain
+
+With ADDBA established and BA CAM programmed (`h2c=0 ssn=6`), TX now batches
+4 Ethernet frames per A-MPDU (`agg_en`, `ampdu_num=3`):
+
+| TX path | host received |
+|---|---|
+| single MPDU (before) | 0.93 MB/s (5598 pkts / 8s) |
+| A-MPDU N=4 | **3.17 MB/s (18986 pkts / 8s), ~3.4x** |
+
+Caveat: `wifi_data_path_transmit` currently returns success even when the
+queue flush hits `-ENOSPC`, so `udpflood` reports a bogus 103 MB/s; the real
+air rate is the host RX number. Backpressure (return `-ENOSPC` to lwIP) is
+the next fix. RX is unchanged (~3.6 MB/s); the AP already sends 11g/54M.

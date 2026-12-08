@@ -27,6 +27,7 @@ int mlme_send_auth(const uint8_t *bssid)
 
 bool g_ht_enabled;
 bool g_ba_established;
+uint16_t g_ba_ssn;
 
 int mlme_send_assoc(const struct mlme_ap *ap)
 {
@@ -112,7 +113,8 @@ int mlme_send_addba_req(void)
     *p++ = (uint8_t)(params >> 8);
     *p++ = 0;
     *p++ = 0; /* timeout */
-    uint16_t ssc = (uint16_t)((g_seq & 0xfffU) << 4);
+    g_ba_ssn = (uint16_t)(g_seq & 0xfffU);
+    uint16_t ssc = (uint16_t)(g_ba_ssn << 4);
     *p++ = (uint8_t)(ssc & 0xff);
     *p++ = (uint8_t)(ssc >> 8);
 

@@ -79,6 +79,7 @@ extern uint8_t g_ap_rsn[MLME_RSN_MAX];
 extern uint8_t g_ap_rsn_len;
 extern bool g_ht_enabled;
 extern bool g_ba_established;
+extern uint16_t g_ba_ssn;
 int mlme_send_addba_req(void);
 
 extern char rtw89_wpa_ssid[33];

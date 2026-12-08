@@ -75,6 +75,7 @@ void rtw89_mlme_init(struct rtw89_dev *rtwdev)
 */
 static s8 g_tx_rssi = -70;
 static uint16_t g_tx_data_rate;
+uint8_t g_tx_ampdu_num;
 
 static uint16_t mlme_pick_data_rate(void)
 {
@@ -158,6 +159,12 @@ int mlme_tx_ex_sec(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type,
     else
         req.desc_info.data_rate = g_ch <= 14 ? RTW89_HW_RATE_CCK1 : RTW89_HW_RATE_OFDM6;
 
+    if (type == RTW89_CORE_TX_TYPE_DATA && g_tx_ampdu_num && g_ba_established) {
+        req.desc_info.agg_en = true;
+        req.desc_info.ampdu_num = g_tx_ampdu_num;
+        req.desc_info.ampdu_density = 0;
+    }
+
     uint32_t cnt = rtw89_hci_check_and_reclaim_tx_resource(rtwdev, req.desc_info.ch_dma);
     if (cnt == 0) {
         kfree_skb(skb);
@@ -217,8 +224,29 @@ void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len)
     /* ADDBA Response: category 3, action 1, dialog 1, status 0 */
     if (subtype == 0x0d && len >= 29 && p[24] == 3 && p[25] == 1 && p[26] == 1) {
         uint16_t status = (uint16_t)(p[27] | (p[28] << 8));
-        if (status == 0)
+        if (status == 0) {
+            static struct rtw89_sta ap_sta;
+            struct ieee80211_ampdu_params params = {
+                .action = 0,
+                .tid = 0,
+                .ssn = g_ba_ssn,
+                .buf_size = 64,
+            };
+
             g_ba_established = true;
+            ap_sta.rtwdev = g_mlme_dev;
+            ap_sta.rtwvif = g_rtwvif;
+            ap_sta.mac_id = 0;
+            INIT_LIST_HEAD(&ap_sta.ba_cam_list);
+            extern int rtw89_fw_h2c_ba_cam(struct rtw89_dev *, struct rtw89_sta *, bool,
+                                           struct ieee80211_ampdu_params *);
+            if (g_mlme_dev)
+                mutex_lock(&g_mlme_dev->mutex);
+            int h2c = g_mlme_dev ? rtw89_fw_h2c_ba_cam(g_mlme_dev, &ap_sta, true, &params) : -1;
+            if (g_mlme_dev)
+                mutex_unlock(&g_mlme_dev->mutex);
+            KLOG_WARN("[mlme] BA CAM h2c=%d ssn=%u\n", h2c, g_ba_ssn);
+        }
         KLOG_WARN("[mlme] ADDBA response: status=%u\n", status);
     }
 
@@ -368,9 +396,51 @@ int wifi_data_path_is_ready(void)
     return rtw89_mlme_linked();
 }
 
+#define TX_AGG_FRAMES 4
+
+struct tx_pending {
+    uint16_t len;
+    uint8_t data[1514];
+};
+
+static struct tx_pending g_txq[TX_AGG_FRAMES];
+static int g_txq_n;
+
+static void mlme_txq_flush(void)
+{
+    int n = g_txq_n;
+
+    if (n <= 0)
+        return;
+
+    g_tx_ampdu_num = (n >= 2) ? (uint8_t)(n - 1) : 0;
+    g_txq_n = 0;
+    for (int i = 0; i < n; i++)
+        rtw89_mlme_send_eth(g_txq[i].data, g_txq[i].len);
+    g_tx_ampdu_num = 0;
+}
+
 int wifi_data_path_transmit(const uint8_t *frame, size_t len)
 {
-    return rtw89_mlme_send_eth(frame, len);
+    if (!frame || len < 14 || len > 1514)
+        return -1;
+
+    if (g_txq_n >= TX_AGG_FRAMES)
+        mlme_txq_flush();
+
+    g_txq[g_txq_n].len = (uint16_t)len;
+    memcpy(g_txq[g_txq_n].data, frame, len);
+    g_txq_n++;
+
+    if (g_txq_n >= TX_AGG_FRAMES)
+        mlme_txq_flush();
+
+    return 0;
+}
+
+void wifi_data_path_flush(void)
+{
+    mlme_txq_flush();
 }
 
 void rtw89_pci_irq_service(void);
@@ -385,8 +455,14 @@ bool rtw89_pci_irq_take(void);
 void wifi_data_path_poll(void)
 {
     static uint64_t last_poll_ns;
+    static uint64_t last_flush_ns;
     uint64_t now = timer_get_ns();
     bool seen = rtw89_pci_irq_take();
+
+    if (g_txq_n && (now - last_flush_ns) >= 2ULL * 1000ULL * 1000ULL) {
+        last_flush_ns = now;
+        mlme_txq_flush();
+    }
 
     if (!seen && (now - last_poll_ns) < 10ULL * 1000ULL * 1000ULL)
         return;
