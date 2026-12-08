@@ -79,14 +79,16 @@ static uint16_t g_tx_data_rate;
 static uint16_t mlme_pick_data_rate(void)
 {
     s8 rssi = rtw89_last_rssi_dbm;
+    uint16_t rate;
+    uint32_t mbps;
 
     if (rssi < 0 && rssi > -100)
         g_tx_rssi = (s8)((g_tx_rssi * 3 + rssi) / 4);
 
-    uint16_t rate;
-    uint32_t mbps;
-
-    if (g_tx_rssi >= -50) {
+    if (g_ht_enabled) {
+        rate = RTW89_HW_RATE_MCS7; /* 20MHz, 1 SS */
+        mbps = 65;
+    } else if (g_tx_rssi >= -50) {
         rate = RTW89_HW_RATE_OFDM54; mbps = 54;
     } else if (g_tx_rssi >= -58) {
         rate = RTW89_HW_RATE_OFDM48; mbps = 48;
@@ -100,17 +102,19 @@ static uint16_t mlme_pick_data_rate(void)
         rate = RTW89_HW_RATE_OFDM6; mbps = 6;
     }
 
-    /* 48/54 重传明显；36M 在不同环境下波动较大，先固定 36M 测试。 */
-    if (rate > RTW89_HW_RATE_OFDM36) {
+    /* 非 HT 仍封顶 36M；HT 用 MCS7。 */
+    if (!g_ht_enabled && rate > RTW89_HW_RATE_OFDM36) {
         rate = RTW89_HW_RATE_OFDM36;
         mbps = 36;
     }
 
     if (rate != g_tx_data_rate) {
-        KLOG_INFO("[wifi] tx data rate -> OFDM%u (rssi=%d dBm)\n", mbps, g_tx_rssi);
+        if (g_ht_enabled)
+            KLOG_INFO("[wifi] tx data rate -> HT MCS7\n");
+        else
+            KLOG_INFO("[wifi] tx data rate -> OFDM%u (rssi=%d dBm)\n", mbps, g_tx_rssi);
         g_tx_data_rate = rate;
     }
-
     return rate;
 }
 
@@ -167,6 +171,11 @@ int mlme_tx_ex_sec(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type,
     }
     rtw89_hci_tx_kick_off(rtwdev, req.desc_info.ch_dma);
     return 0;
+}
+
+uint16_t wifi_station_tx_rate(void)
+{
+    return g_tx_data_rate;
 }
 
 int mlme_tx_ex(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type, uint8_t qsel)

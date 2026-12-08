@@ -341,7 +341,7 @@ void net_poll_task(void *arg)
            lwIP 超时、DHCP 重传等。rt_event_wait() 到期靠 tick 的
            sleep_expire_ns 机制，超时返回 0。
         */
-        rt_event_wait(&g_net_wake, 1U, false, 50ULL * 1000ULL * 1000ULL, true);
+        rt_event_wait(&g_net_wake, 1U, false, 2ULL * 1000ULL * 1000ULL, true);
         uint64_t t0 = timer_get_ns();
         net_poll_once();
         g_poll_busy_ns += timer_get_ns() - t0;

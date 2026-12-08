@@ -36,6 +36,7 @@ struct mlme_ap {
     uint8_t dtim;
     uint8_t rsn[MLME_RSN_MAX];
     uint8_t rsn_len;
+    uint8_t ht_len; /* AP 的 HT Capabilities IE 长度（0 = 非 11n） */
     bool valid;
 };
 
@@ -76,6 +77,7 @@ extern struct rtw89_vif *g_rtwvif;
 extern struct mlme_wpa g_wpa;
 extern uint8_t g_ap_rsn[MLME_RSN_MAX];
 extern uint8_t g_ap_rsn_len;
+extern bool g_ht_enabled;
 
 extern char rtw89_wpa_ssid[33];
 extern char rtw89_wpa_psk[64];

@@ -25,9 +25,11 @@ int mlme_send_auth(const uint8_t *bssid)
     return mlme_tx(f, (size_t)(p - f));
 }
 
+bool g_ht_enabled;
+
 int mlme_send_assoc(const struct mlme_ap *ap)
 {
-    uint8_t f[160];
+    uint8_t f[192];
     uint8_t *p = mlme_put_mgmt_hdr(f, 0x00, 0x00, ap->bssid);
 
     /* capab: ESS | ShortPreamble | Privacy(if RSN) */
@@ -59,6 +61,32 @@ int mlme_send_assoc(const struct mlme_ap *ap)
     *p++ = 0x48;
     *p++ = 0x60;
     *p++ = 0x6c;
+
+    /*
+       STA 的 HT Capabilities IE（AP 在 beacon 里带 HT IE 才发）：
+       20MHz only + SGI20，MCS0..7，不启用 A-MPDU（先测 HT 单帧）。
+    */
+    if (ap->ht_len) {
+        *p++ = 45;
+        *p++ = 26;
+        *p++ = 0x20;
+        *p++ = 0x00; /* HT cap: SGI20 */
+        *p++ = 0x00; /* AMPDU params */
+        *p++ = 0xff; /* MCS0..7 */
+        *p++ = 0x00;
+        *p++ = 0x00;
+        *p++ = 0x00;
+        for (int i = 0; i < 12; i++)
+            *p++ = 0;
+        *p++ = 0x00;
+        *p++ = 0x00; /* HT ext */
+        for (int i = 0; i < 4; i++)
+            *p++ = 0; /* TxBF */
+        *p++ = 0x00; /* ASEL */
+        g_ht_enabled = true;
+    } else {
+        g_ht_enabled = false;
+    }
 
     if (ap->rsn_len) {
         *p++ = 48;

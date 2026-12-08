@@ -54,6 +54,7 @@ void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
     uint8_t ch = 0;
     uint8_t rsn[MLME_RSN_MAX];
     uint8_t rsn_len = 0;
+    uint8_t ht_len = 0;
     uint8_t dtim = 0;
     uint16_t bcn_int = (uint16_t)(p[32] | (p[33] << 8));
     uint16_t capab = (uint16_t)(p[34] | (p[35] << 8));
@@ -69,6 +70,8 @@ void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
             ch = ie[2];
         } else if (id == 5 && elen >= 1) {
             dtim = ie[2];
+        } else if (id == 45 && elen <= 26) {
+            ht_len = elen;
         } else if (id == 48 && elen <= MLME_RSN_MAX) {
             memcpy(rsn, ie + 2, elen);
             rsn_len = elen;
@@ -108,6 +111,7 @@ void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
     ap->bcn_int = bcn_int;
     ap->dtim = dtim;
     ap->rsn_len = rsn_len;
+    ap->ht_len = ht_len;
     if (rsn_len)
         memcpy(ap->rsn, rsn, rsn_len);
     ap->valid = true;
