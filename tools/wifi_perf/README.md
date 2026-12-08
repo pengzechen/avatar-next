@@ -198,3 +198,17 @@ Advertise MCS8..15 in the HT MCS set while keeping TX at 1SS MCS7:
 - LAN TCP 8MB (httpget, 64KB reads): **0.96 -> 1.13 MB/s**.
 
 TX MCS15 with 2SS previously broke the 4-way (M3); RX-only 2SS is safe.
+
+## 2SS TX after BA (MCS15) on yeteng
+
+Keep EAPOL/4-way at 1SS MCS7, switch to MCS15 2SS only after ADDBA:
+
+| Test | Result |
+|---|---|
+| yeteng-AAA1 assoc | M5, `rate=0x8f` |
+| LAN TCP 8MB (httpget 64KB) | **11.08 MB/s** (was 1.13) |
+| UDP TX A-MPDU board->host | **5.48 MB/s** |
+
+The earlier failure was using MCS15 during the 4-way; gating on `ba=1`
+avoids it. Real internet single-stream is still limited by the 64 KB TCP
+window at ~46 ms RTT (theoretical ~1.4 MB/s), not by the WiFi link.
