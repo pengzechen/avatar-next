@@ -719,3 +719,123 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
     /* KLOG_SYSCALL("[mmap] 0x%llx - 0x%llx (len=0x%llx)\n", map_addr, map_addr + size, len); */
     return map_addr + page_off;
 }
+
+/* ── mremap ─────────────────────────────────────────────────────────
+   Python/glibc 在 realloc 大块 mmap 区时会用 mremap；之前 216 落到
+   default 返回 ENOSYS，pip 的构建子进程随后 SIGSEGV。
+
+   这里实现 Linux 语义的常用子集：
+     - 缩小：原地返回，必要时 unmap 尾部；
+     - 扩大：优先原地扩（尾部页必须全空），否则 MAYMOVE 到新地址；
+     - MREMAP_FIXED：在 new_address 建新映射，拷贝后 unmap 旧地址；
+     - MREMAP_DONTUNMAP：拷贝后保留旧映射。
+   新映射按匿名私有 RW 处理（Python 的 mremap 都落在这类映射上）；
+   文件/共享映射的完整 VMA 语义仍未建模。
+*/
+#define MREMAP_MAYMOVE   1
+#define MREMAP_FIXED     2
+#define MREMAP_DONTUNMAP 4
+
+static uint64_t mremap_move(task_t *current, void *pgd, uint64_t old_addr, uint64_t old_sz, uint64_t new_addr,
+                            uint64_t new_sz, int flags)
+{
+    uint64_t map_flags = MAP_PRIVATE | MAP_ANONYMOUS;
+    uint64_t target;
+
+    if (flags & MREMAP_FIXED) {
+        if (!mmap_user_range_ok(new_addr, new_sz))
+            return (uint64_t)(int64_t)-EINVAL;
+        /* 目标和旧映射重叠时，先 unmap 目标会把源数据拆掉 */
+        if (new_addr < old_addr + old_sz && old_addr < new_addr + new_sz)
+            return (uint64_t)(int64_t)-EINVAL;
+        target = new_addr;
+        map_flags |= MAP_FIXED;
+        uint64_t urc = sys_munmap(target, new_sz);
+        if ((int64_t)urc < 0)
+            return urc;
+    } else {
+        target = 0;
+    }
+
+    uint64_t rc = sys_mmap(target, new_sz, PROT_READ_AVATAR | PROT_WRITE_AVATAR, map_flags, -1, 0);
+    if ((int64_t)rc < 0)
+        return rc;
+    if (!(flags & MREMAP_FIXED))
+        target = rc;
+    else
+        sync_shared_mmap_next(current, target + new_sz);
+
+    uint64_t copy_sz = old_sz < new_sz ? old_sz : new_sz;
+    for (uint64_t off = 0; off < copy_sz; off += PAGE_SIZE) {
+        uint64_t opa = mm_vm_get_paddr(pgd, old_addr + off);
+        uint64_t npa = mm_vm_get_paddr(pgd, target + off);
+        if (opa != 0 && npa != 0)
+            memcpy(phys_to_virt(npa), phys_to_virt(opa), PAGE_SIZE);
+    }
+
+    if (!(flags & MREMAP_DONTUNMAP)) {
+        uint64_t urc = sys_munmap(old_addr, old_sz);
+        if ((int64_t)urc < 0)
+            return urc;
+    }
+    return target;
+}
+
+uint64_t sys_mremap(uint64_t old_addr, uint64_t old_size, uint64_t new_size, int flags, uint64_t new_addr)
+{
+    task_t *current = task_current();
+    if (!current || !current->is_user_process || current->mm->pgd == NULL)
+        return (uint64_t)(int64_t)-EINVAL;
+    if ((old_addr & (PAGE_SIZE - 1)) != 0 || old_size == 0 || new_size == 0)
+        return (uint64_t)(int64_t)-EINVAL;
+    if ((flags & ~(MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP)) != 0)
+        return (uint64_t)(int64_t)-EINVAL;
+    if ((flags & MREMAP_FIXED) && !(flags & MREMAP_MAYMOVE))
+        return (uint64_t)(int64_t)-EINVAL;
+    if ((flags & MREMAP_DONTUNMAP) && !(flags & MREMAP_MAYMOVE))
+        return (uint64_t)(int64_t)-EINVAL;
+
+    uint64_t old_sz = ALIGN_UP(old_size, PAGE_SIZE);
+    uint64_t new_sz = ALIGN_UP(new_size, PAGE_SIZE);
+    if (old_addr + old_sz < old_addr || old_addr + new_sz < old_addr)
+        return (uint64_t)(int64_t)-EINVAL;
+
+    void *pgd = phys_to_virt((uint64_t)current->mm->pgd);
+    bool fixed_same = (flags & MREMAP_FIXED) && new_addr == old_addr;
+
+    if (new_sz == old_sz && !(flags & MREMAP_FIXED))
+        return old_addr;
+
+    if (new_sz <= old_sz && (!(flags & MREMAP_FIXED) || fixed_same)) {
+        if (new_sz < old_sz && !(flags & MREMAP_DONTUNMAP)) {
+            uint64_t rc = sys_munmap(old_addr + new_sz, old_sz - new_sz);
+            if ((int64_t)rc < 0)
+                return rc;
+        }
+        return old_addr;
+    }
+
+    if (new_sz > old_sz && (!(flags & MREMAP_FIXED) || fixed_same)) {
+        if (!mmap_user_range_ok(old_addr, new_sz))
+            return (uint64_t)(int64_t)-ENOMEM;
+        bool tail_free = true;
+        for (uint64_t va = old_addr + old_sz; va < old_addr + new_sz; va += PAGE_SIZE) {
+            if (mm_vm_get_paddr(pgd, va) != 0) {
+                tail_free = false;
+                break;
+            }
+        }
+        if (tail_free) {
+            uint64_t rc = sys_mmap(old_addr + old_sz, new_sz - old_sz, PROT_READ_AVATAR | PROT_WRITE_AVATAR,
+                                   MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if ((int64_t)rc < 0)
+                return rc;
+            sync_shared_mmap_next(current, old_addr + new_sz);
+            return old_addr;
+        }
+        if (fixed_same || !(flags & MREMAP_MAYMOVE))
+            return (uint64_t)(int64_t)-ENOMEM;
+    }
+
+    return mremap_move(current, pgd, old_addr, old_sz, (flags & MREMAP_FIXED) ? new_addr : 0, new_sz, flags);
+}

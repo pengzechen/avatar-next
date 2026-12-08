@@ -156,6 +156,8 @@ const char *syscall_trace_name(uint32_t nr)
         return "mmap";
     case LINUX_SYS_MUNMAP:
         return "munmap";
+    case LINUX_SYS_MREMAP:
+        return "mremap";
     case LINUX_SYS_MPROTECT:
         return "mprotect";
     case LINUX_SYS_MADVISE:

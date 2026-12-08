@@ -132,6 +132,7 @@ typedef struct task task_t;
 #define LINUX_SYS_ACCEPT4     242
 #define LINUX_SYS_BRK         214
 #define LINUX_SYS_MUNMAP      215
+#define LINUX_SYS_MREMAP      216
 #define LINUX_SYS_CLONE       220
 #define LINUX_SYS_EXECVE      221
 #define LINUX_SYS_EXECVEAT    281
