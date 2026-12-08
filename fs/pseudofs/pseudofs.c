@@ -35,6 +35,7 @@
 #include "linux/io/epoll.h"                                       /* EPOLLIN/EPOLLOUT：pseudo_poll 的兜底返回值 */
 #include "linux/syscall_trace.h"                                  /* /proc/syscalls */
 #include "debug/backtrace.h"                                      /* /proc/backtrace */
+#include "net/net.h"                                             /* /proc/netpoll 实验统计 */
 
 /* ── Urandom LFSR ─────────────────────────────────────────────── */
 static uint64_t g_lfsr = 0xDEADBEEFCAFEBABEULL;
@@ -241,6 +242,24 @@ static int dri_name_read(int nid, uint64_t off, void *buf, size_t len)
     (void)nid;
     static const char content[] = "rknpu 1.0.0 20260101 Avatar OS RK3588 NPU (DRM-compat shim)\n";
     return pfs_copy_out(off, buf, len, content, sizeof(content) - 1);
+}
+
+/* /proc/netpoll：net-poll 真实工作统计（实验用） */
+static int netpoll_read(int nid, uint64_t off, void *buf, size_t len)
+{
+    (void)nid;
+    char tmp[128];
+    char n1[24], n2[24];
+    size_t pos = 0;
+
+    (void)u64_to_dec(n1, net_poll_iters());
+    (void)u64_to_dec(n2, net_poll_busy_ns() / 1000000ULL);
+    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "iters=");
+    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), n1);
+    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), " busy_ms=");
+    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), n2);
+    pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "\n");
+    return pfs_copy_out(off, buf, len, tmp, pos);
 }
 
 /* /proc/uptime */
@@ -575,6 +594,7 @@ static const pseudo_node_t g_nodes[] = {
     { "/proc/self/status", PSEUDO_REG, MODE_REG, 0, status_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/version", PSEUDO_REG, MODE_REG, 0, version_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/uptime", PSEUDO_REG, MODE_REG, 0, uptime_read, NULL, NULL, NULL, NULL, NULL, NULL },
+    { "/proc/netpoll", PSEUDO_REG, MODE_REG, 0, netpoll_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/rtstat", PSEUDO_REG, MODE_REG, 0, rtstat_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/rtworkers", PSEUDO_REG, MODE_REG, 0, rtworkers_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/mounts", PSEUDO_REG, MODE_REG, 0, mounts_read, NULL, NULL, NULL, NULL, NULL, NULL },

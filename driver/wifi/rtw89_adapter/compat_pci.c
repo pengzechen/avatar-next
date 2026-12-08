@@ -17,6 +17,7 @@
 
 #include "rtw89_os.h"
 #include "wifi_pci_cfg.h"
+#include "driver/irq.h"
 
 /* ── PCI config space（真实实现） ─────────────────────────────── */
 int pci_read_config_dword(struct pci_dev *pdev, int where, uint32_t *val)
@@ -150,48 +151,134 @@ int pci_find_ext_capability(struct pci_dev *pdev, int cap)
     return 0;
 }
 
+/*
+   ── PCIe MSI/INTx 桥 ──────────────────────────────────────────
+
+   上游 rtw89_pci_request_irq() 通过 pci_alloc_irq_vectors() 拿到一个
+   vector，再通过 devm_request_threaded_irq() 交出 handler/threadfn。
+   这里把 handler 注册到 Avatar 的 IRQ 框架：
+
+     - LPI（>=8192，GICv3 ITS）由 GIC 分发，pci_irq_bridge 里不再 ack
+       设备 MSI（由 ITS 的 pending 表负责）；
+     - legacy（<8192）先调用 rtl8852be_msi_ack() 清 DBI 状态。
+
+   重活不在 ISR 里做：只在 bridge 里置 pending，由 net-poll 调用
+   rtw89_pci_irq_service() 再执行 threaded handler。
+*/
+typedef irqreturn_t (*pci_irq_handler_t)(int irq, void *dev);
+
+static pci_irq_handler_t g_pci_handler;
+static pci_irq_handler_t g_pci_thread;
+static void *g_pci_dev;
+static unsigned g_pci_irq = 241;
+static volatile uint32_t g_pci_irq_count;
+static volatile bool g_pci_irq_pending;
+static volatile bool g_wifi_irq_seen;
+
+bool rtl8852be_msi_ack(void);
+void rtl8852be_msi_enable(void);
+void net_poll_wakeup(void);
+
+uint32_t rtw89_pci_irq_count(void)
+{
+    return g_pci_irq_count;
+}
+
+/* 供 net-poll 做“有中断才 poll”的开关；原子取走，避免漏掉新中断。 */
+bool rtw89_pci_irq_take(void)
+{
+    return __atomic_exchange_n(&g_wifi_irq_seen, false, __ATOMIC_ACQ_REL);
+}
+
+/* 由 net-poll 任务上下文调用，避免在 ISR 里执行驱动的 threaded handler。 */
+void rtw89_pci_irq_service(void)
+{
+    if (!g_pci_irq_pending)
+        return;
+    g_pci_irq_pending = false;
+    if (g_pci_thread)
+        g_pci_thread((int)g_pci_irq, g_pci_dev);
+}
+
+static void pci_irq_bridge(void *frame, void *ctx)
+{
+    (void)frame;
+    (void)ctx;
+
+    __atomic_store_n(&g_wifi_irq_seen, true, __ATOMIC_RELEASE);
+    net_poll_wakeup();
+
+    if (g_pci_irq < 8192U && !rtl8852be_msi_ack())
+        return;
+
+    g_pci_irq_count++;
+
+    irqreturn_t ret = IRQ_HANDLED;
+    if (g_pci_handler)
+        ret = g_pci_handler((int)g_pci_irq, g_pci_dev);
+    if (ret == IRQ_WAKE_THREAD && g_pci_thread)
+        g_pci_irq_pending = true;
+}
+
 int pci_alloc_irq_vectors(struct pci_dev *pdev, unsigned int min_vecs, unsigned int max_vecs, unsigned int flags)
 {
-    (void)pdev;
     (void)min_vecs;
     (void)max_vecs;
     (void)flags;
+    if (pdev && pdev->irq == 0)
+        pdev->irq = (int)g_pci_irq;
     return 1;
 }
 
 void pci_free_irq_vectors(struct pci_dev *pdev)
 {
-    /* no-op：IRQ 没有真正申请，见 pci_alloc_irq_vectors()。 */
     (void)pdev;
 }
 
 int pci_irq_vector(struct pci_dev *pdev, unsigned int nr)
 {
-    (void)pdev;
     (void)nr;
-    return 0;
+    return pdev ? pdev->irq : 0;
 }
 
 int devm_request_threaded_irq(struct device *dev, unsigned int irq, void *handler, void *thread_fn,
                               unsigned long irqflags, const char *devname, void *dev_id)
 {
-    /* no-op：没有注册 handler；返回 0 让上游 probe 继续（IRQ 未接）。 */
     (void)dev;
-    (void)irq;
-    (void)handler;
-    (void)thread_fn;
     (void)irqflags;
     (void)devname;
-    (void)dev_id;
+
+    if (!irq_available() || !handler)
+        return 0;
+
+    g_pci_handler = (pci_irq_handler_t)handler;
+    g_pci_thread = (pci_irq_handler_t)thread_fn;
+    g_pci_dev = dev_id;
+    g_pci_irq = irq;
+
+    int rc = irq_register(irq, pci_irq_bridge, NULL);
+    if (rc) {
+        KLOG_ERROR("[rtw89] irq_register(%u) failed: %d\n", irq, rc);
+        return rc;
+    }
+
+    if (irq < 8192U) {
+        irq_set_priority(irq, 0xA0);
+        irq_set_trigger(irq, false); /* DWC msg/MSI line: level high */
+        irq_enable(irq, true);
+    }
+    rtl8852be_msi_enable();
+    KLOG_INFO("[rtw89] MSI registered: irq=%u handler=%p thread=%p\n", irq, handler, thread_fn);
     return 0;
 }
 
 void devm_free_irq(struct device *dev, unsigned int irq, void *dev_id)
 {
-    /* no-op：没有真正申请过 IRQ。 */
     (void)dev;
-    (void)irq;
     (void)dev_id;
+    irq_enable(irq, false);
+    g_pci_handler = NULL;
+    g_pci_thread = NULL;
 }
 
 /*

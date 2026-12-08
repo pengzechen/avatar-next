@@ -5,6 +5,8 @@
 */
 
 #include "net/net.h"
+#include "task/rt_event.h"
+#include "driver/time.h"
 
 #include "klog.h"
 #include "string.h"
@@ -27,6 +29,9 @@
 
 static struct netif g_lwip_netif;
 static int g_net_ready;
+static rt_event_t g_net_wake;
+static volatile uint64_t g_poll_iters;
+static volatile uint64_t g_poll_busy_ns;
 
 /*
    lwIP 核心锁。net_init() 里初始化；net_poll_once() 和 ksocket 的每次
@@ -60,6 +65,7 @@ void net_init(void)
 
     /* 必须在任何 ksock / net_poll 调用之前；此时调度器已由 task_init() 拉起。 */
     mutex_init(&g_net_core_mutex);
+    rt_event_init(&g_net_wake);
     g_net_core_ready = true;
 
 #if defined(PLATFORM_RK3588)
@@ -296,6 +302,28 @@ void net_poll_once(void)
    任何任务：net-poll 靠 netdev_rx_pending() 读这个标志来省掉空轮询。
 */
 
+/*
+   net_poll_wakeup - 收包中断/驱动 ISR 唤醒 net-poll
+
+   只置事件位并唤醒等待者；rt_event_set() 是 ISR 安全的。net_init() 之前
+   （WiFi probe 阶段）IRQ 可能已经注册，g_net_ready 保证不会碰未初始化的事件。
+*/
+void net_poll_wakeup(void)
+{
+    if (g_net_ready)
+        rt_event_set(&g_net_wake, 1U);
+}
+
+uint64_t net_poll_iters(void)
+{
+    return g_poll_iters;
+}
+
+uint64_t net_poll_busy_ns(void)
+{
+    return g_poll_busy_ns;
+}
+
 void net_poll_task(void *arg)
 {
     (void)arg;
@@ -308,24 +336,15 @@ void net_poll_task(void *arg)
     KLOG_NET("[net] poll task started\n");
 
     for (;;) {
-        net_poll_once();
-
         /*
-           回到协作式让出。
-
-           注意： 不能改成 task_block() 阻塞 + 由中断唤醒：本内核的异常返回路径
-           (boot/riscv64/exception.S)在 sched_check_and_yield_from_trap()
-           返回后仍然假定 sp 指向本次 trap 的帧：
-               call sched_check_and_yield_from_trap   ← 这里可能已切换任务
-               ld t0, 35*8(sp) / csrw sstatus, t0     ← 按旧假设从栈上读
-           被抢占的任务满足这个假设(它的 sp 本就是自己的 trap frame),
-           但在任务上下文里通过 task_block() 睡下的任务, sp 指向内核栈中间的
-           sched_schedule 调用帧 —— 被唤醒切过去时会从那里读到垃圾并写进
-           sstatus, 结果中断从此不再投递(实测：定时器几毫秒内停摆)。
-
-           要支持"中断唤醒阻塞任务", 得先让异常返回路径在切换后重新取得正确
-           的帧指针。在那之前, net-poll 只能继续协程式让出。
+           事件驱动 + 10ms 兜底：有收包中断立即醒，没中断时仍按 tick 处理
+           lwIP 超时、DHCP 重传等。rt_event_wait() 到期靠 tick 的
+           sleep_expire_ns 机制，超时返回 0。
         */
-        task_yield();
+        rt_event_wait(&g_net_wake, 1U, false, 50ULL * 1000ULL * 1000ULL, true);
+        uint64_t t0 = timer_get_ns();
+        net_poll_once();
+        g_poll_busy_ns += timer_get_ns() - t0;
+        g_poll_iters++;
     }
 }

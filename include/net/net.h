@@ -13,6 +13,13 @@ void net_init(void);
 void net_poll_once(void);
 void net_poll_task(void *arg);
 
+/* 由收包中断/驱动 ISR 调用：唤醒可能在 rt_event 上睡眠的 net-poll。 */
+void net_poll_wakeup(void);
+
+/* 实验用统计：net-poll 真实忙时间（不是 /proc/pid/stat 的 wall 时间）。 */
+uint64_t net_poll_iters(void);
+uint64_t net_poll_busy_ns(void);
+
 /*
    lwIP 核心串行化。
 

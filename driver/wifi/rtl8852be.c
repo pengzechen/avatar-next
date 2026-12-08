@@ -46,6 +46,9 @@
 #include "wifi_log.h"
 #include "wifi_pci_cfg.h"
 #include "rtw89_adapter/adapter.h"
+#include "cache.h"
+#include "mm/mm_vm.h"
+#include "barrier.h"
 
 /* ── PCI 配置空间 ─────────────────────────────────────────────────── */
 #define PCI_CFG_VENDOR_ID   0x00U
@@ -60,6 +63,7 @@
 
 #define PCI_CMD_MEM_SPACE   0x0002U
 #define PCI_CMD_BUS_MASTER  0x0004U
+#define PCI_CMD_INTX_DISABLE 0x0400U
 #define PCI_STATUS_CAP_LIST 0x0010U
 
 #define PCI_CAP_ID_PM   0x01U
@@ -72,6 +76,9 @@
 #define PCI_DEVICE_ID_8852BE_2 0xB85BU
 
 /* ── RK3588 PCIe2x1l0 APB（vendor 寄存器，不是 DBI/ATU）──────────── */
+#define RK_PCIE_APB_LEGACY_STATUS 0x008U
+#define RK_PCIE_APB_LEGACY_MASK   0x01CU
+#define RK_PCIE_L0_LEGACY_IRQ     240U
 #define RK_PCIE_APB_LTSSM_STATUS 0x300U
 #define RK_PCIE_LTSSM_LINKUP     (0x3U << 16) /* SMLH_LINKUP | RDLH_LINKUP */
 #define RK_PCIE_LTSSM_L0         0x11U        /* SMLH/RDLH 低 6 位 */
@@ -106,6 +113,15 @@
 #define DWC_ATU_ENABLE       0x80000000U
 #define DWC_ATU_TYPE_CFG0    0x4U
 
+/* DWC PCIe iMSI-RX / MSI controller registers (DBI offsets) */
+#define DWC_MSI_ADDR_LO       0x820U
+#define DWC_MSI_ADDR_HI       0x824U
+#define DWC_MSI_INTR0_ENABLE  0x828U
+#define DWC_MSI_INTR0_MASK    0x82CU
+#define DWC_MSI_INTR0_STATUS  0x830U
+#define RK_PCIE_L0_MSI_IRQ     241U
+#define RK_PCIE_MSI_TARGET     0xF2000000U
+
 /* ── 8852BE BAR0 里的寄存器（来自 rtw89 reg.h，只用于 M0 存活检查）── */
 #define R_AX_SYS_ISO_CTRL        0x0000U
 #define R_AX_SYS_ISO_CTRL_EXTEND 0x0080U
@@ -129,6 +145,9 @@ static struct {
 
     bool cap_msi;
     bool cap_msix;
+    uint8_t msi_cap;
+    uint32_t msi_enable_readback;
+    uint32_t msi_misc_readback;
     bool cap_pm;
     bool cap_pcie;
 
@@ -143,6 +162,38 @@ static struct {
     uint32_t fw_normal;
     uint8_t fw_ver[4];
 } g_w;
+
+static inline uint32_t wifi_cfg_rd32(uint32_t off)
+{
+    return read32((const volatile void *)(g_w.cfg + off));
+}
+
+static inline void wifi_cfg_wr32(uint32_t off, uint32_t val)
+{
+    write32(val, (volatile void *)(g_w.cfg + off));
+}
+
+static inline void wifi_cfg_wr16(uint32_t off, uint16_t val)
+{
+    uint32_t v = wifi_cfg_rd32(off & ~0x3U);
+    uint32_t sh = (off & 0x3U) * 8U;
+
+    v &= ~(0xFFFFU << sh);
+    v |= (uint32_t)val << sh;
+    wifi_cfg_wr32(off & ~0x3U, v);
+}
+
+static inline uint8_t wifi_cfg_rd8(uint32_t off)
+{
+    uint32_t v = wifi_cfg_rd32(off & ~0x3U);
+    return (uint8_t)(v >> ((off & 0x3U) * 8U));
+}
+
+static inline uint16_t wifi_cfg_rd16(uint32_t off)
+{
+    uint32_t v = wifi_cfg_rd32(off & ~0x3U);
+    return (uint16_t)(v >> ((off & 0x2U) * 8U));
+}
 
 /*
    把 iATU 的 region 0 编程成 "CPU 0xf2000000 -> 指定 (bus,dev,fn) 的
@@ -189,6 +240,7 @@ static void rtl8852be_read_caps(void)
             break;
         case PCI_CAP_ID_MSI:
             g_w.cap_msi = true;
+            g_w.msi_cap = ptr;
             break;
         case PCI_CAP_ID_PCIE:
             g_w.cap_pcie = true;
@@ -475,6 +527,273 @@ static void rtl8852be_fw_probe(void)
     }
 }
 
+static bool rtl8852be_setup_intx(void)
+{
+    uint16_t cmd = wifi_cfg_rd16(PCI_CFG_COMMAND);
+    uint16_t msi_flags = 0;
+
+    cmd &= (uint16_t)~PCI_CMD_INTX_DISABLE;
+    cmd |= PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER;
+    wifi_cfg_wr16(PCI_CFG_COMMAND, cmd);
+
+    if (g_w.cap_msi && g_w.msi_cap) {
+        msi_flags = wifi_cfg_rd16(g_w.msi_cap + 2U);
+        if (msi_flags & 1U) {
+            wifi_cfg_wr16(g_w.msi_cap + 2U, (uint16_t)(msi_flags & ~1U));
+            msi_flags &= (uint16_t)~1U;
+        }
+    }
+
+    /* 清 legacy pending，unmask INTA（line 0）；mask 位在 [7:0]，unmask 在 [23:16]。 */
+    write32(0x0000000FU, (volatile void *)(g_w.apb + RK_PCIE_APB_LEGACY_STATUS));
+    uint32_t mask = read32((const volatile void *)(g_w.apb + RK_PCIE_APB_LEGACY_MASK));
+    mask &= ~0x1U;
+    mask |= 0x00010000U;
+    write32(mask, (volatile void *)(g_w.apb + RK_PCIE_APB_LEGACY_MASK));
+
+    KLOG_INFO("[rtl8852be] INTx prepared: irq=%u cmd=0x%04x msi_cap=0x%02x msi_flags=0x%04x apb_mask=0x%08x\n",
+              RK_PCIE_L0_LEGACY_IRQ, cmd, g_w.msi_cap, msi_flags, mask);
+    return true;
+}
+
+/*
+   ── GICv3 ITS/LPI（RK3588 pcie2x1l0）────────────────────────────
+   设备只实现了 MSI，没有可用的 INTx/iMSI-RX。RK3588 的 MSI 必须走
+   GICv3 ITS：DeviceID 0x2000，EventID 0，LPI INTID 8192，collection 0
+   指向 CPU0 的 GICR RD_base。
+*/
+#define RK_ITS_PA       0xFE640000U
+#define RK_GICR_PA      0xFE680000U
+#define RK_ITS_TRANSLATER (RK_ITS_PA + 0x10040U)
+#define RK_ITS_DEVID    0x2000U
+#define RK_ITS_LPI      8192U
+
+static uint64_t g_its_dev_l1[8192] __attribute__((aligned(65536)));
+static uint64_t g_its_dev_l2[8192] __attribute__((aligned(65536)));
+static uint16_t g_its_col_table[32768] __attribute__((aligned(65536)));
+static uint64_t g_its_itt[256] __attribute__((aligned(4096)));
+static uint8_t g_its_cmdq[64U * 1024U] __attribute__((aligned(65536)));
+static uint8_t g_its_prop[65536] __attribute__((aligned(65536)));
+static uint8_t g_its_pend[65536] __attribute__((aligned(65536)));
+static bool g_its_ready;
+
+static void its_cmd_write(uint64_t *base, unsigned idx, uint64_t c0, uint64_t c1, uint64_t c2, uint64_t c3)
+{
+    base[idx * 4U + 0U] = c0;
+    base[idx * 4U + 1U] = c1;
+    base[idx * 4U + 2U] = c2;
+    base[idx * 4U + 3U] = c3;
+}
+
+static bool its_wait_ready(uintptr_t its, uint32_t expected)
+{
+    for (unsigned i = 0; i < 1000000U; i++) {
+        if (read32((const volatile void *)(its + 0x0090U)) >= expected)
+            return true;
+        timer_delay_us(1);
+    }
+    return false;
+}
+
+static bool rtl8852be_its_init(void)
+{
+    uintptr_t its = device_mmio((uintptr_t)RK_ITS_PA);
+    extern uintptr_t gicv3_current_gicr_pa(void);
+    uint64_t gicr_pa = gicv3_current_gicr_pa();
+    uintptr_t gicr;
+
+    if (!gicr_pa)
+        gicr_pa = (uint64_t)RK_GICR_PA;
+    gicr = device_mmio((uintptr_t)gicr_pa);
+    uint64_t typer, baser0, baser1, cbaser;
+    uint32_t ctlr;
+    uint64_t l1_pa = virt_to_phys(g_its_dev_l1);
+    uint64_t l2_pa = virt_to_phys(g_its_dev_l2);
+    uint64_t col_pa = virt_to_phys(g_its_col_table);
+    uint64_t itt_pa = virt_to_phys(g_its_itt);
+    uint64_t cmd_pa = virt_to_phys(g_its_cmdq);
+    uint64_t prop_pa = virt_to_phys(g_its_prop);
+    uint64_t pend_pa = virt_to_phys(g_its_pend);
+    uint64_t col_target;
+
+    memset(g_its_dev_l1, 0, sizeof(g_its_dev_l1));
+    memset(g_its_dev_l2, 0, sizeof(g_its_dev_l2));
+    /* device table 用两级 indirect：GITS_BASER0 指向 L1，L1[1] 指向 L2。 */
+    g_its_dev_l1[1] = l2_pa | (1ULL << 63);
+    /* 按 vendor DTE 观察值尝试：高 0x2000 + ITT 地址 + valid/size。 */
+    g_its_dev_l2[0] = 0x0000200000dc1001ULL;
+    g_its_col_table[0] = 0x8000;
+    memset(g_its_col_table, 0, sizeof(g_its_col_table));
+    memset(g_its_itt, 0, sizeof(g_its_itt));
+    memset(g_its_cmdq, 0, sizeof(g_its_cmdq));
+    memset(g_its_prop, 0, sizeof(g_its_prop));
+    memset(g_its_pend, 0, sizeof(g_its_pend));
+
+
+    typer = read64((const volatile void *)(its + 0x0008U));
+    /*
+       RK3588 的 ITS 没有置 GITS_TYPER.PTA，MAPC 的目标不是 RD 物理地址，
+       而是 GICR_TYPER.CPU_NUMBER（线性 CPU 号）放在 bits[31:16]。
+    */
+    col_target = ((read64((const volatile void *)(gicr + 0x0008U)) >> 8) & 0xFFFFU) << 16;
+    if (!(typer & 1U)) {
+        KLOG_WARN("[rtl8852be] ITS: PLPIS not supported (typer=0x%llx)\n", (unsigned long long)typer);
+        return false;
+    }
+
+    /* 关 ITS，等 quiescent，再编程表。 */
+    ctlr = read32((const volatile void *)(its + 0x0000U));
+    if (ctlr & 1U) {
+        write32(ctlr & ~1U, (volatile void *)(its + 0x0000U));
+        for (unsigned i = 0; i < 1000000U; i++) {
+            if (read32((const volatile void *)(its + 0x0000U)) & (1U << 31))
+                break;
+            timer_delay_us(1);
+        }
+    }
+
+    /*
+       BASER0: device table，32 页(128 KiB)，entry 8B，type=device。
+       BASER1: collection table，1 页，entry 8B，type=collection。
+    */
+    baser0 = (l1_pa & 0x0000FFFFFFFFFFF0ULL) | 0U | (2ULL << 8) | (7ULL << 48) | (1ULL << 56) | (1ULL << 62) | (1ULL << 63);
+    baser1 = (col_pa & 0x0000FFFFFFFFFFF0ULL) | 0U | (2ULL << 8) | (1ULL << 48) | (4ULL << 56) | (1ULL << 63);
+    write64(baser0, (volatile void *)(its + 0x0100U));
+    write64(baser1, (volatile void *)(its + 0x0108U));
+
+    /* Command queue: 16 页 = 64 KiB。 */
+    cbaser = (cmd_pa & 0x0000FFFFFFFFF000ULL) | 15U | (1ULL << 63);
+    write64(cbaser, (volatile void *)(its + 0x0080U));
+    write32(0, (volatile void *)(its + 0x0088U));
+
+    /* LPI property/pending table：IDbits=12 -> 8192 项；INTID 8192 的 property byte 在 0。 */
+    g_its_prop[0] = 0x03; /* enabled + Group1 */
+    clean_dcache_range(g_its_prop, sizeof(g_its_prop));
+    clean_dcache_range(g_its_pend, sizeof(g_its_pend));
+    clean_dcache_range(g_its_dev_l1, sizeof(g_its_dev_l1));
+    clean_dcache_range(g_its_dev_l2, sizeof(g_its_dev_l2));
+    clean_dcache_range(g_its_col_table, sizeof(g_its_col_table));
+    clean_dcache_range(g_its_itt, sizeof(g_its_itt));
+
+    ctlr = read32((const volatile void *)(gicr + 0x0000U));
+    if (ctlr & 1U) {
+        write32(ctlr & ~1U, (volatile void *)(gicr + 0x0000U));
+        for (unsigned i = 0; i < 1000000U; i++) {
+            if (!(read32((const volatile void *)(gicr + 0x0000U)) & (1U << 31)))
+                break;
+            timer_delay_us(1);
+        }
+    }
+    write64(prop_pa | 15U, (volatile void *)(gicr + 0x0070U));
+    write64(pend_pa, (volatile void *)(gicr + 0x0078U));
+    ctlr = read32((const volatile void *)(gicr + 0x0000U)) | 1U;
+    write32(ctlr, (volatile void *)(gicr + 0x0000U));
+    for (unsigned i = 0; i < 1000000U; i++) {
+        if (!(read32((const volatile void *)(gicr + 0x0000U)) & (1U << 31)))
+            break;
+        timer_delay_us(1);
+    }
+
+    /* ITS 必须先 enable，后面排队的命令才会被消费。 */
+    ctlr = read32((const volatile void *)(its + 0x0000U)) | 1U;
+    write32(ctlr, (volatile void *)(its + 0x0000U));
+
+    /* 诊断：跳过 MAPD，手动 DTE/CTE 后 MAPC/INVALL/MAPTI。 */
+    its_cmd_write((uint64_t *)g_its_cmdq, 0, 0x09U, 0, col_target | 1ULL | (1ULL << 63), 0);
+    its_cmd_write((uint64_t *)g_its_cmdq, 1, 0x05U, 0, col_target, 0);
+    its_cmd_write((uint64_t *)g_its_cmdq, 2, 0x0DU, 0, 1ULL, 0);
+    its_cmd_write((uint64_t *)g_its_cmdq, 3, 0x05U, 0, col_target, 0);
+    its_cmd_write((uint64_t *)g_its_cmdq, 4, 0x0AU | ((uint64_t)RK_ITS_DEVID << 32),
+                  ((uint64_t)RK_ITS_LPI << 32) | 0U, 1ULL, 0);
+    its_cmd_write((uint64_t *)g_its_cmdq, 5, 0x05U, 0, col_target, 0);
+    clean_dcache_range(g_its_cmdq, 6U * 32U);
+    barrier_sync();
+    write32(6U * 32U, (volatile void *)(its + 0x0088U));
+    bool drained = its_wait_ready(its, 6U * 32U);
+    if (!drained)
+        KLOG_WARN("[rtl8852be] ITS command queue did not drain: cwriter=0x%08x creadr=0x%08x\n",
+                  read32((const volatile void *)(its + 0x0088U)), read32((const volatile void *)(its + 0x0090U)));
+
+    invalidate_dcache_range(g_its_dev_l1, sizeof(g_its_dev_l1));
+    invalidate_dcache_range(g_its_dev_l2, sizeof(g_its_dev_l2));
+    invalidate_dcache_range(g_its_itt, sizeof(g_its_itt));
+    KLOG_INFO("[rtl8852be] ITS tables: l1_pa=0x%llx l2_pa=0x%llx itt_pa=0x%llx col_pa=0x%llx col_target=0x%llx\n",
+              (unsigned long long)l1_pa, (unsigned long long)l2_pa, (unsigned long long)itt_pa,
+              (unsigned long long)col_pa, (unsigned long long)col_target);
+    KLOG_INFO("[rtl8852be] ITS entries: l1[1]=0x%llx l2[0]=0x%llx itt[0]=0x%llx\n",
+              (unsigned long long)g_its_dev_l1[1], (unsigned long long)g_its_dev_l2[0],
+              (unsigned long long)g_its_itt[0]);
+    uintptr_t gicd = device_mmio(0xFE600000U);
+    KLOG_INFO("[rtl8852be] GIC: gicd_typer=0x%08x gicr_typer=0x%llx propbaser=0x%llx pendbaser=0x%llx\n",
+              read32((const volatile void *)(gicd + 0x0004U)),
+              (unsigned long long)read64((const volatile void *)(gicr + 0x0008U)),
+              (unsigned long long)read64((const volatile void *)(gicr + 0x0070U)),
+              (unsigned long long)read64((const volatile void *)(gicr + 0x0078U)));
+    KLOG_INFO("[rtl8852be] ITS ready: typer=0x%llx baser0=0x%llx baser1=0x%llx cbaser=0x%llx ctlr=0x%08x gicr=0x%08x\n",
+              (unsigned long long)typer, (unsigned long long)read64((const volatile void *)(its + 0x0100U)),
+              (unsigned long long)read64((const volatile void *)(its + 0x0108U)),
+              (unsigned long long)read64((const volatile void *)(its + 0x0080U)),
+              read32((const volatile void *)(its + 0x0000U)), read32((const volatile void *)(gicr + 0x0000U)));
+    g_its_ready = true;
+    return true;
+}
+
+int rtl8852be_msi_irq(void)
+{
+    return g_its_ready ? (int)RK_ITS_LPI : 0;
+}
+
+static void rtl8852be_msi_setup(void)
+{
+    uint32_t misc = read32((const volatile void *)(g_w.dbi + 0x8BCU));
+
+    (void)misc;
+    g_w.msi_enable_readback = g_its_ready ? 1U : 0U;
+    g_w.msi_misc_readback = 0;
+    KLOG_INFO("[rtl8852be] MSI path: its=%u target=0x%08x irq=%u\n", g_its_ready ? 1U : 0U,
+              g_its_ready ? RK_ITS_TRANSLATER : RK_PCIE_MSI_TARGET, g_its_ready ? RK_ITS_LPI : RK_PCIE_L0_MSI_IRQ);
+}
+
+/* 由 shim 在注册好 GIC handler 后调用：打开设备 MSI enable。 */
+void rtl8852be_msi_enable(void)
+{
+    if (!g_w.cap_msi || !g_w.msi_cap)
+        return;
+
+    uint32_t target = g_its_ready ? RK_ITS_TRANSLATER : RK_PCIE_MSI_TARGET;
+
+    wifi_cfg_wr16(g_w.msi_cap + 4U, (uint16_t)(target & 0xFFFFU));
+    wifi_cfg_wr16(g_w.msi_cap + 6U, (uint16_t)((target >> 16) & 0xFFFFU));
+    wifi_cfg_wr16(g_w.msi_cap + 8U, 0);
+    wifi_cfg_wr16(g_w.msi_cap + 10U, 0);
+    wifi_cfg_wr16(g_w.msi_cap + 12U, 0);
+    uint16_t flags = wifi_cfg_rd16(g_w.msi_cap + 2U);
+    wifi_cfg_wr16(g_w.msi_cap + 2U, (uint16_t)(flags | 1U));
+    KLOG_INFO("[rtl8852be] MSI enabled: cap=0x%02x flags=0x%04x addr=0x%08x its=%u\n", g_w.msi_cap,
+              wifi_cfg_rd16(g_w.msi_cap + 2U), target, g_its_ready ? 1U : 0U);
+}
+
+bool rtl8852be_msi_ack(void)
+{
+    uint32_t status = read32((const volatile void *)(g_w.dbi + DWC_MSI_INTR0_STATUS));
+
+    if (!(status & 1U))
+        return false;
+    write32(1U, (volatile void *)(g_w.dbi + DWC_MSI_INTR0_STATUS));
+    return true;
+}
+
+/* shim IRQ 桥用它确认/清除 RK3588 legacy pending。 */
+bool rtl8852be_pci_irq_ack(void)
+{
+    uint32_t status = read32((const volatile void *)(g_w.apb + RK_PCIE_APB_LEGACY_STATUS));
+
+    if (!(status & 0x1U))
+        return false;
+    write32(0x00000001U, (volatile void *)(g_w.apb + RK_PCIE_APB_LEGACY_STATUS));
+    return true;
+}
+
 static int rtl8852be_probe(const device_t *dev)
 {
     const wifi_cfg_t *cfg = dev ? (const wifi_cfg_t *)dev->cfg : NULL;
@@ -562,6 +881,10 @@ static int rtl8852be_probe(const device_t *dev)
     }
 
     rtl8852be_read_caps();
+    rtl8852be_its_init();
+    if (!g_its_ready)
+        (void)rtl8852be_setup_intx();
+    rtl8852be_msi_setup();
     rtl8852be_check_mmio();
     rtl8852be_fw_probe();
 
@@ -574,6 +897,8 @@ static int rtl8852be_probe(const device_t *dev)
        扫描/关联/4-way。返回 0 只代表“没有硬失败”，连接结果看 /proc/wifi。
     */
     (void)rtw89_adapter_probe(g_w.cfg, device_mmio(RTL8852BE_MMIO_PA));
+    /* 上游 probe 可能清过 DBI，最后再确保 iMSI-RX 使能。 */
+    rtl8852be_msi_setup();
 #endif
 
     /*
@@ -617,6 +942,22 @@ int wifi_status_dump(char *buf, size_t len)
 
     wifi_dump_printf(&d, "pci: %04x:%04x bus=0x%x bar2=0x%x link=%u ltssm=0x%08x\n", g_w.vendor, g_w.device, g_w.bus,
                      RTL8852BE_MMIO_PA, g_w.link_up ? 1U : 0U, g_w.ltssm);
+
+    if (g_w.apb) {
+        wifi_dump_printf(&d,
+                         "irq: cmd=0x%04x msi_cap=0x%02x msi_flags=0x%04x apb_status=0x%08x apb_mask=0x%08x pin=%u line=%u\n",
+                         wifi_cfg_rd16(PCI_CFG_COMMAND), g_w.msi_cap,
+                         (g_w.cap_msi && g_w.msi_cap) ? wifi_cfg_rd16(g_w.msi_cap + 2U) : 0,
+                         read32((const volatile void *)(g_w.apb + RK_PCIE_APB_LEGACY_STATUS)),
+                         read32((const volatile void *)(g_w.apb + RK_PCIE_APB_LEGACY_MASK)), wifi_cfg_rd8(0x3DU),
+                         wifi_cfg_rd8(0x3CU));
+        wifi_dump_printf(&d,
+                         "msi: readback=0x%08x misc=0x%08x dbi_enable=0x%08x mask=0x%08x status=0x%08x\n",
+                         g_w.msi_enable_readback, g_w.msi_misc_readback,
+                         read32((const volatile void *)(g_w.dbi + DWC_MSI_INTR0_ENABLE)),
+                         read32((const volatile void *)(g_w.dbi + DWC_MSI_INTR0_MASK)),
+                         read32((const volatile void *)(g_w.dbi + DWC_MSI_INTR0_STATUS)));
+    }
 
     if (g_w.fw_path) {
         wifi_dump_printf(&d, "fw: %s size=%llu mfw=%u nr=%u normal=%u ver=%u.%u.%u.%u\n", g_w.fw_path,

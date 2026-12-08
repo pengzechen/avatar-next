@@ -356,8 +356,26 @@ int wifi_data_path_transmit(const uint8_t *frame, size_t len)
     return rtw89_mlme_send_eth(frame, len);
 }
 
+void rtw89_pci_irq_service(void);
+bool rtw89_pci_irq_take(void);
+
+/*
+   RX/TX 事件由 MSI 唤醒，但 beacon/管理帧仍需要兜底轮询：
+   - 有中断：立即 service + napi_poll；
+   - 无中断：最多每 10ms 轮询一次，避免打断链路上行/下行时延迟过大。
+   这样把原来“每轮 net-poll 都扫一遍 DMA 环”降为“事件驱动 + 10ms 兜底”。
+*/
 void wifi_data_path_poll(void)
 {
+    static uint64_t last_poll_ns;
+    uint64_t now = timer_get_ns();
+    bool seen = rtw89_pci_irq_take();
+
+    if (!seen && (now - last_poll_ns) < 10ULL * 1000ULL * 1000ULL)
+        return;
+
+    last_poll_ns = now;
+    rtw89_pci_irq_service();
     rtw89_mlme_poll_once();
 }
 

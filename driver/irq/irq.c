@@ -101,6 +101,14 @@ int irq_set_target(unsigned irq, uint32_t cpu_mask)
     if (g_irq_ops == NULL || g_irq_ops->set_target == NULL)
         return 0;
     return g_irq_ops->set_target(irq, cpu_mask);
+
+}
+
+int irq_set_trigger(unsigned irq, bool edge)
+{
+    if (g_irq_ops == NULL || g_irq_ops->set_trigger == NULL)
+        return -1;
+    return g_irq_ops->set_trigger(irq, edge);
 }
 
 int irq_secondary_init(void)

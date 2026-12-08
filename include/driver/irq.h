@@ -27,7 +27,7 @@
 #include "types.h"
 
 /* GIC INTID 号空间上限(1024)；PLIC/IDT 都远小于它 */
-#define IRQ_MAX_VECTORS 1024
+#define IRQ_MAX_VECTORS 16384
 
 typedef struct {
     uintptr_t gicd;
@@ -61,6 +61,7 @@ typedef struct {
     int (*enable)(unsigned irq, bool on);
     int (*set_priority)(unsigned irq, unsigned prio);
     int (*set_target)(unsigned irq, uint32_t cpu_mask);
+    int (*set_trigger)(unsigned irq, bool edge);
     int (*secondary_init)(void);
     int (*send_ipi)(uint32_t hw_id);
     int (*register_ipi)(irq_handler_fn fn, void *ctx);
@@ -99,6 +100,8 @@ void irq_dispatch_frame(void *frame);
 int irq_enable(unsigned irq, bool on);
 int irq_set_priority(unsigned irq, unsigned prio);
 int irq_set_target(unsigned irq, uint32_t cpu_mask);
+/* 设置触发方式：edge=true 边沿，false 电平；后端不支持返回 -1。 */
+int irq_set_trigger(unsigned irq, bool edge);
 int irq_secondary_init(void);
 int irq_send_ipi(uint32_t hw_id);
 int irq_register_ipi(irq_handler_fn fn, void *ctx);

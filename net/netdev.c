@@ -5,6 +5,7 @@
 */
 
 #include "net/netdev.h"
+#include "net/net.h"
 
 #include "klog.h"
 #include "string.h"
@@ -27,6 +28,7 @@ void netdev_rx_set_irq_backed(void)
 void netdev_rx_wakeup(void)
 {
     g_rx_pending = true;
+    net_poll_wakeup();
 }
 
 bool netdev_rx_pending(void)

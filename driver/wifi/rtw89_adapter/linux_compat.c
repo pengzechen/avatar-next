@@ -28,6 +28,7 @@
 
 #include "driver/time.h"
 #include "fs/fs_read.h"
+#include "driver/irq.h"
 
 /* ── ktime / random ───────────────────────────────────────────── */
 int64_t ktime_get_ns(void)
