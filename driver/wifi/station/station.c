@@ -73,20 +73,41 @@ void rtw89_mlme_init(struct rtw89_dev *rtwdev)
    Supported/Extended Supported Rates 已包含 OFDM 6..54，所以非 HT
    关联下用 OFDM 阶梯是合法的。
 */
-static s8 g_tx_rssi UNUSED = -70;
+static s8 g_tx_rssi = -70;
 static uint16_t g_tx_data_rate;
 
 static uint16_t mlme_pick_data_rate(void)
 {
-    /*
-       性能实验：强制 OFDM54。
-       原实现按 RSSI 分档并硬性封顶在 OFDM36（注释说 48/54 重传明显）。
-       先测 54M 的实际吞吐/重传，再决定是否恢复分档。
-    */
-    uint16_t rate = RTW89_HW_RATE_OFDM54;
+    s8 rssi = rtw89_last_rssi_dbm;
+
+    if (rssi < 0 && rssi > -100)
+        g_tx_rssi = (s8)((g_tx_rssi * 3 + rssi) / 4);
+
+    uint16_t rate;
+    uint32_t mbps;
+
+    if (g_tx_rssi >= -50) {
+        rate = RTW89_HW_RATE_OFDM54; mbps = 54;
+    } else if (g_tx_rssi >= -58) {
+        rate = RTW89_HW_RATE_OFDM48; mbps = 48;
+    } else if (g_tx_rssi >= -66) {
+        rate = RTW89_HW_RATE_OFDM36; mbps = 36;
+    } else if (g_tx_rssi >= -74) {
+        rate = RTW89_HW_RATE_OFDM24; mbps = 24;
+    } else if (g_tx_rssi >= -82) {
+        rate = RTW89_HW_RATE_OFDM12; mbps = 12;
+    } else {
+        rate = RTW89_HW_RATE_OFDM6; mbps = 6;
+    }
+
+    /* 48/54 重传明显；36M 在不同环境下波动较大，先固定 36M 测试。 */
+    if (rate > RTW89_HW_RATE_OFDM36) {
+        rate = RTW89_HW_RATE_OFDM36;
+        mbps = 36;
+    }
 
     if (rate != g_tx_data_rate) {
-        KLOG_INFO("[wifi] tx data rate -> OFDM54 (forced)\n");
+        KLOG_INFO("[wifi] tx data rate -> OFDM%u (rssi=%d dBm)\n", mbps, g_tx_rssi);
         g_tx_data_rate = rate;
     }
 

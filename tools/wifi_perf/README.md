@@ -56,3 +56,17 @@ Only ~11% better end-to-end, and the accepted rate drops (retries fill the TX
 ring). The test topology is two hops (board -> AP -> host), so this measures
 the AP forwarding path as much as the driver. Need a one-hop setup (host as
 AP) before drawing conclusions about the driver's TX ceiling.
+
+## hostapd one-hop attempt (inconclusive)
+
+Host `wlp0s20f3` as AP (hostapd 2.4 GHz ch6, WPA2-CCMP), board associated,
+small ping RTT ~0.5-1.5 ms. But large frames fail:
+
+- `ping -s 1400` host -> board: **95% loss** (1/20);
+- board -> host UDP flood: **0.04 MB/s** received.
+
+The host Intel AP link is unusable for >1 KB frames, so it cannot measure the
+driver TX ceiling. Large-frame loss is on the air/AP side, not the driver
+(the board accepted 1.35 MB/s of sendto).
+
+Next options: 5 GHz hostapd, or an external AP with a wired-backhaul peer.
