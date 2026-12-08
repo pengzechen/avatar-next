@@ -80,3 +80,18 @@ With `ieee80211n=1`, `wmm_enabled=1`, channel 1:
 
 The Intel AP can do single large frames but not bursts, so it still cannot
 measure the driver ceiling. External AP remains the only stable peer.
+
+## yeteng-AAA1 (2.4 GHz ch6, 11n, signal 94) — usable environment
+
+Board + host both as STAs on the AP (two hops), but stable and lossless:
+
+| Direction | Result |
+|---|---|
+| AP -> board UDP flood | **3.5~3.7 MB/s (30 Mbps)** received; host offered ~8.5 MB/s, so `lost` is host-side overflow, not link loss |
+| board -> host UDP | **0.93 MB/s** received (5567/5568, no loss); driver accepted 1.05 MB/s |
+| TX pps | ~783 pps at 1400B, i.e. OFDM36 ACK/backoff limited |
+
+Much better than `pzcgt6`: no large-frame loss, stable RTT. Still two hops, so
+absolute TX includes AP forwarding, but it is good for A/B experiments
+(rate/HT changes) because the link is clean. RX is not capped by the board's
+OFDM36 TX limit (that cap only affects board TX).
