@@ -1,0 +1,43 @@
+# WiFi driver performance bench
+
+Branch: `perf/wifi`
+
+## Tools
+
+- `udpflood.c` — board-side UDP sender (static aarch64-musl), measures the
+  TX path through lwIP + `wifi_data_path_transmit`.
+- `udpsink.py` — host-side UDP sink, measures what actually arrives over the
+  air (TX end-to-end).
+
+Build the board tool:
+
+```sh
+aarch64-linux-musl-gcc -O2 -static -no-pie tools/wifi_perf/udpflood.c -o udpflood
+```
+
+Deploy: serve `udpflood` over the wired HTTP server, `wget` it to `/tmp` on
+the board. Host must be on the same AP (SSID/PSK in `/boot/wifi.conf`).
+
+## Baseline (RK3588, 2.4 GHz ch1, AP `pzcgt6`)
+
+| Direction | Result |
+|---|---|
+| AP -> board (UDP 1400B, `bwtest` sink) | **1.65 MB/s, 13.7 Mbps, ~1250 pps** |
+| board -> host (driver `sendto` accepted) | 4.89 MB/s, 41 Mbps, 3665 pps |
+| board -> host (host actually received) | **0.72 MB/s, ~430 pps** |
+| driver TX errors during flood | `ERR -28` (ENOSPC), logged per frame at WARN |
+
+## Bottleneck
+
+- TX rate is fixed by RSSI thresholds in `mlme_pick_data_rate()`
+  (`station.c`); at -66 dBm it picks **OFDM36 (36 Mbps)**.
+- Association has no HT Capabilities IE, so the link is 802.11g OFDM only.
+- No A-MPDU/BA: one MPDU per TX descriptor, one ACK per frame.
+- Per-frame `KLOG_WARN` on ENOSPC makes serial logging a second bottleneck.
+
+## Experiment plan
+
+1. Remove per-frame WARN logging; count only.
+2. Force OFDM54 (or make the rate thresholds configurable) and re-measure.
+3. Add HT Capabilities IE + HT MCS7 TX rate (802.11n 20 MHz) and re-measure.
+4. A-MPDU/BA session (vendor H2C + aggregated TX) — the big jump.
