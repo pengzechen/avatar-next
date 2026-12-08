@@ -50,7 +50,8 @@
    lwipopts.h 的 TCP_WND 或打开 window scaling 之前先看这里，以及
    ksock_tcp_recv_cb() 里按 TCP_WND 的上限检查。
 */
-_Static_assert(TCP_WND < 0x10000, "ksock recv queue relies on TCP_WND < 64 KiB");
+#define KSOCK_RX_RING_SIZE (TCP_WND + 8192)
+_Static_assert(TCP_WND <= KSOCK_RX_RING_SIZE, "ksock TCP ring cannot hold TCP_WND");
 
 #define KSOCK_IPPROTO_TCP 6
 #define KSOCK_TCP_NODELAY 1
@@ -78,6 +79,11 @@ typedef struct ksock {
     /* recv queue: chain of pbufs */
     struct pbuf *recv_head;
     struct pbuf *recv_tail;
+    uint8_t *rx_ring;
+    uint32_t rx_ring_size;
+    uint32_t rx_head;
+    uint32_t rx_bytes;
+    uint32_t rx_rejects;
     uint32_t recv_count;
     uint32_t recv_bytes; /* 未读字节数；pbuf 链 tot_len 是 u16，>64K 会回绕 */
     uint16_t recv_offset;
@@ -616,22 +622,37 @@ static err_t ksock_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, 
        合法数据满足「应用队列 + refused_data + ooseq ≤ TCP_WND」，
        所以按 TCP_WND 判不会误拒；同时 64240 < 65535，链长不会回绕。
     */
-    if (sk->recv_count >= KSOCK_RECV_QMAX || sk->recv_bytes + p->tot_len > TCP_WND) {
+    if (!sk->rx_ring) {
+        sk->rx_ring = (uint8_t *)kmalloc(KSOCK_RX_RING_SIZE);
+        if (!sk->rx_ring) {
+            pbuf_free(p);
+            return ERR_MEM;
+        }
+        sk->rx_ring_size = KSOCK_RX_RING_SIZE;
+        sk->rx_head = 0;
+        sk->rx_bytes = 0;
+    }
+
+    if (sk->rx_bytes + p->tot_len > sk->rx_ring_size) {
+        sk->rx_rejects++;
+        KLOG_WARN_SAMPLE("[ksock] rx ring full: have=%u need=%u size=%u rejects=%u\n",
+                         sk->rx_bytes, p->tot_len, sk->rx_ring_size, sk->rx_rejects);
+        pbuf_free(p);
         return ERR_MEM;
     }
 
-    KLOG_SYSCALL("[tcp_recv_cb] si=%d plen=%u tot=%u cur_off=%u cur_tot=%u\n", (int)(sk - g_ksocks), p->len, p->tot_len,
-                 sk->recv_offset, sk->recv_head ? sk->recv_head->tot_len : 0);
-
-    if (sk->recv_head)
-        pbuf_cat(sk->recv_head, p);
-    else
-        sk->recv_head = p;
-    sk->recv_tail = p;
-    while (sk->recv_tail->next)
-        sk->recv_tail = sk->recv_tail->next;
-    sk->recv_count++;
-    sk->recv_bytes += p->tot_len;
+    uint32_t pos = (sk->rx_head + sk->rx_bytes) % sk->rx_ring_size;
+    for (struct pbuf *q = p; q; q = q->next) {
+        uint32_t first = q->len;
+        if (first > sk->rx_ring_size - pos)
+            first = sk->rx_ring_size - pos;
+        memcpy(sk->rx_ring + pos, q->payload, first);
+        if (q->len > first)
+            memcpy(sk->rx_ring, (uint8_t *)q->payload + first, q->len - first);
+        pos = (pos + q->len) % sk->rx_ring_size;
+    }
+    sk->rx_bytes += p->tot_len;
+    pbuf_free(p);
 
     /*
        不要把 tcp_recved() 放在这里。
@@ -1244,7 +1265,7 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
     int nonblock = (flags & KSOCK_MSG_DONTWAIT);
 
     if (sk->proto == KSOCK_TCP) {
-        while (!sk->recv_head) {
+        while (sk->rx_bytes == 0) {
             if (sk->recv_eof) {
                 ret = 0;
                 goto out;
@@ -1263,40 +1284,20 @@ static int ksock_recv_locked(int si, void *buf, size_t len, int flags)
             }
         }
 
-        uint16_t avail = sk->recv_head->tot_len - sk->recv_offset;
-        uint16_t to_copy = (uint16_t)((len < avail) ? len : avail);
-        uint16_t copied = pbuf_copy_partial(sk->recv_head, buf, to_copy, sk->recv_offset);
-        sk->recv_offset += copied;
-        if (copied > sk->recv_bytes)
-            sk->recv_bytes = 0;
-        else
-            sk->recv_bytes -= copied;
+        uint32_t to_copy = (uint32_t)((len < sk->rx_bytes) ? len : sk->rx_bytes);
+        if (to_copy > 65535U)
+            to_copy = 65535U;
+        uint32_t first = to_copy;
+        if (first > sk->rx_ring_size - sk->rx_head)
+            first = sk->rx_ring_size - sk->rx_head;
+        memcpy(buf, sk->rx_ring + sk->rx_head, first);
+        if (to_copy > first)
+            memcpy((uint8_t *)buf + first, sk->rx_ring, to_copy - first);
+        sk->rx_head = (sk->rx_head + to_copy) % sk->rx_ring_size;
+        sk->rx_bytes -= to_copy;
+        uint32_t copied = to_copy;
         if (copied && sk->tcp_pcb)
-            tcp_recved(sk->tcp_pcb, copied);
-
-        /*
-           把已经 copy 给用户的前缀 pbuf 从链上摘掉。
-
-           不能等整条链读完再 pbuf_free(recv_head)：应用每次 read 都
-           tcp_recved() 开窗，但旧 pbuf 一直挂在 recv_head 上，链的
-           tot_len/recv_offset 是 u16 —— 大文件（numpy wheel 几 MB）下
-           几十 KB 后就会回绕，TLS 看到的就是 record layer failure。
-           这里每消费掉一个完整 pbuf 就摘链释放，链长始终只包含"还没被
-           应用读走"的数据，窗口和内存都跟应用消费对齐。
-        */
-        while (sk->recv_head && sk->recv_offset >= sk->recv_head->len) {
-            struct pbuf *old = sk->recv_head;
-            sk->recv_head = old->next;
-            sk->recv_offset = (uint16_t)(sk->recv_offset - old->len);
-            old->next = NULL;
-            pbuf_free(old);
-        }
-        if (!sk->recv_head) {
-            sk->recv_tail = NULL;
-            sk->recv_count = 0;
-            sk->recv_bytes = 0;
-            sk->recv_offset = 0;
-        }
+            tcp_recved(sk->tcp_pcb, (u16_t)copied);
 
         /* DEBUG: 显示读取的字节 (仅对1字节读取打印前32次) */
         {
@@ -1612,6 +1613,13 @@ int ksock_close(int si)
     /* free recv queue：pbuf_free() 会释放整条链，不要再手工 pbuf_ref(next)
        逐个 free —— 那样 next 的 ref 被抬高，pbuf_free 在 ref>1 时提前返回，
        每个 pbuf 都漏掉，下载几百 KB 后 pbuf 池就干了。 */
+    if (sk->rx_ring) {
+        kfree(sk->rx_ring);
+        sk->rx_ring = NULL;
+        sk->rx_ring_size = 0;
+        sk->rx_head = 0;
+        sk->rx_bytes = 0;
+    }
     if (sk->recv_head) {
         pbuf_free(sk->recv_head);
         sk->recv_head = NULL;

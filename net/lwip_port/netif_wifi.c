@@ -50,6 +50,7 @@ static void wifi_status_cb(struct netif *netif)
         const ip4_addr_t *ip = netif_ip4_addr(&g_wifi_netif);
 
         if (!ip4_addr_isany_val(*ip)) {
+            netif_set_default(&g_wifi_netif);
             g_ip_logged = true;
             wifi_log_ip();
         }
@@ -150,6 +151,7 @@ void wifi_netif_poll(void)
         const ip4_addr_t *ip = netif_ip4_addr(&g_wifi_netif);
 
         if (!ip4_addr_isany_val(*ip)) {
+            netif_set_default(&g_wifi_netif);
             g_ip_logged = true;
             wifi_log_ip();
         }

@@ -42,23 +42,25 @@
 #define MEM_SIZE        (512 * 1024)
 
 /* 接收窗口 44*MSS≈62.7 KiB，需要足够的 pbuf 池来承接在途数据。 */
-#define PBUF_POOL_SIZE    256
+#define PBUF_POOL_SIZE    1024
 #define PBUF_POOL_BUFSIZE 1536
 
-#define MEMP_NUM_PBUF           256
+#define MEMP_NUM_PBUF           1024
 #define MEMP_NUM_TCP_PCB        32
 #define MEMP_NUM_TCP_PCB_LISTEN 8
 /* 至少 >= TCP_SND_QUEUELEN + 1；留足重传/接收侧 OOSEQ 的余量。 */
-#define MEMP_NUM_TCP_SEG        256
+#define MEMP_NUM_TCP_SEG        1024
 #define MEMP_NUM_NETBUF         0
 #define MEMP_NUM_NETCONN        0
 
 #define TCP_MSS                    1460
 /* 32*MSS=46.7 KiB 的发送缓冲；对应队列至少 2*SND_BUF/MSS=64。 */
-#define TCP_SND_BUF                (32 * TCP_MSS)
-#define TCP_SND_QUEUELEN           128
+#define TCP_SND_BUF                (64 * TCP_MSS)
+#define TCP_SND_QUEUELEN           192
 /* 44*1460=64240 < 65535，避免依赖 TCP window scaling。 */
-#define TCP_WND                    (44 * TCP_MSS)
+#define TCP_WND                    (512 * TCP_MSS)
+#define LWIP_WND_SCALE              1
+#define TCP_RCV_SCALE               4
 #define TCP_LISTEN_BACKLOG         1
 #define TCP_DEFAULT_LISTEN_BACKLOG 32
 
