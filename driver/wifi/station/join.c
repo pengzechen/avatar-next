@@ -72,8 +72,8 @@ int mlme_send_assoc(const struct mlme_ap *ap)
     if (ap->ht_len) {
         *p++ = 45;
         *p++ = 26;
-        *p++ = 0x20;
-        *p++ = 0x00; /* HT cap: SGI20 */
+        *p++ = 0x62; /* HT cap: 20/40 + SGI20 + SGI40 */
+        *p++ = 0x00;
         *p++ = 0x00; /* AMPDU params */
         *p++ = 0xff; /* MCS0..7 */
         *p++ = 0xff; /* MCS8..15: RX 2SS, TX still MCS7 */
