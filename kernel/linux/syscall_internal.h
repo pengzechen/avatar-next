@@ -133,6 +133,7 @@ typedef struct task task_t;
 #define LINUX_SYS_BRK         214
 #define LINUX_SYS_MUNMAP      215
 #define LINUX_SYS_MREMAP      216
+#define LINUX_SYS_SIGALTSTACK 132
 #define LINUX_SYS_CLONE       220
 #define LINUX_SYS_EXECVE      221
 #define LINUX_SYS_EXECVEAT    281
@@ -430,6 +431,7 @@ void deliver_pending_signals(task_t *t, trap_frame_t *frame);
 void signal_deliver_from_trap(void *frame_ptr);
 void sigaction_handler(uint64_t regs[6], task_t *current);
 void sigprocmask_handler(uint64_t regs[6], task_t *current);
+void sigaltstack_handler(uint64_t regs[6], task_t *current);
 void sigpending_handler(uint64_t regs[6], task_t *current);
 void sigreturn_handler(uint64_t regs[6], task_t *current, trap_frame_t *frame);
 void kill_handler(uint64_t regs[6], task_t *current);

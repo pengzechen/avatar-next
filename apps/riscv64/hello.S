@@ -10,7 +10,7 @@
  * 最小化测试：只做一次 write + exit，验证 ecall 最短路径可用。
  */
 
-#define SYS_EXIT    0
+#define SYS_EXIT    0x5000
 #define SYS_WRITE   0x4000
 
 .section .text.user

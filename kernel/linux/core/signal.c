@@ -536,3 +536,67 @@ int task_send_signal_to_pgid(uint32_t pgid, int sig)
     }
     return count;
 }
+
+/* ── sigaltstack ──────────────────────────────────────────────────
+   aarch64/riscv64 的 132，x86_64 的 131。之前 x86_64 是“返回 0 的
+   stub”，aarch64 直接落到 Unknown/ENOSYS —— Python 的 faulthandler
+   在 aarch64 上初始化就报 `OSError: [Errno 38] Function not implemented`，
+   拿不到 C 层崩溃的 Python 栈。
+
+   这里做最小实现：记录每任务的备用栈，并在 get 时返回旧值。信号投递
+   还没有真正切到 ss_sp（SA_ONSTACK 的栈切换未接），但对“坏内存访问后
+   在普通栈上打 traceback”已经够用。
+*/
+#define SS_ONSTACK 1
+#define SS_DISABLE 2
+
+struct user_stack_t {
+    uint64_t ss_sp;
+    int32_t ss_flags;
+    uint32_t __pad;
+    uint64_t ss_size;
+};
+
+static struct {
+    uint64_t sp;
+    uint64_t size;
+} g_altstack[TASK_MAX];
+
+void sigaltstack_handler(uint64_t regs[6], task_t *current)
+{
+    uint32_t slot = current->id % TASK_MAX;
+    struct user_stack_t old;
+
+    old.ss_sp = g_altstack[slot].sp;
+    old.ss_size = g_altstack[slot].size;
+    old.ss_flags = (old.ss_size != 0) ? 0 : SS_DISABLE;
+
+    if (regs[1] != 0 && copy_to_user_bytes(&old, (void *)regs[1], sizeof(old)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+
+    if (regs[0] != 0) {
+        struct user_stack_t ss;
+        if (copy_from_user_bytes((void *)regs[0], &ss, sizeof(ss)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        if (ss.ss_flags & SS_ONSTACK) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+        if (ss.ss_flags & SS_DISABLE) {
+            g_altstack[slot].sp = 0;
+            g_altstack[slot].size = 0;
+        } else {
+            if (ss.ss_sp == 0 || ss.ss_size == 0) {
+                regs[0] = (uint64_t)(int64_t)-EINVAL;
+                return;
+            }
+            g_altstack[slot].sp = ss.ss_sp;
+            g_altstack[slot].size = ss.ss_size;
+        }
+    }
+    regs[0] = 0;
+}

@@ -14,8 +14,8 @@
  */
 
 /* 系统调用号定义 */
-#define SYS_EXIT          0
-#define SYS_YIELD         1
+#define SYS_EXIT          0x5000
+#define SYS_YIELD         0x5001
 #define SYS_WRITE   0x4000
 
 .section .text.user

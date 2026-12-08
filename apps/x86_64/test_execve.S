@@ -16,9 +16,9 @@
  */
 
 /* 系统调用号定义（与 kernel/linux/syscall.h 保持一致） */
-#define SYS_EXIT          0
+#define SYS_EXIT          0x5000
 #define SYS_WRITE   0x4000
-#define SYS_EXECVE        4  /* execve 系统调用 */
+#define SYS_EXECVE        0x5004  /* execve 系统调用 */
 
 .section .text.user
 .global test_execve_program

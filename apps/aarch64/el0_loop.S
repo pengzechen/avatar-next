@@ -11,7 +11,7 @@
  * 不依赖文件系统，不调用 execve。
  */
 
-#define SYS_YIELD   1
+#define SYS_YIELD   0x5001
 #define SYS_WRITE   0x4000
 
 .section .text.user

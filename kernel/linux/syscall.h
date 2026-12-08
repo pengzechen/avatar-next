@@ -30,15 +30,15 @@ struct timeval {
 
 typedef enum {
     /* 进程管理 */
-    SYS_EXIT = 0,   /* 退出当前进程 */
-    SYS_YIELD = 1,  /* 让出 CPU */
-    SYS_GETPID = 2, /* 获取进程 ID */
-    SYS_SLEEP = 3,  /* 睡眠指定毫秒数 */
-    SYS_EXECVE = 4, /* 执行程序 */
+    SYS_EXIT = 0x5000,   /* 退出当前进程 */
+    SYS_YIELD = 0x5001,  /* 让出 CPU */
+    SYS_GETPID = 0x5002, /* 获取进程 ID */
+    SYS_SLEEP = 0x5003,  /* 睡眠指定毫秒数 */
+    SYS_EXECVE = 0x5004, /* 执行程序 */
 
     /* 内存管理 */
-    SYS_BRK = 10,  /* 设置程序断点 */
-    SYS_SBRK = 11, /* 增加程序断点 */
+    SYS_BRK = 0x500A,  /* 设置程序断点 */
+    SYS_SBRK = 0x500B, /* 增加程序断点 */
 
     /* 文件操作 — 使用私有号段避免与 Linux AArch64 号冲突 */
     SYS_WRITE = 0x4000, /* 写入字符串到 UART */
@@ -47,7 +47,7 @@ typedef enum {
     SYS_CLOSE = 0x4003, /* 关闭文件 */
 
     /* 时间相关 */
-    SYS_GETTIMEOFDAY = 30, /* 获取系统时间 */
+    SYS_GETTIMEOFDAY = 0x501E, /* 获取系统时间 */
 
     SYS_MAX /* 系统调用数量 */
 } syscall_num_t;

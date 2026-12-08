@@ -16,18 +16,18 @@
  */
 
 /* 系统调用号定义 */
-#define SYS_EXIT          0
-#define SYS_YIELD         1
-#define SYS_GETPID        2
-#define SYS_SLEEP         3
-#define SYS_EXECVE        4
-#define SYS_BRK          10
-#define SYS_SBRK         11
+#define SYS_EXIT          0x5000
+#define SYS_YIELD         0x5001
+#define SYS_GETPID        0x5002
+#define SYS_SLEEP         0x5003
+#define SYS_EXECVE        0x5004
+#define SYS_BRK           0x500A
+#define SYS_SBRK          0x500B
 #define SYS_WRITE   0x4000
 #define SYS_READ    0x4001
 #define SYS_OPEN    0x4002
 #define SYS_CLOSE   0x4003
-#define SYS_GETTIMEOFDAY 30
+#define SYS_GETTIMEOFDAY 0x501E
 
 .section .text.user
 .global user_test_program

@@ -576,8 +576,8 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         *nr = LINUX_SYS_RT_SIGPENDING;
         break; /* rt_sigpending */
     case 131:
-        *nr = SYSCALL_STUB_OK;
-        break; /* sigaltstack → stub 0 */
+        *nr = LINUX_SYS_SIGALTSTACK;
+        break; /* sigaltstack */
     case 157:
         *nr = LINUX_SYS_PRCTL;
         break; /* prctl */
@@ -760,8 +760,14 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
          x86 204 = sched_getaffinity，内部 204 = getsockname → busybox nproc
                  报 "can't get pid 0's affinity: Bad file descriptor"。
        统一打上 UNKNOWN 标记，由 syscall_handler 记一条 Unknown + 返回 ENOSYS。
+
+       例外：Avatar 私有 syscall 号段（apps 直接 syscall 的 SYS_*）必须原样
+       放行 —— 0x4000 是文件操作、0x5000 是进程/内存/时间。它们远大于
+       Linux x86_64 的号段（<=460），不会和真 syscall 撞车。
     */
     default:
+        if (*nr >= 0x4000U && *nr < 0x6000U)
+            break; /* 私有 ABI：保持原号 */
         *nr = SYSCALL_STUB_UNKNOWN;
         break;
     }
@@ -1248,6 +1254,10 @@ void syscall_handler(trap_frame_t *frame)
 
     case LINUX_SYS_RT_SIGPROCMASK:
         sigprocmask_handler(regs, current);
+        break;
+
+    case LINUX_SYS_SIGALTSTACK:
+        sigaltstack_handler(regs, current);
         break;
 
     case LINUX_SYS_RT_SIGPENDING:
@@ -1786,6 +1796,24 @@ void syscall_handler(trap_frame_t *frame)
     }
 
     case 0x7FFFFF00ULL: /* xattr stub：没有 xattr 存储 */
+        regs[0] = (uint64_t)(int64_t)-ENOTSUP;
+        break;
+
+    /* aarch64/riscv64 的 xattr 号段 5..14（setxattr/getxattr/listxattr...）。
+       内核没有 xattr 存储：返回 ENOTSUP，让 shutil.copystat 忽略；
+       返回 ENOSYS 会让 setuptools 的 copytree 直接失败。
+       注意：这组号在 x86_64 上会先被 x86_translate_syscall 翻译掉，
+       不会落到这里。 */
+    case 5:
+    case 6:
+    case 7:
+    case 8:
+    case 9:
+    case 10:
+    case 11:
+    case 12:
+    case 13:
+    case 14:
         regs[0] = (uint64_t)(int64_t)-ENOTSUP;
         break;
 
