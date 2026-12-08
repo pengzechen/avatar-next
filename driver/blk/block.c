@@ -38,6 +38,28 @@ int block_register_root_mbr(struct ext4_blockdev *bdev)
     return block_set_root(bdev, true);
 }
 
+static struct ext4_blockdev *g_data_bdev;
+static const char *g_data_name;
+
+int block_register_data(struct ext4_blockdev *bdev, const char *name)
+{
+    if (!bdev || !name)
+        return -1;
+    g_data_bdev = bdev;
+    g_data_name = name;
+    return 0;
+}
+
+struct ext4_blockdev *block_data_device(void)
+{
+    return g_data_bdev;
+}
+
+const char *block_data_name(void)
+{
+    return g_data_name;
+}
+
 struct ext4_blockdev *block_root_device(void)
 {
     return g_root_bdev;

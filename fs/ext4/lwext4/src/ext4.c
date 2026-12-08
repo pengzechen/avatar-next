@@ -474,18 +474,29 @@ Finish:
 	return r;
 }
 
+/*
+   多挂载点必须选“最长前缀”。上游这里返回第一个匹配，根 "/" 永远先命中，
+   导致 "/data/..." 全部落到根 ext4（挂载成功但 /data 为空）。
+*/
 static struct ext4_mountpoint *ext4_get_mount(const char *path)
 {
+	struct ext4_mountpoint *best = NULL;
+	size_t best_len = 0;
+
 	for (size_t i = 0; i < CONFIG_EXT4_MOUNTPOINTS_COUNT; ++i) {
+		size_t len;
 
 		if (!s_mp[i].mounted)
 			continue;
 
-		if (!strncmp(s_mp[i].name, path, strlen(s_mp[i].name)))
-			return &s_mp[i];
+		len = strlen(s_mp[i].name);
+		if (len >= best_len && !strncmp(s_mp[i].name, path, len)) {
+			best = &s_mp[i];
+			best_len = len;
+		}
 	}
 
-	return NULL;
+	return best;
 }
 
 __unused

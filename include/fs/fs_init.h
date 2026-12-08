@@ -23,4 +23,12 @@
 */
 int fs_init(void);
 
+/*
+   fs_mount_data_device - 把第二个块设备（block_register_data 注册的）挂到 /data
+
+   存储驱动 probe 在 block_register_data() 之后可以主动调用一次，避免依赖
+   fs_init() 的调用顺序；重复调用时 ext4_mount 返回已挂载错误，忽略即可。
+*/
+int fs_mount_data_device(void);
+
 #endif /* __FS_INIT_H__ */

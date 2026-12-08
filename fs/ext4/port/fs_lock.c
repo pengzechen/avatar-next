@@ -218,6 +218,9 @@ FS_WRAP(int, ext4_mode_set, (const char *path, uint32_t mode), (path, mode))
 FS_WRAP(int, ext4_mount,
         (const char *dev_name, const char *mount_point, bool read_only),
         (dev_name, mount_point, read_only))
+FS_WRAP(int, ext4_mount_point_stats,
+        (const char *mount_point, struct ext4_mount_stats *stats),
+        (mount_point, stats))
 FS_WRAP(int, ext4_raw_inode_fill,
         (const char *path, uint32_t *ret_ino, struct ext4_inode *inode),
         (path, ret_ino, inode))

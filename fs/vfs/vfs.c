@@ -178,6 +178,26 @@ int vfs_register_fat_mount(const char *path)
     return 0;
 }
 
+int vfs_register_ext4_mount(const char *path)
+{
+    if (!path || path[0] != '/' || strcmp(path, "/") == 0)
+        return -VFS_EINVAL;
+    if (path[strlen(path) - 1] == '/')
+        return -VFS_EINVAL;
+
+    for (uint32_t i = 0; i < g_mount_count; i++) {
+        if (strcmp(g_mounts[i].path, path) == 0)
+            return -VFS_EEXIST;
+    }
+    if (g_mount_count >= VFS_MAX_MOUNTS)
+        return -VFS_ENOSPC;
+
+    g_mounts[g_mount_count].path = path;
+    g_mounts[g_mount_count].ops = &ext4_mount_ops;
+    g_mount_count++;
+    return 0;
+}
+
 static int ext4_open_flags_from_linux(int flags)
 {
     int ext4_flags = 0;
@@ -789,19 +809,35 @@ static int pseudo_mount_open(const vfs_mount_t *mnt, const char *path, int flags
 
 static int ext4_mount_open(const vfs_mount_t *mnt, const char *path, int flags, int mode, vfs_file_t **out)
 {
-    (void)mnt;
     int ext4_flags = ext4_open_flags_from_linux(flags);
+
+    /*
+       lwext4 的挂载点名带尾斜杠（/data/）。打开挂载根 "/data" 时补一个
+       尾斜杠，才能命中数据盘挂载点；否则会落到根 ext4 的同名空目录。
+    */
+    char open_path_buf[256];
+    const char *open_path = path;
+    if (mnt && mnt->path && strcmp(path, mnt->path) == 0 && strcmp(mnt->path, "/") != 0) {
+        size_t n = strlen(mnt->path);
+        if (n + 2 <= sizeof(open_path_buf)) {
+            memcpy(open_path_buf, mnt->path, n);
+            open_path_buf[n] = '/';
+            open_path_buf[n + 1] = '\0';
+            open_path = open_path_buf;
+        }
+    }
 
     if (!(flags & O_DIRECTORY_AVATAR)) {
         /* O_CREAT 的 mode 只在新文件上生效；先记一下是否已存在 */
         bool created = false;
         if (flags & O_CREAT_AVATAR)
-            created = (ext4_inode_exist(path, EXT4_DE_UNKNOWN) != EOK);
+            created = (ext4_inode_exist(open_path, EXT4_DE_UNKNOWN) != EOK);
 
         vfs_file_t *file = vfs_alloc_file();
         if (!file)
             return -VFS_EMFILE;
-        if (ext4_fopen2(&file->u.ext4_file, path, ext4_flags) == EOK) {
+        int frc = ext4_fopen2(&file->u.ext4_file, open_path, ext4_flags);
+        if (frc == EOK) {
             /*
                新建文件的 mode 一定要落盘 —— 包括 mode=0（umask 0777 时
                umask01 会检查 0000 的权限位）。以前只有 (mode & 07777) 非零
@@ -822,9 +858,10 @@ static int ext4_mount_open(const vfs_mount_t *mnt, const char *path, int flags, 
     vfs_file_t *dir = vfs_alloc_file();
     if (!dir)
         return -VFS_EMFILE;
-    if (ext4_dir_open(&dir->u.ext4_dir, path) == EOK) {
+    int drc = ext4_dir_open(&dir->u.ext4_dir, open_path);
+    if (drc == EOK) {
         uint32_t mode_bits = 0;
-        if (ext4_mode_get(path, &mode_bits) == EOK && (mode_bits & 0170000) != 0040000) {
+        if (ext4_mode_get(open_path, &mode_bits) == EOK && (mode_bits & 0170000) != 0040000) {
             ext4_dir_close(&dir->u.ext4_dir);
             kfree(dir);
             return -VFS_ENOTDIR;
@@ -840,11 +877,14 @@ static int ext4_mount_open(const vfs_mount_t *mnt, const char *path, int flags, 
 
     if (flags & O_DIRECTORY_AVATAR) {
         ext4_file tmp;
-        if (ext4_fopen2(&tmp, path, 0) == EOK) {
+        if (ext4_fopen2(&tmp, open_path, 0) == EOK) {
             ext4_fclose(&tmp);
             return -VFS_ENOTDIR;
         }
     }
+    if (!strncmp(path, "/data", 5))
+        KLOG_WARN_SAMPLE("[vfs] data open fail '%s' mnt='%s' diropen=%d flags=0x%x\n", open_path,
+                         mnt ? mnt->path : "-", drc, ext4_flags);
     return -VFS_ENOENT;
 }
 

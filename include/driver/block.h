@@ -33,4 +33,8 @@ int block_register_root_mbr(struct ext4_blockdev *bdev);
 struct ext4_blockdev *block_root_device(void);
 bool block_root_needs_mbr(void);
 
+int block_register_data(struct ext4_blockdev *bdev, const char *name);
+struct ext4_blockdev *block_data_device(void);
+const char *block_data_name(void);
+
 #endif /* DRIVER_BLOCK_H */

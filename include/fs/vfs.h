@@ -111,6 +111,7 @@ int vfs_mknod(const char *path, int mode);
 int vfs_unlink(const char *path, bool is_dir);
 int vfs_rename(const char *oldpath, const char *newpath);
 int vfs_register_fat_mount(const char *path);
+int vfs_register_ext4_mount(const char *path);
 int vfs_socket_index(vfs_file_t *file);
 bool vfs_file_matches_socket(vfs_file_t *file, int sock_idx);
 bool vfs_file_matches_pty(vfs_file_t *file, int pty_idx, bool is_master);

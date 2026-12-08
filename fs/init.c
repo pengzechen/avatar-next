@@ -39,6 +39,9 @@
 #include "fatfs_port.h"
 #include "driver/block.h"
 
+#define EMMC_RW_SELFTEST 0
+#include "driver/time.h"
+
 #define ROOTFS_MP     "/"
 #define BDEV_NAME_RAM "ramblk0"
 #define BDEV_NAME_MBR "root"
@@ -342,6 +345,127 @@ static int fs_init_mbr(struct ext4_blockdev *raw, const struct mbr_table *tbl)
     return 0;
 }
 
+int fs_mount_data_device(void)
+{
+    struct ext4_blockdev *data = block_data_device();
+    const char *name = block_data_name();
+
+    if (!data || !name)
+        return 0;
+
+    int rc = ext4_device_register(data, name);
+    if (rc != EOK && rc != EEXIST) {
+        KLOG_WARN("[fs] data block device '%s' register failed: %d\n", name, rc);
+        return rc;
+    }
+
+    /* 读写挂载；块设备偶发超时时重试几次。 */
+    for (int attempt = 0; attempt < 3; attempt++) {
+        rc = ext4_mount(name, "/data/", false);
+        if (rc == EOK)
+            break;
+        timer_delay_ms(20);
+    }
+    if (rc != EOK && rc != EEXIST) {
+        KLOG_WARN("[fs] data filesystem '%s' mount at /data failed: %d\n", name, rc);
+        return rc;
+    }
+
+    {
+        struct ext4_mount_stats st;
+        if (ext4_mount_point_stats("/data/", &st) == EOK)
+            KLOG_INFO("[fs] /data stats: blocks=%llu free=%llu inodes=%u free_inodes=%u bsize=%u\n",
+                      (unsigned long long)st.blocks_count, (unsigned long long)st.free_blocks_count,
+                      st.inodes_count, st.free_inodes_count, st.block_size);
+    }
+
+    rc = vfs_register_ext4_mount("/data");
+    if (rc < 0 && rc != -17) { /* -17 == VFS_EEXIST（重复注册，忽略） */
+        KLOG_WARN("[fs] '%s' mounted but VFS registration failed: %d\n", name, rc);
+        return rc;
+    }
+
+    KLOG_INFO("[fs] data filesystem '%s' mounted at /data\n", name);
+
+#if EMMC_RW_SELFTEST
+    {
+        ext4_file f;
+        char buf[32] = { 0 };
+        size_t w = 0, r = 0;
+        int frc = ext4_fopen2(&f, "/data/rwtest.txt", O_RDONLY);
+        if (frc == EOK) {
+            ext4_fread(&f, buf, 11, &r);
+            KLOG_INFO("[fs] selftest previous r=%zu data='%s'\n", r, buf);
+            ext4_fclose(&f);
+        } else {
+            KLOG_INFO("[fs] selftest no previous file rc=%d\n", frc);
+        }
+        memset(buf, 0, sizeof(buf));
+        frc = ext4_fopen2(&f, "/data/rwtest.txt", O_CREAT | O_RDWR | O_TRUNC);
+        KLOG_INFO("[fs] selftest open(O_CREAT) rc=%d\n", frc);
+        if (frc == EOK) {
+            frc = ext4_fwrite(&f, "emmc-rw-ok\n", 11, &w);
+            KLOG_INFO("[fs] selftest write rc=%d w=%zu\n", frc, w);
+            ext4_fclose(&f);
+        }
+        frc = ext4_fopen2(&f, "/data/rwtest.txt", O_RDONLY);
+        if (frc == EOK) {
+            frc = ext4_fread(&f, buf, 11, &r);
+            KLOG_INFO("[fs] selftest read rc=%d r=%zu data='%s'\n", frc, r, buf);
+            ext4_fclose(&f);
+        } else {
+            KLOG_WARN("[fs] selftest reopen rc=%d\n", frc);
+        }
+
+        /* 大文件：512 KiB 模式写 + 读回比较，验证数据块写不是只对小文件有效。 */
+        {
+            enum { LSZ = 512 * 1024 };
+            static uint8_t lbuf[LSZ];
+            static uint8_t rbuf[LSZ];
+            size_t lw = 0, lr = 0;
+            for (size_t i = 0; i < LSZ; i++)
+                lbuf[i] = (uint8_t)(i * 7U + 3U);
+            /* 先读上一次启动留下的 large.bin，证明 512 KiB 数据真的在 eMMC 上。 */
+            frc = ext4_fopen2(&f, "/data/large.bin", O_RDONLY);
+            if (frc == EOK) {
+                size_t pr = 0;
+                frc = ext4_fread(&f, rbuf, LSZ, &pr);
+                int pm = (pr == LSZ) && memcmp(lbuf, rbuf, LSZ) == 0;
+                KLOG_INFO("[fs] large previous rc=%d r=%zu match=%d\n", frc, pr, pm);
+                ext4_fclose(&f);
+            } else {
+                KLOG_INFO("[fs] large previous none rc=%d\n", frc);
+            }
+            frc = ext4_fopen2(&f, "/data/large.bin", O_CREAT | O_RDWR | O_TRUNC);
+            if (frc == EOK) {
+                frc = ext4_fwrite(&f, lbuf, LSZ, &lw);
+                KLOG_INFO("[fs] large write rc=%d w=%zu\n", frc, lw);
+                ext4_fclose(&f);
+            } else {
+                KLOG_WARN("[fs] large open rc=%d\n", frc);
+            }
+            frc = ext4_fopen2(&f, "/data/large.bin", O_RDONLY);
+            if (frc == EOK) {
+                frc = ext4_fread(&f, rbuf, LSZ, &lr);
+                int same = (lr == LSZ) && memcmp(lbuf, rbuf, LSZ) == 0;
+                size_t bad = LSZ;
+                for (size_t i = 0; i < lr && i < LSZ; i++) {
+                    if (lbuf[i] != rbuf[i]) {
+                        bad = i;
+                        break;
+                    }
+                }
+                KLOG_INFO("[fs] large read rc=%d r=%zu match=%d first_bad=%zu\n", frc, lr, same, bad);
+                ext4_fclose(&f);
+            } else {
+                KLOG_WARN("[fs] large reopen rc=%d\n", frc);
+            }
+        }
+    }
+#endif
+    return 0;
+}
+
 int fs_init(void)
 {
     struct ext4_blockdev *raw = block_root_device();
@@ -356,14 +480,20 @@ int fs_init(void)
     if (rc < 0)
         return rc;
 
-    if (tbl.valid)
-        return fs_init_mbr(raw, &tbl);
-
-    /* 没有 MBR：ramblk 平台保持“整盘 ext4”的旧行为，sdblk 则视为错误 */
-    if (block_root_needs_mbr()) {
-        KLOG_ERROR("[fs] this platform expects an MBR partition table, but none was found\n");
-        return -FS_ENOENT;
+    if (tbl.valid) {
+        int rc = fs_init_mbr(raw, &tbl);
+        if (rc < 0)
+            return rc;
+    } else {
+        if (block_root_needs_mbr()) {
+            KLOG_ERROR("[fs] this platform expects an MBR partition table, but none was found\n");
+            return -FS_ENOENT;
+        }
+        int rc = fs_mount_bdev(raw, BDEV_NAME_RAM, 0);
+        if (rc < 0)
+            return rc;
     }
 
-    return fs_mount_bdev(raw, BDEV_NAME_RAM, 0);
+    (void)fs_mount_data_device();
+    return 0;
 }

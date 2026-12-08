@@ -39,5 +39,12 @@ else
     fi
 fi
 
+# eMMC: U-Boot 先选中卡并做一次写，把卡/控制器留在 selected+TRAN 的
+# 可写状态；内核的 inherit-selected 路径不再发 CMD7/CMD16/CMD0，直接
+# 读 GPT、rw 挂载 /data。LBA 34 在分区外，写内核前 512 字节是安全的。
+if mmc dev 0 0 1; then
+    mmc write 0x400000 34 1
+fi
+
 echo "Starting Avatar OS (rootfs on SD p2)..."
 go 0x400000
