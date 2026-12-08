@@ -21,6 +21,13 @@
 
 set -eu
 
+# comm 要求两份输入按同一规则排序。locale 的排序规则（LC_COLLATE）不是字节序：
+# 实测同一批 lwext4 符号，LC_ALL=C / C.UTF-8 下 comm 正常，而 en_US.UTF-8 /
+# zh_CN.UTF-8 下 sort 的输出会被 comm 判为「未排序」，脚本因 set -e 直接中止。
+# 容器与 CI 默认是 C.UTF-8 所以平时不暴露，桌面机默认是语言 locale，一构建就挂。
+# 固定成字节序，和 mk/sources.mk 的 `LC_ALL=C sort` 保持一致。
+export LC_ALL=C
+
 : "${LWEXT4_WRAP_SYMS:?LWEXT4_WRAP_SYMS is required}"
 : "${LWEXT4_OBJS:?LWEXT4_OBJS is required}"
 : "${FIRST_PARTY_OBJS:?FIRST_PARTY_OBJS is required}"
