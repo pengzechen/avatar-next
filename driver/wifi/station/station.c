@@ -15,6 +15,8 @@
 
 char rtw89_wpa_ssid[33];
 char rtw89_wpa_psk[64];
+uint8_t rtw89_wpa_bssid[6];
+bool rtw89_wpa_bssid_set;
 
 /* controller/scan state */
 struct rtw89_dev *g_mlme_dev;
@@ -550,16 +552,20 @@ int wifi_station_start(void *hw)
         wifi_station_get_stats(&st);
         before = st.rx_beacons;
         rtw89_mlme_set_channel(ch);
+        g_scan_ch = ch;
+        mlme_send_probe_req();
 
         for (int i = 0; i < 15; i++) {
+            if ((i % 5) == 0)
+                mlme_send_probe_req();
             if (rtwdev->hci.ops && rtwdev->hci.ops->napi_poll)
                 rtwdev->hci.ops->napi_poll(&rtwdev->napi, 64);
             msleep(20);
         }
 
         wifi_station_get_stats(&st);
-        KLOG_INFO("[wifi] ch%u: +%u beacons (total %u), frames=%u\n", ch, st.rx_beacons - before, st.rx_beacons,
-                  st.rx_frames);
+        KLOG_INFO("[wifi] ch%u: +%u beacons (total %u), probe_resp=%u, aps=%d, frames=%u\n", ch,
+                  st.rx_beacons - before, st.rx_beacons, st.rx_probe_resp, g_ap_count, st.rx_frames);
     }
 
     int rc = rtw89_mlme_connect();

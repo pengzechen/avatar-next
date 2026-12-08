@@ -21,7 +21,7 @@
 #include "driver/wifi_data_path.h"
 #include "driver/wifi_station.h"
 
-#define MLME_MAX_AP   16
+#define MLME_MAX_AP   64
 #define MLME_RSN_MAX  96
 #define MLME_EAPOL_MAX 512
 
@@ -78,13 +78,17 @@ extern struct mlme_wpa g_wpa;
 extern uint8_t g_ap_rsn[MLME_RSN_MAX];
 extern uint8_t g_ap_rsn_len;
 extern bool g_ht_enabled;
+extern uint8_t g_scan_ch;
 extern bool g_ba_established;
 extern uint16_t g_ba_ssn;
 int mlme_send_addba_req(void);
+int mlme_send_probe_req(void);
 int mlme_send_addba_resp(uint8_t dialog, uint16_t params, uint16_t timeout);
 
 extern char rtw89_wpa_ssid[33];
 extern char rtw89_wpa_psk[64];
+extern uint8_t rtw89_wpa_bssid[6];
+extern bool rtw89_wpa_bssid_set;
 
 int wifi_station_config_load(void);
 

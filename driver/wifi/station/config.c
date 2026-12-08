@@ -103,6 +103,23 @@ static int cfg_parse_file(const char *path, bool *have_ssid, bool *have_psk)
             }
             memcpy(rtw89_wpa_ssid, val, vlen + 1);
             *have_ssid = true;
+        } else if (!strcmp(key, "bssid")) {
+            uint8_t mac[6];
+            bool ok = vlen == 17;
+            for (int i = 0; ok && i < 6; i++) {
+                char hi = val[i * 3], lo = val[i * 3 + 1];
+                int h = (hi >= '0' && hi <= '9') ? hi - '0' : (hi >= 'a' && hi <= 'f') ? hi - 'a' + 10 : (hi >= 'A' && hi <= 'F') ? hi - 'A' + 10 : -1;
+                int l = (lo >= '0' && lo <= '9') ? lo - '0' : (lo >= 'a' && lo <= 'f') ? lo - 'a' + 10 : (lo >= 'A' && lo <= 'F') ? lo - 'A' + 10 : -1;
+                if (h < 0 || l < 0 || (i < 5 && val[i * 3 + 2] != ':'))
+                    ok = false;
+                mac[i] = (uint8_t)((h << 4) | l);
+            }
+            if (ok) {
+                memcpy(rtw89_wpa_bssid, mac, 6);
+                rtw89_wpa_bssid_set = true;
+            } else {
+                KLOG_ERROR("[wifi] %s: bad bssid\n", path);
+            }
         } else if (!strcmp(key, "psk")) {
             if (vlen < 8 || vlen > 63) {
                 KLOG_ERROR("[wifi] %s: bad psk length %u (need 8..63)\n", path, (unsigned)vlen);

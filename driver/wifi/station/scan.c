@@ -41,6 +41,8 @@ int rtw89_mlme_set_channel(uint8_t ch)
 }
 
 
+uint8_t g_scan_ch;
+
 void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
 {
     if (len < 36)
@@ -105,6 +107,8 @@ void mlme_note_ap(const uint8_t *p, unsigned int len, bool probe_resp)
     memcpy(ap->ssid, ssid, ssid_len);
     ap->ssid[ssid_len] = 0;
     memcpy(g_mlme_stats.rx_ssid, ap->ssid, 33);
+    if (!ch)
+        ch = g_scan_ch; /* hidden/probe response 没带 DS 参数时用扫描信道 */
     ap->ch = ch;
     ap->band = ch >= 36 ? RTW89_BAND_5G : RTW89_BAND_2G;
     ap->capab = capab;

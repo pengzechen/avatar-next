@@ -25,6 +25,7 @@ int mlme_send_auth(const uint8_t *bssid)
     return mlme_tx(f, (size_t)(p - f));
 }
 
+
 bool g_ht_enabled;
 bool g_ba_established;
 uint16_t g_ba_ssn;
@@ -98,6 +99,31 @@ int mlme_send_assoc(const struct mlme_ap *ap)
     }
 
     return mlme_tx(f, (size_t)(p - f));
+}
+
+int mlme_send_probe_req(void)
+{
+    static const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+    uint8_t f[128];
+    uint8_t *p = mlme_put_mgmt_hdr(f, 0x40, 0x00, bcast);
+    size_t sl = strlen(rtw89_wpa_ssid);
+
+    if (sl > 32)
+        sl = 32;
+    *p++ = 0; /* SSID IE */
+    *p++ = (uint8_t)sl;
+    memcpy(p, rtw89_wpa_ssid, sl);
+    p += sl;
+    *p++ = 1; /* supported rates */
+    *p++ = 4;
+    *p++ = 0x82;
+    *p++ = 0x84;
+    *p++ = 0x8b;
+    *p++ = 0x96;
+
+    int rc = mlme_tx(f, (size_t)(p - f));
+    KLOG_INFO("[mlme] probe req '%s' rc=%d\n", rtw89_wpa_ssid, rc);
+    return rc;
 }
 
 int mlme_send_addba_req(void)
@@ -320,6 +346,21 @@ int rtw89_mlme_connect(void)
         if (g_aps[i].ssid_len && strcmp((char *)g_aps[i].ssid, rtw89_wpa_ssid) == 0) {
             ap = &g_aps[i];
             break;
+        }
+    }
+    if (!ap && rtw89_wpa_bssid_set) {
+        for (int i = 0; i < g_ap_count; i++) {
+            if (memcmp(g_aps[i].bssid, rtw89_wpa_bssid, 6) == 0) {
+                ap = &g_aps[i];
+                if (!ap->ssid_len) {
+                    size_t sl = strlen(rtw89_wpa_ssid);
+                    if (sl > 32) sl = 32;
+                    memcpy(ap->ssid, rtw89_wpa_ssid, sl);
+                    ap->ssid[sl] = 0;
+                    ap->ssid_len = (uint8_t)sl;
+                }
+                break;
+            }
         }
     }
     if (!ap) {
