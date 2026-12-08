@@ -125,7 +125,7 @@ int mlme_install_key(const char *name, uint8_t keyidx, const uint8_t *key, uint8
     memcpy(kc.key, key, keylen);
 
     ret = rtw89_cam_sec_key_add(g_mlme_dev, g_vif, NULL, &kc);
-    KLOG_INFO("[mlme] install %s key idx=%u len=%u -> %d hw_idx=%u\n", name, keyidx, keylen, ret, kc.hw_key_idx);
+    KLOG_WARN("[mlme] install %s key idx=%u len=%u -> %d hw_idx=%u\n", name, keyidx, keylen, ret, kc.hw_key_idx);
     if (ret)
         return ret;
 

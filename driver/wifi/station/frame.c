@@ -49,23 +49,29 @@ uint8_t *mlme_put_mgmt_hdr(uint8_t *p, uint8_t fc0, uint8_t fc1, const uint8_t *
 */
 uint8_t *mlme_put_data_hdr(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const uint8_t *da)
 {
-    *p++ = 0x88; /* Data + QoS (WMM) */
+    *p++ = 0x08;
     *p++ = fc1;
     *p++ = 0; /* duration */
     *p++ = 0;
-    memcpy(p, bssid, 6); /* addr1: BSSID */
+    memcpy(p, bssid, 6);
     p += 6;
-    memcpy(p, g_mlme_dev->efuse.addr, 6); /* addr2: SA */
+    memcpy(p, g_mlme_dev->efuse.addr, 6);
     p += 6;
-    memcpy(p, da, 6); /* addr3: DA */
+    memcpy(p, da, 6);
     p += 6;
     *p++ = (uint8_t)((g_seq << 4) & 0xff);
     *p++ = (uint8_t)(((g_seq << 4) >> 8) & 0xff);
     g_seq++;
-    *p++ = 0; /* QoS control: TID 0, normal ack */
-    *p++ = 0;
-
     return p;
+}
+
+uint8_t *mlme_put_data_hdr_qos(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const uint8_t *da)
+{
+    uint8_t *h = mlme_put_data_hdr(p, fc1, bssid, da);
+    h[-24] = 0x88; /* Data + QoS */
+    *h++ = 0;
+    *h++ = 0; /* QoS control: TID 0 */
+    return h;
 }
 
 /* 8 字节 LLC/SNAP：AA AA 03 00 00 00 + ethertype。 */

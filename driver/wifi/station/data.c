@@ -31,7 +31,7 @@ int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
     */
     if (da[0] & 0x01) {
         /* 广播/组播用 GTK 加密（WPA2 组密钥），keyid 用 gtk_keyidx */
-        h = mlme_put_data_hdr(f, 0x41 /* Data, ToDS, Protected */, g_mlme_target.bssid, da);
+        h = mlme_put_data_hdr_qos(f, 0x41 /* Data, ToDS, Protected */, g_mlme_target.bssid, da);
         h[0] = (uint8_t)(pn >> 40);
         h[1] = (uint8_t)(pn >> 32);
         h[2] = 0;
@@ -47,7 +47,7 @@ int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
         return ret;
     }
 
-    h = mlme_put_data_hdr(f, 0x41 /* Data, ToDS, Protected */, g_mlme_target.bssid, da);
+    h = mlme_put_data_hdr_qos(f, 0x41 /* Data, ToDS, Protected */, g_mlme_target.bssid, da);
 
     /* CCMP header：PN5 PN4 0 (ExtIV|keyid) PN3 PN2 PN1 PN0 */
     h[0] = (uint8_t)(pn >> 40);

@@ -90,7 +90,7 @@ static uint16_t mlme_pick_data_rate(void)
         g_tx_rssi = (s8)((g_tx_rssi * 3 + rssi) / 4);
 
     if (g_ht_enabled) {
-        rate = RTW89_HW_RATE_OFDM54; /* 先走非 HT 最高速率 */
+        rate = RTW89_HW_RATE_OFDM54; /* HT 数据路径仍偏慢，先用 OFDM54 */
         mbps = 54;
     } else if (g_tx_rssi >= -50) {
         rate = RTW89_HW_RATE_OFDM54; mbps = 54;

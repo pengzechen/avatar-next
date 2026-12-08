@@ -164,6 +164,7 @@ void wifi_station_get_stats(struct wifi_station_stats *out);
 /* frame.c：802.11 帧头构造（纯字节操作 + 推进 g_seq） */
 uint8_t *mlme_put_mgmt_hdr(uint8_t *p, uint8_t fc0, uint8_t fc1, const uint8_t *bssid);
 uint8_t *mlme_put_data_hdr(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const uint8_t *da);
+uint8_t *mlme_put_data_hdr_qos(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const uint8_t *da);
 uint8_t *mlme_put_llc_snap(uint8_t *p, uint16_t ethertype);
 
 /* station.c */
