@@ -221,6 +221,19 @@ void wifi_station_rx_mgmt(const uint8_t *p, unsigned int len)
     if (type == 0)
         g_mlme_stats.rx_mgmt++;
 
+    /* ADDBA Request from AP (AP -> STA aggregation): respond and enable RX BA. */
+    if (subtype == 0x0d && len >= 33 && p[24] == 3 && p[25] == 0) {
+        uint8_t dialog = p[26];
+        uint16_t params = (uint16_t)(p[27] | (p[28] << 8));
+        uint16_t timeout = (uint16_t)(p[29] | (p[30] << 8));
+        uint8_t tid = (uint8_t)((params >> 2) & 0xf);
+        uint16_t ssn = (uint16_t)(((p[31] | (p[32] << 8)) >> 4) & 0xfff);
+
+        mlme_send_addba_resp(dialog, params, timeout);
+        KLOG_WARN("[mlme] ADDBA req: tid=%u buf=%u ssn=%u -> resp\n", tid, (unsigned)(params >> 6), ssn);
+        return;
+    }
+
     /* ADDBA Response: category 3, action 1, dialog 1, status 0 */
     if (subtype == 0x0d && len >= 29 && p[24] == 3 && p[25] == 1 && p[26] == 1) {
         uint16_t status = (uint16_t)(p[27] | (p[28] << 8));
@@ -449,6 +462,10 @@ int wifi_data_path_transmit(const uint8_t *frame, size_t len)
 {
     if (!frame || len < 14 || len > 1514)
         return -1;
+
+    /* 小帧（TCP ACK/ARP）不进聚合队列：A-MPDU 对小帧收益低，还会增加延迟。 */
+    if (len < 128)
+        return rtw89_mlme_send_eth(frame, len);
 
     if (g_txq_n >= TX_AGG_FRAMES)
         mlme_txq_flush();

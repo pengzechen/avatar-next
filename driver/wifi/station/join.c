@@ -121,6 +121,24 @@ int mlme_send_addba_req(void)
     return mlme_tx(f, (size_t)(p - f));
 }
 
+int mlme_send_addba_resp(uint8_t dialog, uint16_t params, uint16_t timeout)
+{
+    uint8_t f[64];
+    uint8_t *p = mlme_put_mgmt_hdr(f, 0xd0, 0x00, g_mlme_target.bssid);
+
+    *p++ = 3; /* category: Block Ack */
+    *p++ = 1; /* action: ADDBA Response */
+    *p++ = dialog;
+    *p++ = 0;
+    *p++ = 0; /* status: success */
+    *p++ = (uint8_t)(params & 0xff);
+    *p++ = (uint8_t)(params >> 8);
+    *p++ = (uint8_t)(timeout & 0xff);
+    *p++ = (uint8_t)(timeout >> 8);
+
+    return mlme_tx(f, (size_t)(p - f));
+}
+
 int mlme_send_deauth(const uint8_t *bssid)
 {
     uint8_t f[26];

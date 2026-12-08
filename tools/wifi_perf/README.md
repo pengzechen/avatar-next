@@ -172,3 +172,20 @@ board only sends ACKs), so A-MPDU TX does not help it:
 
 Need a TCP upload test (board as sender) and/or RX/TCP tuning to evaluate the
 TX path under TCP.
+
+## TCP download fix: keep small frames out of A-MPDU
+
+TCP ACKs were being batched into A-MPDU together with data frames, adding
+2 ms queue latency and bad small-frame aggregation. Sending frames < 128 B
+directly (no queue, no agg) fixed TCP:
+
+| TCP download | before | after |
+|---|---|---|
+| 1.4 MB | 4.46 s (0.32 MB/s) | **0.84 s (1.7 MB/s)** |
+| 8 MB | ~0.34 MB/s | **4.37 s (1.87 MB/s)** |
+
+Also added handling for AP-initiated ADDBA Request (respond + RX BA), but
+yeteng-AAA1 never sends one, so RX A-MPDU is still off.
+
+A 2SS (MCS15) attempt made association fail (M3, no DHCP), so it was reverted
+to 1SS MCS7.

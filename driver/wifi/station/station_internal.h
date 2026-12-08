@@ -81,6 +81,7 @@ extern bool g_ht_enabled;
 extern bool g_ba_established;
 extern uint16_t g_ba_ssn;
 int mlme_send_addba_req(void);
+int mlme_send_addba_resp(uint8_t dialog, uint16_t params, uint16_t timeout);
 
 extern char rtw89_wpa_ssid[33];
 extern char rtw89_wpa_psk[64];
