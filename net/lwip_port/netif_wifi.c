@@ -53,9 +53,16 @@ static void wifi_status_cb(struct netif *netif)
             netif_set_default(&g_wifi_netif);
             if (!g_ip_logged) {
                 g_ip_logged = true;
-                KLOG_WARN_ONCE("[net] default netif -> wl0\n");
+                KLOG_WARN("[net] wl0 ip=%u.%u.%u.%u/%u.%u.%u.%u default set\n",
+                          ip4_addr1(ip), ip4_addr2(ip), ip4_addr3(ip), ip4_addr4(ip),
+                          ip4_addr1(netif_ip4_netmask(&g_wifi_netif)),
+                          ip4_addr2(netif_ip4_netmask(&g_wifi_netif)),
+                          ip4_addr3(netif_ip4_netmask(&g_wifi_netif)),
+                          ip4_addr4(netif_ip4_netmask(&g_wifi_netif)));
                 wifi_log_ip();
             }
+        } else {
+            KLOG_WARN_ONCE("[net] wl0 has no IPv4 address\n");
         }
     }
 }
@@ -124,9 +131,10 @@ int wifi_netif_add(void)
 
     wifi_data_path_register_rx(wifi_netif_rx, NULL);
 
-    IP4_ADDR(&ip, 0, 0, 0, 0);
-    IP4_ADDR(&mask, 0, 0, 0, 0);
-    IP4_ADDR(&gw, 0, 0, 0, 0);
+    /* 测试用静态 IP：DHCP 在 yeteng 上拿不到地址 */
+    IP4_ADDR(&ip, 192, 168, 1, 210);
+    IP4_ADDR(&mask, 255, 255, 255, 0);
+    IP4_ADDR(&gw, 192, 168, 1, 1);
 
     if (!netif_add(&g_wifi_netif, &ip, &mask, &gw, NULL, wifi_netif_init, ethernet_input)) {
         KLOG_ERROR("[net] wl0 netif_add failed\n");
@@ -137,11 +145,8 @@ int wifi_netif_add(void)
     netif_set_up(&g_wifi_netif);
     netif_set_link_up(&g_wifi_netif);
 
-    err = dhcp_start(&g_wifi_netif);
-    if (err != ERR_OK)
-        KLOG_WARN("[net] wl0 DHCP start failed: %d\n", err);
-    else
-        KLOG_INFO("[net] wl0 DHCP started\n");
+    (void)err;
+    KLOG_WARN("[net] wl0 static ip 192.168.1.210/24 gw 192.168.1.1\n");
 
     return 0;
 }

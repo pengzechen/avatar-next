@@ -81,6 +81,7 @@ extern bool g_ht_enabled;
 extern uint8_t g_scan_ch;
 extern bool g_ba_established;
 extern uint16_t g_ba_ssn;
+extern uint8_t g_tx_bmc;
 int mlme_send_addba_req(void);
 int mlme_send_probe_req(void);
 int mlme_send_addba_resp(uint8_t dialog, uint16_t params, uint16_t timeout);
