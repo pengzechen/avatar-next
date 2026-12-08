@@ -62,7 +62,7 @@ void kfree_skb(struct sk_buff *skb)
     os_kfree(skb);
 }
 
-uint8_t *skb_put(struct sk_buff *skb, unsigned int len)
+void *skb_put(struct sk_buff *skb, unsigned int len)
 {
     uint8_t *p = skb->tail;
     skb->tail += len;
@@ -70,14 +70,14 @@ uint8_t *skb_put(struct sk_buff *skb, unsigned int len)
     return p;
 }
 
-uint8_t *skb_push(struct sk_buff *skb, unsigned int len)
+void *skb_push(struct sk_buff *skb, unsigned int len)
 {
     skb->data -= len;
     skb->len += len;
     return skb->data;
 }
 
-uint8_t *skb_pull(struct sk_buff *skb, unsigned int len)
+void *skb_pull(struct sk_buff *skb, unsigned int len)
 {
     skb->data += len;
     skb->len -= len;

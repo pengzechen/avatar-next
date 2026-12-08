@@ -3,6 +3,17 @@
 #define RTW89_NET_MAC80211_H
 #include "rtw89_os.h"
 
+/*
+   前向声明：上游 rtw89/core.h 有以这些结构为参数的函数指针和原型。
+   不先声明的话，每出现一次都会被当成“参数列表里新声明的结构”，于是
+   (a) GCC 报 declared inside parameter list，(b) 同一个结构在不同原型里
+   成为互不兼容的类型（-Wincompatible-pointer-types，例如
+   rtw89_regd_init() 的回调参数）。
+*/
+struct ieee80211_scan_request;
+struct regulatory_request;
+struct cfg80211_sar_specs;
+
 #define IEEE80211_NUM_TIDS                      16
 #define IEEE80211_NUM_ACS                       4
 #define IEEE80211_MAX_SSID_LEN                  32
@@ -366,8 +377,11 @@ struct ieee80211_bss_conf {
     u32 basic_rates;
     bool nontransmitted;
     struct {
-        u8 membership;
-        u8 position;
+        /* mac.c 把 membership 当 2 个 __le32、position 当 4 个 __le32 读写。
+           长度取上游的值：WLAN_MEMBERSHIP_LEN=8、WLAN_USER_POSITION_LEN=16。
+           写成单个 u8 会让 `(__le32 *)membership` 变成“整数转指针”。 */
+        u8 membership[8];
+        u8 position[16];
     } mu_group;
     struct {
         u8 color;
@@ -469,13 +483,18 @@ struct ieee80211_key_conf {
     u32 cipher; /* Linux 里是 u32；用 u8 会让 WLAN_CIPHER_SUITE_CCMP 永远不匹配 */
     u16 flags;
     u8 hw_key_idx;
-    u64 tx_pn;
+    /* 上游是 atomic64_t；core.c 调 atomic64_inc_return(&key->tx_pn)，
+       这里写成 u64 会得到 -Wincompatible-pointer-types（且参数指针类型错）。 */
+    atomic64_t tx_pn;
     u8 key[32];
 };
 
 struct ieee80211_chanctx_conf {
-    struct ieee80211_channel *def;
-    struct ieee80211_channel *min_def;
+    /* 上游是内嵌的 struct cfg80211_chan_def（不是 channel 指针）：
+       chan.c 会把 &ctx->def 传给 rtw89_config_entity_chandef()，那里按
+       const struct cfg80211_chan_def * 解引用。 */
+    struct cfg80211_chan_def def;
+    struct cfg80211_chan_def min_def;
     u8 rx_chains_static;
     u8 rx_chains_dynamic;
     u8 drv_priv[];
@@ -536,7 +555,9 @@ struct wiphy {
     u32 max_scan_ie_len;
     u32 available_antennas_tx;
     u32 available_antennas_rx;
-    void *sar_capa;
+    /* 上游是 const struct cfg80211_sar_capa *；rtw89_sar_capa 本身是
+       const，赋给 void * 会丢掉 const（-Wdiscarded-qualifiers）。 */
+    const void *sar_capa;
     void *reg_notifier;
     u32 rts_threshold;
     u32 frag_threshold;
@@ -618,7 +639,9 @@ struct cfg80211_scan_info {
 
 struct ieee80211_scan_request {
     struct cfg80211_scan_request req;
-    struct ieee80211_scan_ies *ies;
+    /* 上游是内嵌值：fw.c 里 `rtwvif->scan_ies = &scan_req->ies;` 的左侧
+       是 struct ieee80211_scan_ies *，写成指针会多一层（**）。 */
+    struct ieee80211_scan_ies ies;
 };
 
 struct ieee80211_radiotap_he {
@@ -802,3 +825,72 @@ struct ieee80211_hdr;
 void ieee80211_tx_status_ni(struct ieee80211_hw *hw, struct sk_buff *skb);
 void ieee80211_tx_info_clear_status(struct ieee80211_tx_info *info);
 void ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb);
+
+/* ── mac80211 / cfg80211 链接占位函数的原型 ──────────────────────
+   这些符号的实现在 ../mac80211/mac80211_compat.c，都是“什么都不做”的
+   占位（返回 0/NULL）。原型必须写在这里：不写的话调用点按隐式 int 处理，
+   返回指针的那几个（beacon/txq/probe req …）会被截断成 32 位 —— 正是
+   rtw89_os.h 顶部记的那类崩溃。
+
+   签名按上游 Linux 6.2.15 抄，只把用不到的 enum 退化成 int（我们的
+   nl80211.h 只有 #define，没有对应的 enum 类型）。
+   改这里的参数表必须同步改 mac80211_compat.c 里的定义，否则两个 TU 看到
+   的函数类型不一致（链接器不查，运行期才炸）。
+*/
+struct sk_buff *ieee80211_beacon_get_tim(struct ieee80211_hw *hw, struct ieee80211_vif *vif, u16 *tim_offset,
+                                         u16 *tim_length, unsigned int link_id);
+struct sk_buff *ieee80211_pspoll_get(struct ieee80211_hw *hw, struct ieee80211_vif *vif);
+struct sk_buff *ieee80211_proberesp_get(struct ieee80211_hw *hw, struct ieee80211_vif *vif);
+struct sk_buff *ieee80211_nullfunc_get(struct ieee80211_hw *hw, struct ieee80211_vif *vif, int link_id, bool qos_ok);
+struct sk_buff *ieee80211_probereq_get(struct ieee80211_hw *hw, const u8 *src_addr, const u8 *ssid, size_t ssid_len,
+                                       size_t tailroom);
+
+bool ieee80211_has_a4(__le16 fc);
+unsigned int ieee80211_hdrlen(__le16 fc);
+bool ieee80211_is_beacon(__le16 fc);
+bool ieee80211_is_data(__le16 fc);
+bool ieee80211_is_data_qos(__le16 fc);
+bool ieee80211_is_mgmt(__le16 fc);
+bool ieee80211_is_nullfunc(__le16 fc);
+bool ieee80211_is_trigger(__le16 fc);
+
+int ieee80211_register_hw(struct ieee80211_hw *hw);
+void ieee80211_unregister_hw(struct ieee80211_hw *hw);
+void ieee80211_restart_hw(struct ieee80211_hw *hw);
+void ieee80211_scan_completed(struct ieee80211_hw *hw, struct cfg80211_scan_info *info);
+
+void ieee80211_stop_queues(struct ieee80211_hw *hw);
+void ieee80211_wake_queues(struct ieee80211_hw *hw);
+void ieee80211_queue_work(struct ieee80211_hw *hw, struct work_struct *work);
+void ieee80211_queue_delayed_work(struct ieee80211_hw *hw, struct delayed_work *dwork, unsigned long delay);
+
+void ieee80211_iterate_active_interfaces_atomic(struct ieee80211_hw *hw, u32 iter_flags,
+                                                void (*iter)(void *data, u8 *mac, struct ieee80211_vif *vif),
+                                                void *data);
+void ieee80211_iterate_stations_atomic(struct ieee80211_hw *hw, void (*iter)(void *data, struct ieee80211_sta *sta),
+                                       void *data);
+void ieee80211_iter_keys_rcu(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+                             void (*iter)(struct ieee80211_hw *hw, struct ieee80211_vif *vif, struct ieee80211_sta *sta,
+                                          struct ieee80211_key_conf *key, void *data),
+                             void *data);
+
+struct ieee80211_txq *ieee80211_next_txq(struct ieee80211_hw *hw, u8 ac);
+void ieee80211_return_txq(struct ieee80211_hw *hw, struct ieee80211_txq *txq, bool skip);
+void ieee80211_txq_get_depth(struct ieee80211_txq *txq, unsigned long *frame_cnt, unsigned long *byte_cnt);
+void ieee80211_txq_schedule_start(struct ieee80211_hw *hw, u8 ac);
+void ieee80211_txq_schedule_end(struct ieee80211_hw *hw, u8 ac);
+struct sk_buff *ieee80211_tx_dequeue_ni(struct ieee80211_hw *hw, struct ieee80211_txq *txq);
+
+int ieee80211_start_tx_ba_session(struct ieee80211_sta *sta, u16 tid, u16 timeout);
+int ieee80211_stop_tx_ba_session(struct ieee80211_sta *sta, u16 tid);
+
+/* cfg80211（上游 6.2.15；enums 与我们的 #define 兼容，第三参数用 int） */
+void cfg80211_bss_iter(struct wiphy *wiphy, struct cfg80211_chan_def *chandef,
+                       void (*iter)(struct wiphy *wiphy, struct cfg80211_bss *bss, void *data), void *data);
+u32 cfg80211_calculate_bitrate(struct rate_info *rate);
+void cfg80211_chandef_create(struct cfg80211_chan_def *chandef, struct ieee80211_channel *chan, int chantype);
+const struct element *cfg80211_find_elem(u8 elem_id, const u8 *ies, int ielen);
+
+/* 真实现（不是占位）：信道号 → 中心频率，三处 vendored 调用点
+   （chan.c/core.c/rtw8852b.c）都读返回值。签名按上游 6.2.15 写。 */
+u32 ieee80211_channel_to_frequency(u32 chan, enum nl80211_band band);

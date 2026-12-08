@@ -465,7 +465,17 @@ static int emmc_sdma_prepare(const void *buf, size_t bytes)
    DWC MSHC 上不可靠。 */
 static uint8_t g_adma_desc[64] __attribute__((aligned(64)));
 
-static int emmc_adma_prepare(const void *buf, size_t bytes)
+/*
+   下面这些是排障期留下的“备用/诊断”helper：实测在本板卡上没有走通，
+   生产路径仍是 SDMA/PIO（见 emmc_write_chunk_once）。其中
+   emmc_write_chunk_adma() 只在 #if EMMC_WP_PROBE 的诊断块里被调用；
+   其余（CRU reset、写保护组清理、CMD25 多块写）当前没有任何调用点。
+
+   它们记录了硬件行为（CRU reset 的位、写保护组大小、CMD24/CMD25 的差异），
+   删掉会丢信息，所以保留并标 UNUSED —— 标了以后仍参与编译，不会腐烂。
+   真要启用某条路径时，去掉对应的 UNUSED 并接上调用点。
+*/
+static UNUSED int emmc_adma_prepare(const void *buf, size_t bytes)
 {
     struct adma2_desc {
         uint16_t attr;
@@ -931,7 +941,7 @@ static void emmc_log_ext_csd(void)
 #define EMMC_RST_BITS        (0x1FU << 4)
 #define EMMC_CLK_BITS        (0x1FU << 4) /* HCLK/ACLK/CCLK/BCLK/TMCLK, bit4..8 */
 
-static void emmc_cru_reset(void)
+static UNUSED void emmc_cru_reset(void)
 {
     uintptr_t cru = (uintptr_t)CRU_BASE_PA;
     if (platform_mmio_needs_vma())
@@ -986,6 +996,9 @@ static int emmc_wp_query_word(uint32_t opcode, uint32_t lba, uint32_t *out)
     if (emmc_wait_idle(100) != 0)
         return -1;
     emmc_wr(R_INT_STS, 0xFFFFFFFFU);
+    /* CMD30/CMD31 的 argument 是写保护地址；不写 ARG1 会去查上一条命令
+       留下的地址（诊断路径里“状态读回来不对”多半是这个）。 */
+    emmc_wr(R_ARG1, lba);
     emmc_wr(R_BLK_SIZE_CNT, 4U | (1U << 16));
     cmd = CMDW_R1(opcode) | CMD_DATA_PRESENT | XFER_DIR_READ | XFER_BLK_CNT_EN;
     emmc_wr16(R_XFER_MODE_CMD, (uint16_t)cmd);
@@ -1008,7 +1021,7 @@ static int emmc_wp_query_word(uint32_t opcode, uint32_t lba, uint32_t *out)
     return 0;
 }
 
-static void emmc_wp_query(uint32_t lba)
+static UNUSED void emmc_wp_query(uint32_t lba)
 {
     uint32_t status = 0, type = 0;
     int rc1 = emmc_wp_query_word(30, lba, &status);
@@ -1016,7 +1029,7 @@ static void emmc_wp_query(uint32_t lba)
     KLOG_INFO("[emmc-wp] lba=%u status(rc=%d)=0x%08x type(rc=%d)=0x%08x\n", lba, rc1, status, rc2, type);
 }
 
-static void emmc_clear_wp_range(uint32_t start_lba, uint32_t blocks)
+static UNUSED void emmc_clear_wp_range(uint32_t start_lba, uint32_t blocks)
 {
     const uint32_t step = 8192; /* 4 MiB = 8192 blocks */
     uint32_t lba = start_lba & ~(step - 1U);
@@ -1040,7 +1053,7 @@ static void emmc_clear_wp_range(uint32_t start_lba, uint32_t blocks)
    可能不启动数据阶段，用 ADMA2 描述符表试。 */
 static uint8_t g_adma_table[64] __attribute__((aligned(64)));
 
-static int emmc_write_chunk_adma(uint32_t lba, const void *buf)
+static UNUSED int emmc_write_chunk_adma(uint32_t lba, const void *buf)
 {
     struct adma2_desc {
         uint16_t attr;
@@ -1083,13 +1096,14 @@ static int emmc_write_chunk_adma(uint32_t lba, const void *buf)
 
 /* U-Boot 的 mmc write 用 CMD25（多块命令）而不是 CMD24。某些卡/控制器
    组合单块 CMD24 不启动数据阶段，用 CMD25 + 手动 CMD12 试。 */
-static int emmc_write_chunk_cmd25(uint32_t lba, const void *buf)
+static UNUSED int emmc_write_chunk_cmd25(uint32_t lba, const void *buf)
 {
     uint32_t cmd, sts;
     int rc;
 
     if (emmc_sdma_prepare(buf, EMMC_BLOCK_SIZE) != 0)
         return -1;
+    emmc_wr(R_ARG1, lba); /* 与 emmc_write_chunk_adma() 一致；漏了会写错块 */
     emmc_wr(R_BLK_SIZE_CNT, EMMC_BLOCK_SIZE_REG | (1U << 16));
     cmd = CMDW_R1(25) | CMD_DATA_PRESENT | XFER_BLK_CNT_EN | XFER_DMA_EN | XFER_MULTI_BLK;
     emmc_wr16(R_XFER_MODE_CMD, (uint16_t)cmd);
@@ -1240,7 +1254,7 @@ static int emmc_card_hs_init(void)
 
 /* 实测：CMD29 的 argument 是字节地址（0x100400 清掉 LBA2050 所在组）。
    按 8 MiB 组大小、在 LBA34 暖写之后逐组清，覆盖 1 GiB 的 ext4 范围。 */
-static void emmc_clear_wp_byte(uint32_t start_lba, uint32_t blocks)
+static UNUSED void emmc_clear_wp_byte(uint32_t start_lba, uint32_t blocks)
 {
     const uint32_t step = 16384; /* 8 MiB */
     uint32_t lba = start_lba & ~(step - 1U);

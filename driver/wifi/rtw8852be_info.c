@@ -7,8 +7,9 @@
    这里只保留 rtw89_pci_probe() 需要的 pci_info/driver_info。
 */
 
-#include "pci.h"
-#include "reg.h"
+/* vendor.h 把 vendored 头的“上游风格”警告（未用参数/变量）局部压掉，
+   见 driver/wifi/rtw89_adapter/include/vendor.h。 */
+#include "vendor.h"
 #include "rtw8852b.h"
 
 const struct rtw89_pci_info rtw89_8852b_pci_info = {

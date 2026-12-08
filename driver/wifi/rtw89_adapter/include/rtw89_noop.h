@@ -63,6 +63,15 @@
 #define module_exit(f)
 #define KBUILD_MODNAME "rtw89"
 
+/* ── 空实现：电源管理（没有 suspend/resume） ──────────────────── */
+/*
+   rtw89/pci.c 的 PM 表 (`SIMPLE_DEV_PM_OPS(rtw89_pm_ops, ...)`) 在 Linux 里
+   定义 struct dev_pm_ops 对象并注册到 pci_driver。Avatar 不做 PM，也没有
+   struct dev_pm_ops，所以整条语句展开为空；与之配对的
+   EXPORT_SYMBOL(rtw89_pm_ops) 也已经是空宏。
+*/
+#define SIMPLE_DEV_PM_OPS(name, suspend_fn, resume_fn)
+
 /* ── 空实现：RCU（没有 RCU，读侧由单线程/锁保护） ─────────────── */
 #define rcu_dereference(p)       (p)
 #define rcu_assign_pointer(p, v) ((p) = (v))

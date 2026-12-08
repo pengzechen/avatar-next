@@ -16,13 +16,7 @@
 
 #include "types.h"
 #include "rtw89_os.h"
-#include "core.h"
-#include "reg.h"
-#include "chan.h"
-#include "pci.h"
-#include "mac.h"
-#include "fw.h"
-#include "cam.h"
+#include "vendor.h" /* vendored rtw89 头（core/reg/pci/mac/fw/cam/...） */
 #include "security/wpa.h"
 #include "driver/wifi_data_path.h"
 #include "driver/wifi_station.h"

@@ -91,7 +91,19 @@ static inline void *memcpy_neon(void *dest, const void *src, size_t n)
 
    dup 把字节广播到 16 个 lane, 再用 st1 一次写 16 字节。
    与 memcpy_neon 同理, st1 {v0.16b} 按字节访问, 只需目的地址对齐。
+
+   ⚠️ GCC 11 的 -Waggressive-loop-optimizations 会在这个函数上误报：
+   `memset(phys_to_virt(<常量物理地址>), 0, <常量长度>)` 这种“目标在内核
+   高半区 KVA + 长度是编译期常量”的组合，会让循环次数分析算出一个荒谬的
+   迭代数（r8169 的 1 MiB DMA 窗口 memset 报
+   "iteration 281471016239104 invokes undefined behavior"）。
+   已核对产物：st1 {v0.16b} 的 16 字节循环终止条件正确
+   （KVA+0x3FC00000 走到 KVA+0x3FD00000），没有越界写，是误判。
+   只压这一个函数内的这条警告；**不要**全局关掉它 —— 对真正的越界循环
+   它是有用的（同一次构建里没有别的误报）。
 */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Waggressive-loop-optimizations"
 static inline void *memset_neon(void *s, int c, size_t n)
 {
     size_t i = 0;
@@ -117,6 +129,7 @@ static inline void *memset_neon(void *s, int c, size_t n)
 
     return s;
 }
+#pragma GCC diagnostic pop
 
 /*
    分派阈值：大于 128 字节走 NEON, 否则走通用实现。

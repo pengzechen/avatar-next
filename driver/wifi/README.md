@@ -37,7 +37,9 @@ driver/wifi/
 │   └── include/             #   linux/、net/mac80211.h
 │       ├── rtw89_os.h       #   umbrella：include 子头 + 余下的对象/原型
 │       ├── rtw89_types.h    #   标量类型/属性/位宏/字节序
-│       └── rtw89_noop.h     #   语义不完整的空实现（含审计表）
+│       ├── rtw89_noop.h     #   语义不完整的空实现（含审计表）
+│       └── vendor.h         #   一次 include vendored 头（core/reg/pci/...）；
+│                            #   只压掉上游风格的未用参数/变量警告
 └── rtw89/                   # vendored（Linux 6.2.15 的 8852B 子集），保持不动
 ```
 

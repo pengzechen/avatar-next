@@ -34,7 +34,16 @@ ifeq ($(WIFI),rtl8852be)
         # 上游目录里的文件保持原样，兼容层在 driver/wifi/rtw89_adapter/。
         RTW89_SRCS := cam chan coex core debug efuse fw mac pci phy ps ser \
                       rtw8852b rtw8852b_rfk rtw8852b_rfk_table rtw8852b_table
-        DRIVER_SRCS_CFLAGS += $(addprefix driver/wifi/rtw89/,$(addsuffix .c,$(RTW89_SRCS)))
+        # 单列一组（不是 DRIVER_SRCS_CFLAGS）：这些是**未修改的上游源码**，
+        # 只压“上游代码风格”类警告，见 mk/build.mk 的规则注释。
+        #
+        # 压掉的四类都是 Linux 自己也不报的（内核用 -Wno-unused-parameter，
+        # sign-compare 在 6.2 上游同样一堆）。**不要**在这里加 -w，也不要
+        # 加 -Wno-implicit-function-declaration / -Wno-int-conversion：
+        # 那两类在这棵树里真的抓到过 32 位指针截断（见 rtw89_os.h 顶部）。
+        RTW89_VENDOR_CFLAGS := -Wno-unused-parameter -Wno-sign-compare \
+                               -Wno-unused-variable -Wno-missing-field-initializers
+        DRIVER_SRCS_VENDOR += $(addprefix driver/wifi/rtw89/,$(addsuffix .c,$(RTW89_SRCS)))
         CFLAGS             += -DDRIVER_WIFI_RTL8852BE=1
         # STA 不启用 A-MPDU：RX buffer 从 11460 降到 4096，
         # 否则 256×2 个 RX skb 会占掉 8 MB 恒等 DMA 区的大部分。

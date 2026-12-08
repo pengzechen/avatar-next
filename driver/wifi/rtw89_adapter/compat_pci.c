@@ -193,3 +193,16 @@ void devm_free_irq(struct device *dev, unsigned int irq, void *dev_id)
     (void)irq;
     (void)dev_id;
 }
+
+/*
+   dev_get_drvdata() 在 rtw89 里只被 PM 的 suspend/resume 调用（两者都是
+   __maybe_unused，当前不会被调用）。struct device 是 struct pci_dev 的
+   第一个成员，drvdata 存在 pci_dev 上，所以按 container_of 取回 ——
+   与 pci_set_drvdata()/pci_get_drvdata() 看到的是同一个字段。
+*/
+void *dev_get_drvdata(const struct device *dev)
+{
+    if (!dev)
+        return NULL;
+    return container_of(dev, struct pci_dev, dev)->drvdata;
+}

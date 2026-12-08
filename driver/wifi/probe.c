@@ -13,8 +13,7 @@
 */
 
 #include "rtw89_os.h"
-#include "core.h"
-#include "pci.h"
+#include "vendor.h"
 #include "driver/wifi_station.h"
 #include "security/wpa.h"
 #include "wifi_log.h"

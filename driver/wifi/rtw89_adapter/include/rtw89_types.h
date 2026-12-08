@@ -160,10 +160,17 @@ static inline int64_t atomic64_inc_return(atomic64_t *v)
 #define __ALIGN_KERNEL(x, a) ALIGN_UP(x, a)
 #define min_t(t, a, b)       ((t)(a) < (t)(b) ? (t)(a) : (t)(b))
 #define max_t(t, a, b)       ((t)(a) > (t)(b) ? (t)(a) : (t)(b))
+/*
+   用三个临时变量（而不是直接对 (t)(lo)/(t)(hi) 比较）：当 t 是无符号类型且
+   lo == 0 时，`__v < (t)0` 恒假，GCC 会报 -Wtype-limits。临时变量同时把
+   v/lo/hi 的求值次数固定为一次（原宏是“两次求值”）。
+*/
 #define clamp_t(t, v, lo, hi) \
     ({ \
         t __v = (t)(v); \
-        __v < (t)(lo) ? (t)(lo) : (__v > (t)(hi) ? (t)(hi) : __v); \
+        t __lo = (t)(lo); \
+        t __hi = (t)(hi); \
+        __v < __lo ? __lo : (__v > __hi ? __hi : __v); \
     })
 #define clamp_val(v, lo, hi) clamp_t(__typeof__(v), v, lo, hi)
 

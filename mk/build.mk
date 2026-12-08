@@ -109,6 +109,13 @@ $(foreach f,$(DRIVER_SRCS_ION),   $(eval $(call DRIVER_RULE,$(f),$$(CFLAGS) -Idr
 $(foreach f,$(DRIVER_SRCS_DMA),   $(eval $(call DRIVER_RULE,$(f),$$(CFLAGS) -Idriver/dma -Ikernel/mm)))
 $(foreach f,$(DRIVER_SRCS_BLK),   $(eval $(call DRIVER_RULE,$(f),$$(LWEXT4_CFLAGS) -Idriver)))
 
+# 上游 vendored 驱动（driver/wifi/rtw89/，Linux 6.2.15 原样收编）：
+# 只压掉“上游代码风格”类警告，语义/ABI 类（隐式声明、指针截断、
+# 不兼容指针类型）**必须保持可见** —— 与 mk/vendor.mk 里
+# LWEXT4_THIRD_PARTY_CFLAGS 注释记的教训同一条：一刀切 -w 曾把
+# fs_lock.c 的隐式声明藏成了 aarch64 指针截断崩溃。
+$(foreach f,$(DRIVER_SRCS_VENDOR),$(eval $(call DRIVER_RULE,$(f),$$(CFLAGS) $$(RTW89_VENDOR_CFLAGS))))
+
 $(BUILD_DIR)/exception_asm.o: $(BOOT_DIR)/aarch64/exception.S | $(BUILD_DIR)
 	@printf '  CC      %s\n' '$<'
 	$(Q)$(CC) $(CFLAGS) -c $< -o $@

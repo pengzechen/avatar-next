@@ -25,12 +25,16 @@ DRIVER_SRCS_TPU    :=
 DRIVER_SRCS_ION    :=
 DRIVER_SRCS_DMA    :=
 DRIVER_SRCS_BLK    :=
+# 上游 vendored 源码（driver/wifi/rtw89/）。单独一组：它们的警告基线由
+# RTW89_VENDOR_CFLAGS 压掉（见 driver/wifi/drivers.mk），
+# 语义/ABI 类警告（隐式声明、指针截断）仍然可见。
+DRIVER_SRCS_VENDOR :=
 
 include driver/drivers.mk
 
 DRIVER_SRCS := $(strip $(DRIVER_SRCS_CORE) $(DRIVER_SRCS_CFLAGS) $(DRIVER_SRCS_PLIC) \
                        $(DRIVER_SRCS_TPU) $(DRIVER_SRCS_ION) $(DRIVER_SRCS_DMA) \
-                       $(DRIVER_SRCS_BLK))
+                       $(DRIVER_SRCS_BLK) $(DRIVER_SRCS_VENDOR))
 
 # 源文件 → $(BUILD_DIR)/driver/<basename>.o。
 # GNU Make 的 '%' 会匹配 '/'，pattern rule 做不到展平，所以由 §11c 逐文件 eval。

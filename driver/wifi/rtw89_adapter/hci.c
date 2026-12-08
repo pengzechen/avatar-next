@@ -17,8 +17,7 @@
 */
 
 #include "rtw89_os.h"
-#include "core.h"
-#include "reg.h"
+#include "vendor.h"
 
 #include "mmio.h"
 #include "rtw89_adapter/adapter.h"

@@ -342,19 +342,28 @@ void kfree_skb(struct sk_buff *skb);
 #define dev_kfree_skb_any(s) kfree_skb(s)
 #define dev_kfree_skb(s)     kfree_skb(s)
 #define consume_skb(s)       kfree_skb(s)
-unsigned char *skb_put(struct sk_buff *skb, unsigned int len);
-static inline unsigned char *skb_put_zero(struct sk_buff *skb, unsigned int len)
+/*
+   与 Linux 6.2.15 一致，skb_put/push/pull 返回 void *。
+   上游有 `he = skb_push(skb, sizeof(*he));` 这种把结果直接赋给
+   struct X * 的写法，返回 unsigned char * 会触发
+   -Wincompatible-pointer-types（上游 skbuff.h 本身就是 void *）。
+*/
+void *skb_put(struct sk_buff *skb, unsigned int len);
+static inline void *skb_put_zero(struct sk_buff *skb, unsigned int len)
 {
-    unsigned char *p = skb_put(skb, len);
+    void *p = skb_put(skb, len);
 
     if (p)
         memset(p, 0, len);
     return p;
 }
-unsigned char *skb_push(struct sk_buff *skb, unsigned int len);
-unsigned char *skb_pull(struct sk_buff *skb, unsigned int len);
+void *skb_push(struct sk_buff *skb, unsigned int len);
+void *skb_pull(struct sk_buff *skb, unsigned int len);
 void skb_reserve(struct sk_buff *skb, int len);
 void skb_put_data(struct sk_buff *skb, const void *data, unsigned int len);
+unsigned int skb_headroom(const struct sk_buff *skb);
+unsigned int skb_tailroom(const struct sk_buff *skb);
+struct sk_buff *skb_copy(const struct sk_buff *skb, gfp_t gfp);
 void skb_queue_head_init(struct sk_buff_head *list);
 void skb_unlink(struct sk_buff *skb, struct sk_buff_head *list);
 /*
@@ -595,6 +604,11 @@ static inline void ether_addr_copy(u8 *dst, const u8 *src)
 {
     memcpy(dst, src, ETH_ALEN);
 }
+/* Linux 里是 linux/etherdevice.h 的 static inline；rtw89/util.h 用到。 */
+static inline void eth_zero_addr(u8 *addr)
+{
+    memset(addr, 0x00, ETH_ALEN);
+}
 static inline bool ether_addr_equal(const u8 *a, const u8 *b)
 {
     return memcmp(a, b, ETH_ALEN) == 0;
@@ -651,6 +665,10 @@ static inline u8 u8_encode_bits(u8 v, u8 mask)
 {
     return (u8)((v << __builtin_ctz((unsigned)mask)) & mask);
 }
+static inline u16 u16_encode_bits(u16 v, u16 mask)
+{
+    return (u16)((v << __builtin_ctz((unsigned)mask)) & mask);
+}
 static inline u64 u64_encode_bits(u64 v, u64 mask)
 {
     return (v << __builtin_ctzll(mask)) & mask;
@@ -702,6 +720,50 @@ s64 ktime_get_ns(void);
 u32 get_random_u32(void);
 void get_random_mask_addr(u8 *addr, const u8 *addr_mask, const u8 *mask);
 int init_dummy_netdev(struct net_device *dev);
+
+/* ── 运行期函数原型（续）─────────────────────────────────────────
+   下面这些曾经只靠隐式声明：调用点按 int 处理返回值，但绝大多数实现
+   返回指针/64 位/宽度敏感的值，正是上面的截断事故类别。分组说明：
+     · MMIO 访问器          实现在 hci.c（rtw89 PCIe BAR 窗口）
+     · 内核对象 shim        实现在 linux_compat.c / compat_pci.c
+     · 固件加载            实现在 linux_compat.c
+*/
+u8 readb(const volatile void *addr);
+u16 readw(const volatile void *addr);
+u32 readl(const volatile void *addr);
+void writeb(u8 val, volatile void *addr);
+void writew(u16 val, volatile void *addr);
+void writel(u32 val, volatile void *addr);
+
+void *dev_get_drvdata(const struct device *dev);
+void local_bh_disable(void);
+void local_bh_enable(void);
+int napi_complete_done(struct napi_struct *n, int work);
+void napi_synchronize(const struct napi_struct *n);
+void synchronize_irq(unsigned int irq);
+void complete_all(struct completion *x);
+unsigned long wait_for_completion_timeout(struct completion *x, unsigned long timeout);
+bool cancel_delayed_work(struct delayed_work *dwork);
+void dev_coredumpv(void *dev, void *skb, unsigned long len, unsigned int gfp);
+int seq_printf(struct seq_file *m, const char *fmt, ...);
+int seq_puts(struct seq_file *m, const char *s);
+
+/* request_firmware() 的完整版本没有实现：唯一的调用点在
+   IS_ENABLED(CONFIG_SECURITY_LOADPIN_ENFORCE) 为假的分支（=0）里，是
+   死代码。真启用 loadpin 时必须补实现，届时链接期会报缺符号。 */
+struct module; /* 只需要指针；THIS_MODULE 恒为 NULL（见 rtw89_noop.h） */
+int request_firmware(const struct firmware **fw, const char *name, struct device *dev);
+int request_partial_firmware_into_buf(const struct firmware **fw, const char *name, struct device *dev, void *buf,
+                                      size_t size, size_t offset);
+int request_firmware_nowait(struct module *module, bool uevent, const char *name, struct device *dev, gfp_t gfp,
+                            void *context, void (*cont)(const struct firmware *fw, void *context));
+void release_firmware(const struct firmware *fw);
+
+int pci_alloc_irq_vectors(struct pci_dev *pdev, unsigned int min_vecs, unsigned int max_vecs, unsigned int flags);
+void pci_free_irq_vectors(struct pci_dev *pdev);
+int devm_request_threaded_irq(struct device *dev, unsigned int irq, void *handler, void *thread_fn,
+                              unsigned long irqflags, const char *devname, void *dev_id);
+void devm_free_irq(struct device *dev, unsigned int irq, void *dev_id);
 
 #include "rtw89_noop.h"
 
