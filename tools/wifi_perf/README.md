@@ -138,3 +138,17 @@ N=16 is the sweet spot. A naive backpressure (return `-ENOSPC` when the
 flush fails) collapsed throughput to **1.00 MB/s**: partial batches and
 missing BA/TX-completion handling make the driver stop draining. Reverted.
 Proper flow control needs BA-aware TX completion, not just an error return.
+
+## Token bucket + TCP reality check
+
+A 6 MB/s TX token bucket (32 KB burst) lifted UDP host RX slightly to
+**4.97 MB/s**, but the board's `sendto` still reports ~104 MB/s: lwIP's
+`udp_sendto()` does not propagate `linkoutput` errors, so the app cannot see
+the drop. Real TCP is much slower:
+
+- 1.4 MB wget: 2.38 s -> **0.60 MB/s**
+- 8 MB wget: still ~7.6 MB after 24 s -> **~0.32 MB/s**
+
+TCP is losing to queue drops/retransmits; A-MPDU alone does not fix TCP flow
+control. Next: throttle before lwIP queues (socket/netif credit) or block the
+producer briefly, and make TX completion BA-aware.
