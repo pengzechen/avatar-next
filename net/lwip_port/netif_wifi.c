@@ -46,13 +46,16 @@ static void wifi_log_ip(void)
 static void wifi_status_cb(struct netif *netif)
 {
     (void)netif;
-    if (g_wifi_added && !g_ip_logged) {
+    if (g_wifi_added) {
         const ip4_addr_t *ip = netif_ip4_addr(&g_wifi_netif);
 
         if (!ip4_addr_isany_val(*ip)) {
             netif_set_default(&g_wifi_netif);
-            g_ip_logged = true;
-            wifi_log_ip();
+            if (!g_ip_logged) {
+                g_ip_logged = true;
+                KLOG_WARN_ONCE("[net] default netif -> wl0\n");
+                wifi_log_ip();
+            }
         }
     }
 }

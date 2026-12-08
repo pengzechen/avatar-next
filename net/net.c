@@ -261,6 +261,12 @@ void net_poll_once(void)
     /* WiFi RX + DHCP 进度（无 WiFi 构建是空桩） */
     net_core_lock();
     wifi_netif_poll();
+    {
+        struct netif *wlif = wifi_netif_get();
+        if (wlif && netif_is_up(wlif) &&
+            !ip4_addr_isany_val(*netif_ip4_addr(wlif)))
+            netif_set_default(wlif);
+    }
     net_core_unlock();
 
     net_core_lock();
