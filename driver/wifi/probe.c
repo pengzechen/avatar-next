@@ -146,9 +146,10 @@ void rtw89_adapter_status_dump(struct wifi_dump *d)
     extern bool g_ht_enabled;
     extern bool g_ba_established;
     extern uint16_t wifi_station_tx_rate(void);
-    wifi_dump_printf(d, "start: rc=%d wpa_selftest=%u irq=%u ht=%u ba=%u rate=0x%x\n", g_start_rc, g_wpa_selftest_ok,
+    extern s8 rtw89_last_rssi_dbm;
+    wifi_dump_printf(d, "start: rc=%d wpa_selftest=%u irq=%u ht=%u ba=%u rate=0x%x rssi=%d\n", g_start_rc, g_wpa_selftest_ok,
                      rtw89_pci_irq_count(), g_ht_enabled ? 1U : 0U, g_ba_established ? 1U : 0U,
-                     wifi_station_tx_rate());
+                     wifi_station_tx_rate(), rtw89_last_rssi_dbm);
     wifi_dump_printf(d, "eapol: rx=%u msg1=%u data_frames=%u auth_rx=%u assoc_rx=%u\n", st.eapol_rx, st.eapol_msg1,
                      st.rx_data_frames, st.auth_rx, st.assoc_rx);
     wifi_dump_printf(d, "wpa: state=%u msg2_tx=%u msg3_rx=%u msg4_tx=%u mic_ok=%u mic_bad=%u\n", st.wpa_state,
