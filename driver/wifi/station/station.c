@@ -89,8 +89,9 @@ static uint16_t mlme_pick_data_rate(void)
         g_tx_rssi = (s8)((g_tx_rssi * 3 + rssi) / 4);
 
     if (g_ht_enabled) {
-        rate = RTW89_HW_RATE_MCS7; /* 20MHz, 1 SS */
-        mbps = 65;
+        /* 4-way/EAPOL 阶段用 1SS MCS7，BA 建立后再上 2SS MCS15 */
+        rate = g_ba_established ? RTW89_HW_RATE_MCS15 : RTW89_HW_RATE_MCS7;
+        mbps = g_ba_established ? 130 : 65;
     } else if (g_tx_rssi >= -50) {
         rate = RTW89_HW_RATE_OFDM54; mbps = 54;
     } else if (g_tx_rssi >= -58) {
