@@ -16,6 +16,9 @@
 #include "net/mac80211.h"
 #include "driver/wifi_station.h"
 
+uint8_t g_rx_rate_idx, g_rx_encoding, g_rx_bw, g_rx_nss;
+s8 g_rx_signal;
+
 /* ── RX 交给自研 MLME（真实现）───────────────────────────────── */
 void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta, struct sk_buff *skb,
                        struct napi_struct *napi)
@@ -26,6 +29,13 @@ void ieee80211_rx_napi(struct ieee80211_hw *hw, struct ieee80211_sta *sta, struc
 
     if (!skb)
         return;
+
+    struct ieee80211_rx_status *st = IEEE80211_SKB_RXCB(skb);
+    g_rx_rate_idx = st->rate_idx;
+    g_rx_encoding = st->encoding;
+    g_rx_bw = st->bw;
+    g_rx_nss = st->nss;
+    g_rx_signal = st->signal;
 
     if (skb->data && skb->len >= 24)
         wifi_station_rx_mgmt(skb->data, skb->len);
