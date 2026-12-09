@@ -75,6 +75,7 @@ void rtw89_mlme_init(struct rtw89_dev *rtwdev)
 */
 static s8 g_tx_rssi = -70;
 static uint16_t g_tx_data_rate;
+uint8_t g_tx_bmc;
 
 static uint16_t mlme_pick_data_rate(void)
 {
@@ -98,12 +99,6 @@ static uint16_t mlme_pick_data_rate(void)
         rate = RTW89_HW_RATE_OFDM12; mbps = 12;
     } else {
         rate = RTW89_HW_RATE_OFDM6; mbps = 6;
-    }
-
-    /* 48/54 重传明显；36M 在不同环境下波动较大，先固定 36M 测试。 */
-    if (rate > RTW89_HW_RATE_OFDM36) {
-        rate = RTW89_HW_RATE_OFDM36;
-        mbps = 36;
     }
 
     if (rate != g_tx_data_rate) {
@@ -131,14 +126,14 @@ int mlme_tx_ex_sec(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type,
     req.tx_type = type;
     req.desc_info.pkt_size = (uint16_t)len;
     req.desc_info.seq = g_seq;
-    req.desc_info.is_bmc = false;
+    req.desc_info.is_bmc = g_tx_bmc ? true : false;
     req.desc_info.wd_page = true;
     req.desc_info.qsel = qsel;
     req.desc_info.mac_id = g_rtwvif ? g_rtwvif->mac_id : 0;
     req.desc_info.sec_en = sec;
     req.desc_info.hdr_llc_len = (uint8_t)((((buf[0] | (buf[1] << 8)) >> 4) & 0x8) ? 13 : 12);
     if (sec) {
-        req.desc_info.sec_keyid = g_wpa.ptk_keyidx;
+        req.desc_info.sec_keyid = g_tx_bmc ? g_wpa.gtk_keyidx : g_wpa.ptk_keyidx;
         req.desc_info.sec_type = RTW89_SEC_KEY_TYPE_CCMP128;
         req.desc_info.sec_cam_idx = g_wpa.ptk_sec_cam_idx;
     }
@@ -429,6 +424,7 @@ int wifi_station_start(void *hw)
 
     int rc = rtw89_mlme_connect();
     if (rc == 0) {
+        orig_fltr &= ~(B_AX_A_UC_CAM_MATCH | B_AX_A_BC_CAM_MATCH);
         rtwdev->hal.rx_fltr = orig_fltr;
         rtw89_write32(rtwdev, R_AX_RX_FLTR_OPT, orig_fltr);
         KLOG_INFO("[wifi] RX filter restored after join: 0x%08x\n", orig_fltr);

@@ -66,6 +66,15 @@ uint8_t *mlme_put_data_hdr(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const 
     return p;
 }
 
+uint8_t *mlme_put_data_hdr_qos(uint8_t *p, uint8_t fc1, const uint8_t *bssid, const uint8_t *da)
+{
+    uint8_t *h = mlme_put_data_hdr(p, fc1, bssid, da);
+    h[-24] = 0x88; /* Data + QoS */
+    *h++ = 0;
+    *h++ = 0; /* QoS control TID0 */
+    return h;
+}
+
 /* 8 字节 LLC/SNAP：AA AA 03 00 00 00 + ethertype。 */
 uint8_t *mlme_put_llc_snap(uint8_t *p, uint16_t ethertype)
 {

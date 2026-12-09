@@ -60,6 +60,16 @@ int mlme_send_assoc(const struct mlme_ap *ap)
     *p++ = 0x60;
     *p++ = 0x6c;
 
+    *p++ = 221; /* WMM Parameter IE */
+    *p++ = 24;
+    *p++ = 0x00; *p++ = 0x50; *p++ = 0xf2; *p++ = 0x01;
+    *p++ = 0x01; *p++ = 0x00; *p++ = 0x00;
+    *p++ = 0x03; *p++ = 0xa4; *p++ = 0x00; *p++ = 0x00;
+    *p++ = 0x27; *p++ = 0xa4; *p++ = 0x00; *p++ = 0x00;
+    *p++ = 0x42; *p++ = 0x43; *p++ = 0x5e; *p++ = 0x00;
+    *p++ = 0x62; *p++ = 0x32; *p++ = 0x2f; *p++ = 0x00;
+    *p++ = 0x00;
+
     if (ap->rsn_len) {
         *p++ = 48;
         *p++ = ap->rsn_len;

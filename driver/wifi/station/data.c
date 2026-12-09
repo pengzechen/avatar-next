@@ -25,7 +25,24 @@ int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
     if (plen > 1600)
         return -EINVAL;
 
-    h = mlme_put_data_hdr(f, 0x41 /* Data, ToDS, Protected */, g_mlme_target.bssid, da);
+    if (da[0] & 0x01) {
+        h = mlme_put_data_hdr_qos(f, 0x41, g_mlme_target.bssid, da);
+        h[0] = (uint8_t)(pn >> 40);
+        h[1] = (uint8_t)(pn >> 32);
+        h[2] = 0;
+        h[3] = (uint8_t)(0x20 | ((g_wpa.gtk_keyidx & 0x3) << 6));
+        h[4] = (uint8_t)(pn >> 24);
+        h[5] = (uint8_t)(pn >> 16);
+        h[6] = (uint8_t)(pn >> 8);
+        h[7] = (uint8_t)pn;
+        memcpy(h + 8, payload, plen);
+        g_tx_bmc = 1;
+        int r = mlme_tx_ex_sec(f, 34 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
+        g_tx_bmc = 0;
+        return r;
+    }
+
+    h = mlme_put_data_hdr_qos(f, 0x41 /* Data, ToDS, Protected */, g_mlme_target.bssid, da);
 
     /* CCMP header：PN5 PN4 0 (ExtIV|keyid) PN3 PN2 PN1 PN0 */
     h[0] = (uint8_t)(pn >> 40);
@@ -38,7 +55,7 @@ int mlme_tx_ccmp(const uint8_t *da, const uint8_t *payload, size_t plen)
     h[7] = (uint8_t)pn;
 
     memcpy(h + 8, payload, plen);
-    return mlme_tx_ex_sec(f, 32 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
+    return mlme_tx_ex_sec(f, 34 + plen, RTW89_CORE_TX_TYPE_DATA, RTW89_TX_QSEL_BE_0, true);
 }
 
 /* 把 AP→STA 的 802.11 Data 帧解成以太网帧交给 lwIP */
