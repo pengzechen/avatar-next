@@ -90,7 +90,7 @@ static uint16_t mlme_pick_data_rate(void)
         g_tx_rssi = (s8)((g_tx_rssi * 3 + rssi) / 4);
 
     if (g_ht_enabled) {
-        rate = RTW89_HW_RATE_OFDM54; /* HT 数据路径仍不可用 */
+        rate = (g_ch >= 36) ? RTW89_HW_RATE_OFDM36 : RTW89_HW_RATE_OFDM54;
         mbps = 54;
     } else if (g_tx_rssi >= -50) {
         rate = RTW89_HW_RATE_OFDM54; mbps = 54;
@@ -516,7 +516,7 @@ void wifi_data_path_poll(void)
 
 int wifi_station_start(void *hw)
 {
-    static const uint8_t chans[] = { 1, 6, 11, 36, 149 };
+    static const uint8_t chans[] = { 1, 6, 11, 36, 149, 157, 161, 165 };
     struct rtw89_dev *rtwdev = hw;
 
     if (!rtwdev || !rtwdev->chip || !rtwdev->chip->ops)

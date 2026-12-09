@@ -131,10 +131,17 @@ int wifi_netif_add(void)
 
     wifi_data_path_register_rx(wifi_netif_rx, NULL);
 
-    /* 测试用静态 IP：DHCP 在 yeteng 上拿不到地址 */
-    IP4_ADDR(&ip, 192, 168, 1, 210);
-    IP4_ADDR(&mask, 255, 255, 255, 0);
-    IP4_ADDR(&gw, 192, 168, 1, 1);
+    extern char rtw89_wpa_ssid[33];
+    /* 按 SSID 选静态网段（DHCP 拿不到地址） */
+    if (strcmp(rtw89_wpa_ssid, "pzcgt6") == 0) {
+        IP4_ADDR(&ip, 10, 126, 174, 210);
+        IP4_ADDR(&mask, 255, 255, 255, 0);
+        IP4_ADDR(&gw, 10, 126, 174, 187);
+    } else {
+        IP4_ADDR(&ip, 192, 168, 1, 210);
+        IP4_ADDR(&mask, 255, 255, 255, 0);
+        IP4_ADDR(&gw, 192, 168, 1, 1);
+    }
 
     if (!netif_add(&g_wifi_netif, &ip, &mask, &gw, NULL, wifi_netif_init, ethernet_input)) {
         KLOG_ERROR("[net] wl0 netif_add failed\n");
@@ -146,7 +153,7 @@ int wifi_netif_add(void)
     netif_set_link_up(&g_wifi_netif);
 
     (void)err;
-    KLOG_WARN("[net] wl0 static ip 192.168.1.210/24 gw 192.168.1.1\n");
+    KLOG_WARN("[net] wl0 static ip for %s\n", rtw89_wpa_ssid);
 
     return 0;
 }
