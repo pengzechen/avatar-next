@@ -139,8 +139,10 @@ int mlme_tx_ex_sec(const uint8_t *buf, size_t len, enum rtw89_core_tx_type type,
     }
     req.desc_info.ch_dma = rtw89_core_get_ch_dma(rtwdev, req.desc_info.qsel);
     req.desc_info.port = g_rtwvif ? g_rtwvif->port : 0;
-    req.desc_info.hw_ssn_sel = RTW89_MGMT_HW_SSN_SEL;
-    req.desc_info.hw_seq_mode = RTW89_MGMT_HW_SEQ_MODE;
+    if (type == RTW89_CORE_TX_TYPE_MGMT) {
+        req.desc_info.hw_ssn_sel = RTW89_MGMT_HW_SSN_SEL;
+        req.desc_info.hw_seq_mode = RTW89_MGMT_HW_SEQ_MODE;
+    }
     req.desc_info.en_wd_info = true;
     req.desc_info.use_rate = true;
     req.desc_info.dis_data_fb = true;
