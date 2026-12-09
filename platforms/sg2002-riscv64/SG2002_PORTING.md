@@ -48,17 +48,17 @@
 构建命令：
 
 ```bash
-LC_ALL=C make PLATFORM=sg2002-riscv64 VMM=0 \
-  CC="riscv64-linux-gnu-gcc -Wno-error=implicit-function-declaration \
-      -Wno-error=incompatible-pointer-types -Wno-error=int-conversion" \
-  AR=riscv64-linux-gnu-ar OBJCOPY=riscv64-linux-gnu-objcopy \
-  NM=riscv64-linux-gnu-nm -j$(nproc) kernel
+make PLATFORM=sg2002-riscv64 VMM=0 -j$(nproc) kernel
 ```
 
-- 仓库默认 `TOOL_PREFIX := riscv64-linux-musl-`，但内核是
-  `-nostdinc -ffreestanding -nostdlib`，不链接任何 C 库，glibc 交叉工具链可直接用
+用仓库默认的 `riscv64-linux-musl-` 工具链（[musl.cc](https://musl.cc/riscv64-linux-musl-cross.tgz)
+的 `riscv64-linux-musl-cross`，实测 **GCC 11.2.1 + binutils 2.37**），**不需要任何覆盖参数**。
+
 - `VMM=0`：C906 无 H 扩展
-- `LC_ALL=C` 和 `-Wno-error=...` 的原因见 Bug 2、Bug 3
+- shell 不是 C/POSIX locale 时，可能在 `check-lwext4-wrap` 中止（见 Bug 2），加 `LC_ALL=C` 前缀
+- 用发行版自带的 `riscv64-linux-gnu-gcc`（GCC 15.x）也能编，但要额外绕两个坑（见「工具链注意事项」）——那两个只是让更新的工具链也能过，**不是推荐做法**
+
+实测产物：`kernel_riscv64.bin` **596,058 字节**，`Entry point address: 0x80200000`。
 
 内存布局：
 
@@ -81,6 +81,54 @@ LC_ALL=C make PLATFORM=sg2002-riscv64 VMM=0 \
 | PLIC | `0x70000000` | |
 | CLINT | `0x74000000` | |
 | TPU | `0x0C100000` / `0x0C101000` | TDMA / TIU |
+
+---
+
+## 工具链注意事项
+
+仓库默认工具链是 `riscv64-linux-musl-`（[musl.cc](https://musl.cc/riscv64-linux-musl-cross.tgz) 的
+`riscv64-linux-musl-cross`，实测 **GCC 11.2.1 + binutils 2.37**）。
+**下面两个现象都只在换用其它工具链时出现，不是仓库的问题；用默认工具链即可避免。**
+
+### 1. 改用发行版 glibc 工具链（GCC 15.x）后编不过 lwext4
+
+**现象**：不用仓库默认的 musl 工具链，改用 `riscv64-linux-gnu-gcc`（本机 15.2.0），
+`fs/ext4/lwext4/` 里报：
+
+```text
+error: implicit declaration of function 'memset'
+error: passing argument 1 of ... from incompatible pointer type
+error: initialization of ... [-Werror=int-conversion]
+```
+
+**修复**：用仓库默认的 `riscv64-linux-musl-gcc`（GCC 11.2.1）就不会报。
+
+确实要用 glibc 工具链时，可以临时加：
+
+```sh
+CC="riscv64-linux-gnu-gcc -Wno-error=implicit-function-declaration \
+    -Wno-error=incompatible-pointer-types -Wno-error=int-conversion"
+```
+
+内核是 `-nostdinc -ffreestanding -nostdlib`，不链接任何 C 库，所以 glibc 工具链也能编出可用内核。
+
+### 2. 用较新的 binutils 时 `gen_kallsyms: 符号表已错位`
+
+**现象**：用发行版 glibc 工具链（binutils 2.46）时，内核编到最后一步校验失败：
+
+```text
+gen_kallsyms: 符号表已错位
+```
+
+**修复**：用仓库默认的 `riscv64-linux-musl-`（binutils 2.37）不出现这个问题。
+
+必须用较新 binutils 时，在 `mk/toolchain.mk` 的 riscv64 分支加一行：
+
+```make
+LDFLAGS += -Wl,--no-relax
+```
+
+加上后 `--verify` 通过，代价是关闭链接松弛、代码略大。
 
 ---
 
@@ -242,42 +290,7 @@ comm: file 2 is not in sorted order
 
 **修复**：`LC_ALL=C make ...`。
 
-### Bug 3：GCC 15.2 编不过 lwext4
-
-**现象**：用 `riscv64-linux-gnu-gcc 15.2.0` 编译时，`fs/ext4/lwext4/` 里报：
-
-```text
-error: implicit declaration of function 'memset'
-error: passing argument 1 of ... from incompatible pointer type
-error: initialization of ... [-Werror=int-conversion]
-```
-
-**修复**（临时，命令行覆盖）：
-
-```sh
-CC="riscv64-linux-gnu-gcc -Wno-error=implicit-function-declaration \
-    -Wno-error=incompatible-pointer-types -Wno-error=int-conversion"
-```
-
-三个 `-Wno-error=` 分别对应上面三类诊断。
-
-### Bug 4：`gen_kallsyms: 符号表已错位`
-
-**现象**：内核编到最后一步校验失败：
-
-```text
-gen_kallsyms: 符号表已错位
-```
-
-**修复**：
-
-```make
-LDFLAGS += -Wl,--no-relax
-```
-
-加上后链接通过，`--verify` 不再报错。关闭链接松弛会让代码略大。
-
-### Bug 5：`boot.sd` 必须是 FIT，`load`/`entry` 必须等于链接地址
+### Bug 3：`boot.sd` 必须是 FIT，`load`/`entry` 必须等于链接地址
 
 **现象**：`boot.sd` 格式不对时 U-Boot 报 `Verifying Hash Integrity ... FAIL`。
 
@@ -290,7 +303,7 @@ FIT 里真正起作用的是两个字段：`load`（数据放到哪）和 `entry
 入口参数也要一并确认：`go` 走 RISC-V C ABI（`a0` 是 `argc`、`a1` 是 `argv`），
 只有 `bootm`/`booti` 才按 Linux 启动协议传 `a0 = hartid`、`a1 = DTB`。
 
-### Bug 6：DTB 只能从官方 `boot.sd` 取
+### Bug 4：DTB 只能从官方 `boot.sd` 取
 
 **现象**：缺 DTB 或使用自己生成的 DTB 时，U-Boot 校验或启动失败。
 
@@ -308,7 +321,7 @@ FIT 里真正起作用的是两个字段：`load`（数据放到哪）和 `entry
 dumpimage -T flat_dt -p 2 -o board.dtb boot.sd.orig
 ```
 
-### Bug 7：卡上必须有 MBR，且第一个 ext4 分区是 rootfs
+### Bug 5：卡上必须有 MBR，且第一个 ext4 分区是 rootfs
 
 **现象**：GPT 卡、或 ext4 不是第一个分区时：
 
@@ -322,7 +335,7 @@ FAT 分区挂到 `/boot`。
 
 **修复**：按 [SG2002_QUICKSTART.md](SG2002_QUICKSTART.md) 第 2 节造 MBR 卡。
 
-### Bug 8：串口"只出不进"
+### Bug 6：串口"只出不进"
 
 **现象**：能看到全部日志、能看到 `/ #`，但敲字没有任何反应。
 
@@ -339,7 +352,7 @@ FAT 分区挂到 `/boot`。
 定位手段：在能跑官方系统的卡上 `cat /proc/tty/driver/serial`，敲字看 `rx:` 计数
 涨不涨 —— 涨了说明硬件没问题，问题在终端或内核输入路径。
 
-### Bug 9：以太网的 `link mode = 100M FD` 是假象
+### Bug 7：以太网的 `link mode = 100M FD` 是假象
 
 **现象**：
 
