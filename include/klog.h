@@ -161,7 +161,8 @@ static inline int klog_sample_hit(uint32_t n)
 /*
    klog_write - 往物理 UART 输出的唯一入口
 
-   整段持 g_klog_lock 写完 len 个字节, 保证一次调用不与别的输出交错。
+   一次调用写出的整段内容不会与别的输出交错：klogd 起来之后先入环形缓冲
+   （不碰 UART），环形缓冲满或 klogd 还没起来时退回整段持 g_klog_lock 直写。
 
    为什么要有这个统一入口：从前每条路径各自直写(klog 自己有锁,
    sys_write / tty_write / VMM 各自 uart_putc 或 klog_putchar 无锁直写),
@@ -174,10 +175,36 @@ static inline int klog_sample_hit(uint32_t n)
    「数据本来就是逐字符来的」场合用(比如模拟 16550 的 TX), 那时它至少
    保证单字符不被撕裂。
 
+   内部实现：klogd 起来之后先尝试入环形缓冲(不碰 UART, 快)；环形缓冲满
+   (或 klogd 还没起来)才持 g_klog_lock 直写。两条路都落到"整段不交错",
+   区别只是谁去写。详见 kernel/debug/klog_async.c 顶部的记录成帧说明。
+
+   超过 KLOG_ASYNC_REC_MAX 的消息会被切成多条记录, 切点处可能被别的记录
+   插入 —— 当前所有调用点都 <= 1024 字节, 不会触发。
+
    panic 路径(g_klog_panic)不取锁 —— 崩溃可能正发生在别的 CPU 持锁时,
    取锁会死等。乱码远比死机可接受。
 */
 extern void klog_write(const char *buf, size_t len);
+
+/*
+   单条异步记录的负载上限(环里每条记录还额外带 2 字节长度头)
+
+   当前最大调用点是 file_io.c 里 1024 字节的 console 缓冲; kvprintf 自己
+   截到 511。留到 1024 是为了让这条路径不做二次切分。
+*/
+#define KLOG_ASYNC_REC_MAX 1024u
+
+/*
+   klog_write_direct - 绕过环形缓冲, 整段持 g_klog_lock 直写 UART
+
+   只给 klogd 用：klogd 从环里取出的记录如果再走 klog_write() 就又入环了,
+   自己喂自己永远打不出来。它同时也被 klog_write() 的满环回退路径复用。
+
+   这里"直写"指的是跳过环形缓冲, 不是跳过锁 —— 所有 UART 写者都必须持有
+   g_klog_lock, 否则就是 2026-12 修掉的那个多核插花 bug。
+*/
+extern void klog_write_direct(const char *buf, size_t len);
 
 /*
    klog_putchar - 单字符输出, 不加锁
@@ -192,16 +219,24 @@ extern void klog_flush(void);
    klog_async_start - 启动 klogd 内核线程，之后 klog_write 默认入环形缓冲
 
    必须在任务子系统可用后调用（task_init 末尾）。启动前的日志仍同步写
-   UART；启动后由 klogd 在 IRQs 打开的状态下输出，避免整条日志持
-   IRQ-off 把实时延迟拖到毫秒级。
+   UART；启动后生产者只做短 memcpy + 唤醒（IRQ-off 几微秒），毫秒级的
+   串口传输挪到 klogd 里做。
+
+   注意：klogd 写一条记录时仍然持 g_klog_lock（关中断）——异步化省掉的是
+   **生产者**的关中断，不是最后那次 UART 传输本身；多个写者要互斥，这一
+   段就绕不过去。
 */
 extern void klog_async_start(void);
 
 /*
    klog_async_enqueue - 尝试把日志放入异步环形缓冲
 
-   返回 true 表示已入队；false 表示异步未启动/缓冲满/处于 panic 路径，
+   返回 true 表示已入队；false 表示异步未启动/缓冲满/记录超长/处于 panic 路径，
    调用方应退回同步输出。可在中断上下文调用（只做短 memcpy + 唤醒）。
+
+   入队的是一条"记录"（2 字节长度头 + 负载），len 不得超过
+   KLOG_ASYNC_REC_MAX。klogd 按记录整条取、整条写, 所以一条日志不会被
+   别的日志从中间劈开。
 */
 extern bool klog_async_enqueue(const char *buf, size_t len);
 

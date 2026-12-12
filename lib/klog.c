@@ -54,41 +54,76 @@ void klog_putchar(char c)
 }
 
 /*
-   klog_write - 往物理 UART 输出的唯一入口(见 include/klog.h)
+   klog_write_direct - 绕过环形缓冲, 整段持 g_klog_lock 写物理 UART
 
-   整段持 g_klog_lock。所有写者(内核日志 / sys_write / tty_write / VMM 的
-   guest 控制台)都要经过它, 否则锁不住 —— 只锁自己那条路等于没锁。
+   两条路径用同一个函数, 是为了保证"同一时刻只有一个写者":
+     - klog_write() 的满环回退路径;
+     - klogd 把环里的记录搬出来之后。
+   从前 klogd 直接调 uart_putchar()、而满环回退路径持锁直写, 两个写者
+   一并发就把转义序列按字符插花了(见 kernel/debug/klog_async.c 顶部)。
+
+   崩溃路径(g_klog_panic)刻意不取锁：panic 可能正发生在别的 CPU 持锁的
+   时候, 取锁会死等。这里的输出可能与别的核交错 —— 乱码远比死机可接受。
 */
-void klog_write(const char *buf, size_t len)
+void klog_write_direct(const char *buf, size_t len)
 {
     size_t i;
 
     if (!buf || len == 0)
         return;
 
-    /*
-       崩溃路径不取锁：panic 可能正发生在别的 CPU 持锁的时候, 取锁会死等。
-       这里的输出可能与别的核交错 —— 那是刻意接受的代价。
-    */
     if (g_klog_panic) {
         for (i = 0; i < len; i++)
             uart_putchar(buf[i]);
         return;
     }
 
-    /*
-       异步路径：只把消息 memcpy 进环形缓冲（几微秒，持 IRQ-off），
-       UART 输出交给 klogd，在中断打开的状态下慢慢写。缓冲满/异步未启动
-       时退回下面的同步路径。
-    */
-    if (klog_async_enqueue(buf, len))
-        return;
-
     uint64_t flags;
     spin_lock_irqsave(&g_klog_lock, &flags);
     for (i = 0; i < len; i++)
         uart_putchar(buf[i]);
     spin_unlock_irqrestore(&g_klog_lock, flags);
+}
+
+/*
+   klog_write - 往物理 UART 输出的唯一入口(见 include/klog.h)
+
+   所有写者(内核日志 / sys_write / tty_write / VMM 的 guest 控制台)都要
+   经过它, 否则锁不住 —— 只锁自己那条路等于没锁。
+
+   快路径是入环形缓冲(几微秒 + IRQ-off), UART 输出交给 klogd；缓冲满
+   或 klogd 还没起来时退回 klog_write_direct(), 同样整段持锁。
+*/
+void klog_write(const char *buf, size_t len)
+{
+    if (!buf || len == 0)
+        return;
+
+    /*
+       panic 期间环形缓冲已经被 klog_async_panic_flush() 关掉, 直接走
+       不取锁的直写；下面的 enqueue 也会立刻返回 false。
+    */
+    if (g_klog_panic) {
+        klog_write_direct(buf, len);
+        return;
+    }
+
+    /*
+       按记录上限切分：klog_async_enqueue 只接受 <= KLOG_ASYNC_REC_MAX 的
+       一条记录。当前调用点最大 1024 字节, 正常不会真的切。
+    */
+    while (len > 0) {
+        size_t n = (len > KLOG_ASYNC_REC_MAX) ? (size_t)KLOG_ASYNC_REC_MAX : len;
+
+        if (!klog_async_enqueue(buf, n))
+            break;
+        buf += n;
+        len -= n;
+    }
+
+    /* 环满 / 异步未启动 / 记录超长：退回同步直写 */
+    if (len > 0)
+        klog_write_direct(buf, len);
 }
 
 /*

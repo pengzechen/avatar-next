@@ -319,12 +319,42 @@ syscall 名字表。
 
 `[级别][C<cpuid>] 文件:行号: 消息`，模块日志多一个 `[MOD]` 标记。级别带 ANSI 颜色。
 
+## 异步输出（klogd）
+
+`task_init()` 末尾会启动 `klogd` 内核线程（FIFO 1，最高普通优先级）。之后：
+
+```
+klog_write() ──入环(带 2 字节长度头)──> klogd ──klog_write_direct()──> UART
+      └── 环满 / klogd 未起 ──────────> klog_write_direct() ──> UART
+```
+
+**所有真正写 UART 的路径都持 `g_klog_lock`，而且粒度是"一整条记录"。**
+这是 2026-12 修多核插花的结论：此前 `klogd` 直接调 `uart_putchar()`，环满
+时生产者又持锁直写，两个写者一并发就把转义序列按字符插花。复现特征很硬：
+`klogd` 创建后第 **65536+721 字节**处开始出现错行 —— 正好是 64 KiB 环被
+填满、回退路径第一次启动的那一刻（`LOG=debug` 下 strace 每系统调用两行，
+几秒钟就能填满）。
+
+几点约束：
+
+- 环里存的是**记录**（`uint16` 小端长度 + 负载），不是裸字节流；`klogd`
+  每次只认领一整条记录再整条写，所以一条日志不会被别的日志从中间劈开。
+  超过 `KLOG_ASYNC_REC_MAX`（1024 字节）的消息会切成多条记录。
+- `klogd` 写一条记录时**仍然是关中断的**（和生产者直写时一样长）。异步化
+  省掉的是生产者的关中断，不是最后那次 UART 传输本身。
+- 环满时退回直写，**不丢日志**；代价是这条日志可能"插队"到环里更早的
+  记录之前（顺序问题，不是插花）。klogd 把环排空后会打一行
+  `[klog] ring buffer was full: ... may appear out of order`（`_ONCE`），
+  看到这行就知道这段日志有过插队。
+- `panic` 路径（`g_klog_panic`）刻意不取锁，输出可能交错 —— 乱码远比
+  死机可接受。`klog_panic_begin()` 会先按记录解析、把环里已入队的日志刷出。
+
 ## 注意事项
 
 1. **单行上限 511 字节**：`kvprintf` 用 512 字节栈缓冲，超长行会被**截断**（`my_vsnprintf` 按 C99 语义返回"本该写多长"，`kvprintf` 会 clamp 到缓冲长度）。
 2. **换行**：所有宏都不自动补 `"\n"`，忘记写就会和下一行连在一起。
 3. **性能**：`DEBUG`/`TRACE` 调用点在 info 构建下仍在（一次全局读 + 比较 + 分支），只是不执行；要彻底去掉用 `LOG=none`。
-4. **线程/中断安全**：klog 自己用 IRQ-safe 自旋锁按**整条消息**加锁（格式化在锁外做），所以 ISR 里打日志是安全的。
+4. **线程/中断安全**：所有 UART 写者都持 `g_klog_lock`（IRQ-safe 自旋锁），格式化在锁外做。`klogd` 起来后生产者只入环形缓冲（同样是短临界区），所以 ISR 里打日志是安全的；`klogd` 与满环回退路径互斥，见上面「异步输出」。
 5. **断言不受日志级别影响**：`assert()` 失败时用 `kprintf` 直接输出（不是 `KLOG_ERROR`），因此 `LOG=none` 构建下**也会**打印 —— 以前它会被静默掉，只剩一个没有任何输出的 panic。
 6. **不要在被 klog 依赖的路径里打日志**：klog 持锁逐字符调用 UART 的 `putc`，所以 **TX 必须保持同步、无锁，不能依赖 TX 中断**。PL011 和 x86 COM1 现在都是这样：`putc` 直接轮询 FIFO，超时只计数不打印；RX ISR 只把字节搬进软件环，同样不打日志。DW 的"TX 缓冲满"分支仍会 `logger_warn` → klog 重入同一把锁，**启用 DW 的中断发送前必须先解决**。
 7. **`LOG_MODULES=` 消费得太晚，挡不住最早的几行**：`klog_init()` 由 `kernel/main.c` 调用，而 x86_64 / riscv64 在它**之前**就有架构初始化行打出（x86 的 `Initializing IDT + LAPIC...`、riscv 的 `Initializing exception handler...`）。`log_set_modules_by_name()` 是**整体赋值**（白名单而非合并），所以那几行是在默认全 1 掩码下输出的，不受 `LOG_MODULES=` 约束。目前已知并接受；UART 本身已在 `kernel_main` 开头的 `platform_early_init()` 就绪（所以这些行能正常输出），要真正按 `LOG_MODULES=` 过滤它们，得把 `log_set_modules_by_name()` 也提前到架构初始化之前。
