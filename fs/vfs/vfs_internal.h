@@ -66,6 +66,8 @@ typedef struct {
     int (*unlink)(const vfs_mount_t *mnt, const char *path, bool is_dir);
     int (*mkdir)(const vfs_mount_t *mnt, const char *path, int mode);
     int (*rename)(const vfs_mount_t *mnt, const char *oldpath, const char *newpath);
+    int (*chmod)(const vfs_mount_t *mnt, const char *path, int mode);
+    int (*chown)(const vfs_mount_t *mnt, const char *path, int uid, int gid);
 } vfs_mount_ops_t;
 
 struct vfs_mount {

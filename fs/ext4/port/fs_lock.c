@@ -215,6 +215,7 @@ FS_WRAP(int, ext4_fwrite,
 FS_WRAP(int, ext4_inode_exist, (const char *path, int type), (path, type))
 FS_WRAP(int, ext4_mode_get, (const char *path, uint32_t *mode), (path, mode))
 FS_WRAP(int, ext4_mode_set, (const char *path, uint32_t mode), (path, mode))
+FS_WRAP(int, ext4_owner_set, (const char *path, uint32_t uid, uint32_t gid), (path, uid, gid))
 FS_WRAP(int, ext4_mount,
         (const char *dev_name, const char *mount_point, bool read_only),
         (dev_name, mount_point, read_only))

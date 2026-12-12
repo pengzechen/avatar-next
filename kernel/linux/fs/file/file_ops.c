@@ -97,6 +97,134 @@ void mknod_handler(uint64_t regs[6], task_t *current, bool at)
     regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
 }
 
+/*
+   chmod/chown 家族
+
+   数据面：ext4 用 lwext4 的 ext4_mode_set / ext4_owner_set 真正写回 inode
+   （见 fs/vfs/vfs.c 的 vfs_chmod/vfs_chown）；FAT/pseudofs 没有权限位，
+   VFS 返回 ENOSYS。
+
+   唯一的特殊路径是 devpts 虚拟节点（/dev/pts/N、/dev/ptmx）：它们的
+   mode/owner 不落盘。dropbear 的 sshpty.c 在**每个交互会话**开始时都要
+   chown/chmod 这个 tty，失败就 dropbear_exit —— 这里直接返回 0
+   （Linux 上 devpts 也允许改，只改内存 inode）。
+
+   参数布局：
+     chmod(path, mode)                      x86 only
+     fchmod(fd, mode)                       x86 only / aarch64,riscv 52
+     fchmodat(dirfd, path, mode, flags)     x86 268 / aarch64,riscv 53
+     chown(path, uid, gid)                  x86 only
+     fchown(fd, uid, gid)                   x86 only / aarch64,riscv 55
+     fchownat(dirfd, path, uid, gid, flags) x86 260 / aarch64,riscv 54
+*/
+static bool is_devpts_path(const char *path)
+{
+    if (!path)
+        return false;
+    if (strcmp(path, "/dev/ptmx") == 0)
+        return true;
+    return strncmp(path, "/dev/pts/", 9) == 0;
+}
+
+/* 解析 chmod/chown 的目标路径：fd 形式直接用 vfs_file_t.path。 */
+static int metadata_path(uint64_t regs[6], task_t *current, bool at, bool fd_form, char *abspath, size_t size,
+                         const char **out)
+{
+    if (fd_form) {
+        int fd = (int)regs[0];
+        fd_obj_t *obj = task_get_fd(current, fd);
+        vfs_file_t *file = obj ? fd_obj_file(obj) : NULL;
+        if (!file)
+            return -EBADF;
+        *out = file->path;
+        return 0;
+    }
+
+    int dirfd = at ? (int)regs[0] : AT_FDCWD;
+    const char *upath = (const char *)(at ? regs[1] : regs[0]);
+    int rc = resolve_path_at(current, dirfd, upath, abspath, size);
+    if (rc < 0)
+        return rc;
+    *out = abspath;
+    return 0;
+}
+
+static void chmod_common(uint64_t regs[6], task_t *current, bool at, bool fd_form)
+{
+    char abspath[512];
+    const char *path;
+    int rc = metadata_path(regs, current, at, fd_form, abspath, sizeof(abspath), &path);
+    if (rc < 0) {
+        regs[0] = (uint64_t)(int64_t)rc;
+        return;
+    }
+
+    if (is_devpts_path(path)) {
+        regs[0] = 0;
+        return;
+    }
+
+    int mode = (int)(fd_form ? regs[1] : (at ? regs[2] : regs[1]));
+    rc = vfs_chmod(path, mode);
+    regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
+}
+
+static void chown_common(uint64_t regs[6], task_t *current, bool at, bool fd_form)
+{
+    char abspath[512];
+    const char *path;
+    int rc = metadata_path(regs, current, at, fd_form, abspath, sizeof(abspath), &path);
+    if (rc < 0) {
+        regs[0] = (uint64_t)(int64_t)rc;
+        return;
+    }
+
+    int uid = (int)(fd_form ? regs[1] : (at ? regs[2] : regs[1]));
+    int gid = (int)(fd_form ? regs[2] : (at ? regs[3] : regs[2]));
+
+    if (is_devpts_path(path)) {
+        regs[0] = 0;
+        return;
+    }
+
+    /* chown 的 -1 语义是"保持不变"；ext4_owner_set 会把 -1 原样写进 inode，
+       所以先在 stat 里解析成当前值。 */
+    if (uid == -1 || gid == -1) {
+        struct kernel_stat st;
+        if (vfs_stat_path(path, &st) < 0) {
+            regs[0] = (uint64_t)(int64_t)-ENOENT;
+            return;
+        }
+        if (uid == -1)
+            uid = st.st_uid;
+        if (gid == -1)
+            gid = st.st_gid;
+    }
+
+    rc = vfs_chown(path, uid, gid);
+    regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
+}
+
+void chmod_handler(uint64_t regs[6], task_t *current, bool at)
+{
+    chmod_common(regs, current, at, false);
+}
+
+void chown_handler(uint64_t regs[6], task_t *current, bool at)
+{
+    chown_common(regs, current, at, false);
+}
+
+void fchmod_handler(uint64_t regs[6], task_t *current)
+{
+    chmod_common(regs, current, false, true);
+}
+
+void fchown_handler(uint64_t regs[6], task_t *current)
+{
+    chown_common(regs, current, false, true);
+}
+
 void openat_handler(uint64_t regs[6], task_t *current)
 {
     int dirfd = (int)regs[0];

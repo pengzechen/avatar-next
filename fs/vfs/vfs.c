@@ -77,6 +77,8 @@ static int ext4_mount_readlink(const vfs_mount_t *mnt, const char *path, char *b
 static int ext4_mount_unlink(const vfs_mount_t *mnt, const char *path, bool is_dir);
 static int ext4_mount_mkdir(const vfs_mount_t *mnt, const char *path, int mode);
 static int ext4_mount_rename(const vfs_mount_t *mnt, const char *oldpath, const char *newpath);
+static int ext4_mount_chmod(const vfs_mount_t *mnt, const char *path, int mode);
+static int ext4_mount_chown(const vfs_mount_t *mnt, const char *path, int uid, int gid);
 
 static const vfs_mount_ops_t pseudo_mount_ops = {
     .open = pseudo_mount_open,
@@ -91,6 +93,8 @@ static const vfs_mount_ops_t ext4_mount_ops = {
     .unlink = ext4_mount_unlink,
     .mkdir = ext4_mount_mkdir,
     .rename = ext4_mount_rename,
+    .chmod = ext4_mount_chmod,
+    .chown = ext4_mount_chown,
 };
 
 /*
@@ -883,8 +887,8 @@ static int ext4_mount_open(const vfs_mount_t *mnt, const char *path, int flags, 
         }
     }
     if (!strncmp(path, "/data", 5))
-        KLOG_WARN_SAMPLE("[vfs] data open fail '%s' mnt='%s' diropen=%d flags=0x%x\n", open_path,
-                         mnt ? mnt->path : "-", drc, ext4_flags);
+        KLOG_WARN_SAMPLE("[vfs] data open fail '%s' mnt='%s' diropen=%d flags=0x%x\n", open_path, mnt ? mnt->path : "-",
+                         drc, ext4_flags);
     return -VFS_ENOENT;
 }
 
@@ -1338,6 +1342,31 @@ static int ext4_mount_unlink(const vfs_mount_t *mnt, const char *path, bool is_d
     return rc == EOK ? 0 : -rc;
 }
 
+/*
+   chmod/chown：lwext4 自带 ext4_mode_set / ext4_owner_set（会经事务写回
+   inode），这里只做挂载点分发。
+
+   注意 owner_set 会把 -1 当成 0xFFFFFFFF 写进 inode —— "uid/gid 传 -1 表示
+   不变"的语义在 syscall 层就先解析掉了（见 file_ops.c 的 chown_handler）。
+*/
+static int ext4_mount_chmod(const vfs_mount_t *mnt, const char *path, int mode)
+{
+    (void)mnt;
+    if (!path)
+        return -VFS_EINVAL;
+    int rc = ext4_mode_set(path, (uint32_t)(mode & 07777));
+    return rc == EOK ? 0 : -rc;
+}
+
+static int ext4_mount_chown(const vfs_mount_t *mnt, const char *path, int uid, int gid)
+{
+    (void)mnt;
+    if (!path)
+        return -VFS_EINVAL;
+    int rc = ext4_owner_set(path, (uint32_t)uid, (uint32_t)gid);
+    return rc == EOK ? 0 : -rc;
+}
+
 static int ext4_mount_mkdir(const vfs_mount_t *mnt, const char *path, int mode)
 {
     (void)mnt;
@@ -1425,6 +1454,32 @@ int vfs_mkdir(const char *path, int mode)
     if (!mnt->ops->mkdir)
         return -VFS_EROFS;
     return mnt->ops->mkdir(mnt, path, mode);
+}
+
+int vfs_chmod(const char *path, int mode)
+{
+    if (!path)
+        return -VFS_EINVAL;
+
+    const vfs_mount_t *mnt = vfs_find_mount(path);
+    if (!mnt || !mnt->ops)
+        return -VFS_ENOENT;
+    if (!mnt->ops->chmod)
+        return -VFS_ENOSYS; /* FAT / pseudofs 没有权限位 */
+    return mnt->ops->chmod(mnt, path, mode);
+}
+
+int vfs_chown(const char *path, int uid, int gid)
+{
+    if (!path)
+        return -VFS_EINVAL;
+
+    const vfs_mount_t *mnt = vfs_find_mount(path);
+    if (!mnt || !mnt->ops)
+        return -VFS_ENOENT;
+    if (!mnt->ops->chown)
+        return -VFS_ENOSYS; /* FAT / pseudofs 没有属主 */
+    return mnt->ops->chown(mnt, path, uid, gid);
 }
 
 int vfs_unlink(const char *path, bool is_dir)

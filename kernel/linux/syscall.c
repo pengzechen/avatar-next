@@ -258,7 +258,7 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         *nr = LINUX_SYS_SCHED_YIELD;
         break; /* sched_yield */
     case 26:
-        *nr = 0x7FFFFFFEULL;
+        *nr = SYSCALL_STUB_OK;
         break; /* msync → stub 0 */
     case 32:   /* dup(oldfd): x86_64 → 内部 dup 实现（与 aarch64/riscv 的 23 同） */
         *nr = LINUX_SYS_DUP;
@@ -467,18 +467,22 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         regs[0] = (uint64_t)(int64_t)AT_FDCWD;
         *nr = LINUX_SYS_UNLINKAT;
         break;
+    case 88: /* symlink(target,linkpath)：不存符号链接，明确 ENOSYS
+                 （以前裸 88 会掉进主 switch 的 utimensat 分支假成功） */
+        *nr = SYSCALL_STUB_ENOSYS;
+        break;
     case 90:
-        *nr = 0x7FFFFFFEULL;
-        break; /* chmod → stub 0 */
+        *nr = LINUX_SYS_CHMOD;
+        break; /* chmod：交给 chmod_handler（普通文件 ENOSYS；pty 返回 0） */
     case 91:
-        *nr = 0x7FFFFFFEULL;
-        break; /* fchmod → stub 0 */
+        *nr = LINUX_SYS_FCHMOD;
+        break; /* fchmod：同上 */
     case 92:
-        *nr = 0x7FFFFFFEULL;
-        break; /* chown → stub 0 */
+        *nr = LINUX_SYS_CHOWN;
+        break; /* chown：交给 chown_handler（普通文件 ENOSYS；pty 返回 0） */
     case 93:
-        *nr = 0x7FFFFFFEULL;
-        break; /* fchown → stub 0 */
+        *nr = LINUX_SYS_FCHOWN;
+        break; /* fchown：同上 */
     case 89:   /* readlink(path,buf,bufsiz) → readlinkat(AT_FDCWD,path,buf,bufsiz) */
         regs[3] = regs[2];
         regs[2] = regs[1];
@@ -569,7 +573,7 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         *nr = LINUX_SYS_RT_SIGPENDING;
         break; /* rt_sigpending */
     case 131:
-        *nr = 0x7FFFFFFEULL;
+        *nr = SYSCALL_STUB_OK;
         break; /* sigaltstack → stub 0 */
     case 157:
         *nr = LINUX_SYS_PRCTL;
@@ -654,8 +658,8 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         *nr = LINUX_SYS_NEWFSTATAT;
         break; /* newfstatat */
     case 260:
-        *nr = 0x7FFFFFFEULL;
-        break; /* fchownat → stub 0 */
+        *nr = 54; /* riscv64/aarch64 __NR_fchownat，交给 chown_handler */
+        break;
     case 263:
         *nr = LINUX_SYS_UNLINKAT;
         break; /* unlinkat */
@@ -666,8 +670,8 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         *nr = LINUX_SYS_READLINKAT;
         break; /* readlinkat */
     case 268:
-        *nr = 0x7FFFFFFEULL;
-        break; /* fchmodat → stub 0 */
+        *nr = 53; /* riscv64/aarch64 __NR_fchmodat，交给 chmod_handler */
+        break;
     case 269:
         *nr = LINUX_SYS_FACCESSAT;
         break; /* faccessat */
@@ -696,10 +700,11 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         *nr = LINUX_SYS_EPOLL_CREATE1;
         break; /* epoll_create1 */
     case 280:
-        /* utimensat(dirfd,path,times,flags)：内部 88 是现有的 0 值桩。
-           busybox mv 的跨文件系统回退会调它；不映射会在日志里刷
-           "Unknown syscall: 280"。 */
-        *nr = 88;
+        /* utimensat(dirfd,path,times,flags)：内核不存时间戳。
+           以前映射到 88(0 值桩) → touch 新文件"成功"但文件根本没创建
+           （busybox touch 只在 utimensat 返回 ENOENT 时才 open+create）。
+           明确 ENOSYS，让 touch/rsync 这类工具如实报错。 */
+        *nr = SYSCALL_STUB_ENOSYS;
         break;
     case 281:
         *nr = LINUX_SYS_EPOLL_PWAIT;
@@ -721,8 +726,40 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
     case 169:
         *nr = LINUX_SYS_REBOOT;
         break; /* reboot */
-    /* 其他：保持原号(会落到 default: 返回 ENOSYS) */
+    /*
+       下面几条是主 switch 里**按 x86_64 原始号**实现的（见 case 137/138/162/
+       265/324）。以前它们靠 default 的"保持原号"落进去；现在 default 改成
+       UNKNOWN 了，必须在这里显式放行，否则 statfs/sync/linkat/membarrier
+       全部变成 ENOSYS —— LTP 的 tst_fs_type 就是被这个打挂的。
+    */
+    case 137: /* statfs */
+        *nr = 137;
+        break;
+    case 138: /* fstatfs */
+        *nr = 138;
+        break;
+    case 162: /* sync */
+        *nr = 162;
+        break;
+    case 265: /* linkat */
+        *nr = 265;
+        break;
+    case 324: /* membarrier */
+        *nr = 324;
+        break;
+
+    /*
+       没翻译过的 x86 号**不能**原样落进主 switch：主 switch 的 case 用的是
+       AArch64/RISC-V 号，两个号段大量重叠，落进去就是"执行了另一个系统调用"。
+       实测两个例子：
+         x86 261 = futimesat，内部 261 = prlimit64 → musl 的 utimensat 回退
+                 拿到的 errno 是 ESRCH(3) 而不是 ENOSYS；
+         x86 204 = sched_getaffinity，内部 204 = getsockname → busybox nproc
+                 报 "can't get pid 0's affinity: Bad file descriptor"。
+       统一打上 UNKNOWN 标记，由 syscall_handler 记一条 Unknown + 返回 ENOSYS。
+    */
     default:
+        *nr = SYSCALL_STUB_UNKNOWN;
         break;
     }
 }
@@ -787,13 +824,23 @@ void syscall_handler(trap_frame_t *frame)
     uint64_t raw_syscall_num = syscall_num;
     /* 将 Linux x86_64 syscall 号翻译为下方 switch 使用的内部编号 */
     x86_translate_syscall(&syscall_num, regs);
-    /* 0x7FFFFFFEULL 是 stub 标记：直接返回 0 */
-    if (syscall_num == 0x7FFFFFFEULL) {
+    /* 翻译表打的两个伪编号：由这里直接返回 */
+    if (syscall_num == SYSCALL_STUB_OK) {
         if (g_syscall_entry_count <= 16) {
             KLOG_SYSCALL("[syscall:x86] raw=%llu -> stub0 args=[0x%llx,0x%llx,0x%llx,0x%llx,0x%llx,0x%llx]\n",
                          raw_syscall_num, regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);
         }
         syscall_abi_set_ret(frame, 0);
+        return;
+    }
+    if (syscall_num == SYSCALL_STUB_ENOSYS) {
+        KLOG_SYSCALL("[syscall:x86] raw=%llu -> stub ENOSYS\n", raw_syscall_num);
+        syscall_abi_set_ret(frame, (uint64_t)(int64_t)-ENOSYS);
+        return;
+    }
+    if (syscall_num == SYSCALL_STUB_UNKNOWN) {
+        KLOG_WARN_ONCE("[syscall] Unknown syscall: %llu\n", raw_syscall_num);
+        syscall_abi_set_ret(frame, (uint64_t)(int64_t)-ENOSYS);
         return;
     }
 #endif
@@ -1534,9 +1581,30 @@ void syscall_handler(trap_frame_t *frame)
         break;
 
     case 53: /* riscv64/aarch64 __NR_fchmodat */
+        chmod_handler(regs, current, true);
+        break;
     case 54: /* riscv64/aarch64 __NR_fchownat */
-    case 52: /* riscv64/aarch64 __NR_fchown */
-        regs[0] = 0;
+        chown_handler(regs, current, true);
+        break;
+    case 52: /* riscv64/aarch64 __NR_fchmod */
+        fchmod_handler(regs, current);
+        break;
+    case 55: /* riscv64/aarch64 __NR_fchown */
+        fchown_handler(regs, current);
+        break;
+
+    /* x86_64 的独立 chmod/fchmod/chown/fchown（翻译成内部伪号） */
+    case LINUX_SYS_CHMOD:
+        chmod_handler(regs, current, false);
+        break;
+    case LINUX_SYS_FCHMOD:
+        fchmod_handler(regs, current);
+        break;
+    case LINUX_SYS_CHOWN:
+        chown_handler(regs, current, false);
+        break;
+    case LINUX_SYS_FCHOWN:
+        fchown_handler(regs, current);
         break;
 
     case 103:   /* riscv64/aarch64 __NR_setitimer */
@@ -1714,7 +1782,12 @@ void syscall_handler(trap_frame_t *frame)
         regs[0] = (uint64_t)(int64_t)-ENOTSUP;
         break;
 
-    case 88:  /* riscv64/aarch64 __NR_utimensat */
+    case 88: /* riscv64/aarch64 __NR_utimensat
+                （x86_64 的 symlink 也是 88，翻译表会先把它拦掉） */
+        /* 不存时间戳；返回 ENOSYS 让 touch 等工具如实失败。 */
+        regs[0] = (uint64_t)(int64_t)-ENOSYS;
+        break;
+
     case 227: /* riscv64/aarch64 __NR_msync */
         regs[0] = 0;
         break;

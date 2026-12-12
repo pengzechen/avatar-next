@@ -32,7 +32,7 @@ typedef struct task task_t;
 #define LINUX_SYS_DUP3       24
 #define LINUX_SYS_FCNTL      25
 #define LINUX_SYS_IOCTL      29
-#define LINUX_SYS_MKNODAT   33
+#define LINUX_SYS_MKNODAT    33
 #define LINUX_SYS_MKDIRAT    34
 #define LINUX_SYS_UNLINKAT   35
 #define LINUX_SYS_LINKAT     37
@@ -166,6 +166,26 @@ typedef struct task task_t;
 #define X86_SYS_RSEQ       0x7FFFFFFCULL
 #define X86_SYS_POLL       0x7FFFFFFBULL
 #define X86_SYS_SELECT     0x7FFFFFFAULL
+
+/*
+   x86_translate_syscall() 打的桩标记：主 switch 不处理，syscall_handler
+   看到后直接返回。
+
+   ⚠️ 这里的每个值都必须唯一，并且**不要**和上面的 X86_SYS_* 撞车 ——
+   第一次给 ENOSYS 桩选 0x7FFFFFFD 时正好撞上 X86_SYS_ARCH_PRCTL，
+   结果 musl 用 arch_prctl 建 TLS 时被当成"不支持的 syscall"，busybox
+   直接卡死在启动阶段（症状是 loader 打完 "Loading /busybox" 就没下文）。
+*/
+#define SYSCALL_STUB_OK      0x7FFFFFFEULL /* 兼容桩：无副作用，返回 0 */
+#define SYSCALL_STUB_ENOSYS  0x7FFFFFF9ULL /* 明确不支持：返回 -ENOSYS */
+#define SYSCALL_STUB_UNKNOWN 0x7FFFFFF8ULL /* x86 没翻译过的号：报 Unknown + ENOSYS */
+
+/* x86_64 有独立的 chmod/fchmod/chown/fchown（aarch64/riscv 没有这四个，
+   只有 fchmodat/fchownat/fchmod/fchown），翻译成内部伪号统一处理。 */
+#define LINUX_SYS_CHMOD  0x7FFFFF01ULL
+#define LINUX_SYS_FCHMOD 0x7FFFFF02ULL
+#define LINUX_SYS_CHOWN  0x7FFFFF03ULL
+#define LINUX_SYS_FCHOWN 0x7FFFFF04ULL
 
 /* ── CLONE flags (来自 Linux <sched.h>) ──────────────────────────── */
 #define CLONE_VM             0x00000100UL
@@ -473,6 +493,10 @@ void syscall_personality_handler(uint64_t regs[6], task_t *task);
 /* 文件操作(fs/file_ops.c) */
 void openat_handler(uint64_t regs[6], task_t *current);
 void mknod_handler(uint64_t regs[6], task_t *current, bool at);
+void chmod_handler(uint64_t regs[6], task_t *current, bool at);
+void chown_handler(uint64_t regs[6], task_t *current, bool at);
+void fchmod_handler(uint64_t regs[6], task_t *current);
+void fchown_handler(uint64_t regs[6], task_t *current);
 void close_handler(uint64_t regs[6], task_t *current);
 void dup_handler(uint64_t regs[6], task_t *current);
 void dup3_handler(uint64_t regs[6], task_t *current);

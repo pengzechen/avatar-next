@@ -42,6 +42,28 @@ sendmsg/recvmsg、poll/epoll、shutdown 都可用），nginx/uWSGI 的相关
 （目录读写、重复 close、`O_CLOEXEC`、dirfd 校验等）。网络同理：
 AF_INET TCP/UDP 基本可用，但没有一条达到“完整”。
 
+## 二点五、翻译层的"静默桩"（2026-12 修正）
+
+x86_64 的 syscall 号要经 `x86_translate_syscall()` 翻到主 switch 使用的
+AArch64/RISC-V 号。这里原来有两类问题，都修掉了：
+
+1. **静默返回 0 的元数据桩**：`chmod/fchmod/chown/fchown/fchownat/fchmodat`
+   映射到"返回 0"，`symlink`/`utimensat` 落到同一个桩。结果 busybox 的
+   `touch` 新文件不创建、`chmod` 不改权限、`ln -s` 不建链接，全部报成功 ——
+   比报错更坑。现在：
+   - `chmod`/`chown` **真正实现**（VFS → lwext4 `ext4_mode_set`/`ext4_owner_set`，
+     已加 `--wrap` 全局 fs 锁）；devpts 节点（`/dev/pts/*`、`/dev/ptmx`）
+     的 mode/owner 固定，直接返回 0（dropbear 每个会话都要 chown/chmod 它）；
+   - `utimensat`/`symlink` 明确返回 `ENOSYS`；
+   - `msync`/`sigaltstack` 保留"返回 0"（无副作用的兼容桩）。
+2. **未翻译的 x86 号落进了主 switch**：主 switch 的 case 用的是 AArch64/RISC-V
+   号，两个号段大量重叠，例如 x86 `futimesat`=261 撞上内部 `prlimit64`=261
+   （musl 的 utimensat 回退拿到 ESRCH），x86 `sched_getaffinity`=204 撞上
+   `getsockname`=204（`nproc` 报 EBADF）。现在翻译表的 default 打
+   `SYSCALL_STUB_UNKNOWN`：记一条 `Unknown syscall` + 返回 ENOSYS；
+   主 switch 里按 x86 原始号实现的几条（statfs/fstatfs/sync/linkat/membarrier）
+   在翻译表里显式放行。
+
 ## 三、明细
 
 ### ✅ 相对完整（39）
