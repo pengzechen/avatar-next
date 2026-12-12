@@ -80,7 +80,9 @@ void handle_el0_sync_exception(uint64_t *stack_pointer)
     if (ec == 0x20 || ec == 0x22 || ec == 0x24 || ec == 0x26) {
         task_t *t = task_current();
         if (t && t->is_user_process) {
-            KLOG_WARN("[el0_sync] user page fault sig=SIGSEGV pid=%u pc=0x%llx va=0x%llx\n", t->id, el1_ctx->elr, far);
+            /* 用户态踩空指针是用户程序自己的事(内核只负责投递 SIGSEGV),
+               寄存器现场属于 DEBUG；LOG=info 的串口上不该为它刷红/黄。 */
+            KLOG_DEBUG("[el0_sync] user page fault sig=SIGSEGV pid=%u pc=0x%llx va=0x%llx\n", t->id, el1_ctx->elr, far);
             /* 崩溃现场：把这个 pid 最近走过的 syscall 打出来。
          环形缓冲是常开的, 所以这里不需要事先开任何开关。
             */

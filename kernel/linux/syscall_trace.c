@@ -470,9 +470,10 @@ void syscall_trace_dump(uint16_t pid_filter, uint32_t max)
             lines++;
 
     if (pid_filter != 0U)
-        KLOG_WARN("[SYSCALL] pid=%u: last %u syscalls before crash:\n", (unsigned)pid_filter, (unsigned)lines);
+        KLOG_MODULE_DEBUG(LOG_MODULE_SYSCALL, "[SYSCALL] pid=%u: last %u syscalls before crash:\n",
+                          (unsigned)pid_filter, (unsigned)lines);
     else
-        KLOG_WARN("[SYSCALL] last %u syscalls:\n", (unsigned)lines);
+        KLOG_MODULE_DEBUG(LOG_MODULE_SYSCALL, "[SYSCALL] last %u syscalls:\n", (unsigned)lines);
 
     /* buf 里已经是多行文本；逐行走 klog, 让每行都带上级别前缀和 cpu/文件信息 */
     char *p = buf;
@@ -481,7 +482,7 @@ void syscall_trace_dump(uint16_t pid_filter, uint32_t max)
         if (nl != NULL)
             *nl = '\0';
         if (*p)
-            KLOG_WARN("[SYSCALL] %s\n", p);
+            KLOG_MODULE_DEBUG(LOG_MODULE_SYSCALL, "[SYSCALL] %s\n", p);
         if (nl == NULL)
             break;
         p = nl + 1;

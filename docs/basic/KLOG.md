@@ -231,7 +231,10 @@ SMP 安全靠 `__atomic_*`（RELAXED），不碰 `g_klog_lock`。
 | 成功读到的超级块特性位 | `INFO` | 一次性、生效配置 |
 | *不支持的*特性位掩码 | 非零 → `WARN`；为零 → `DEBUG` | 非零意味着在静默忽略磁盘语义 |
 | 未实现的系统调用返回失败（`ENOSYS`） | `WARN` + `_ONCE` | 返回失败是**正确行为**；"缺哪些"正是 bring-up 想要的清单 |
-| 未知的系统调用号 | `ERROR` + `_ONCE` | 连分类都没有；busybox 探测会刷屏 |
+| 未知的系统调用号 | `WARN` + `_ONCE` | 健康系统也会打到（busybox/LTP 会探测未实现的入口，如 `clock_getres`）；按上面的 ERROR 鉴别句不是 ERROR，`_ONCE` 负责挡刷屏 |
+| 用户态异常的寄存器现场（#PF/#UD/#GP…） | `DEBUG` | 用户程序自己的事，内核只负责投递信号；LTP 的 `fstat03`/`munmap01` 就是故意踩空指针验 SIGSEGV 的。内核态异常仍走 panic 的 `ERROR` |
+| 进程因 `SIG_DFL` 终止（SIGKILL/SIGSEGV/SIGTERM…） | `DEBUG`（task 模块） | 正常退出路径；LTP 每个测例都会 kill 一批子进程，按 `INFO` 打会刷出成百上千行 |
+| 崩溃现场自动 dump 的 syscall 环形缓冲 | `DEBUG`（syscall 模块） | 排障信息、不是状态迁移；`LOG=debug` / `LOG_MODULES=syscall` 打开，环形缓冲本身常开 |
 | panic 路径上的日志 | `ERROR` | 打完就 `platform_panic()` |
 | "没接这个设备 / 这个平台不支持" | `WARN` 或 `INFO` | 平台事实，不是错误 |
 
@@ -274,17 +277,20 @@ SMP 安全靠 `__atomic_*`（RELAXED），不碰 `g_klog_lock`。
 
 **什么时候能看到它**：
 
-1. **进程异常死亡时自动 dump** —— SIGSEGV 等致命信号打出该 pid 最近的
-   `SYSCALL_TRACE_DUMP_MAX`（默认 32）条。零操作，崩溃现场直接出现在屏幕上。
+1. **进程异常死亡时自动 dump** —— 致命信号打出该 pid 最近的
+   `SYSCALL_TRACE_DUMP_MAX`（默认 32）条，**DEBUG 级**（`syscall` 模块）：
+   要 `LOG=debug` 或 `LOG=debug LOG_MODULES=syscall` 才显示。之所以不是
+   WARN：用户态段错误是用户程序自己的事（LTP 大量测例**故意**触发），
+   按 WARN 打会把串口刷成噪声。环形缓冲本身始终在记。
 2. **随时手动看** —— `cat /proc/syscalls`，最多 128 条，不受等级影响。
 
 输出长这样（路径是内联存在记录里的，所以直接看得见文件名）：
 
 ```
-[WARN] [SYSCALL] pid=5 崩溃前的最近 3 条系统调用：
-[WARN] [SYSCALL] pid=5 t=5680ms set_tid_address (0x220e0, 0x1, 0x22060) = 0x5 (5)
-[WARN] [SYSCALL] pid=5 t=5680ms openat "/etc/hostname" (0xffffffffffffff9c, 0x110b8, 0x20000) = 0xfffffffffffffffe (-2)
-[WARN] [SYSCALL] pid=5 t=5680ms write (0x1, 0x110c8, 0xd) = 0xd (13)
+[DEBUG] [SYSCALL] pid=5: last 3 syscalls before crash:
+[DEBUG] [SYSCALL] pid=5 t=5680ms set_tid_address (0x220e0, 0x1, 0x22060) = 0x5 (5)
+[DEBUG] [SYSCALL] pid=5 t=5680ms openat "/etc/hostname" (0xffffffffffffff9c, 0x110b8, 0x20000) = 0xfffffffffffffffe (-2)
+[DEBUG] [SYSCALL] pid=5 t=5680ms write (0x1, 0x110c8, 0xd) = 0xd (13)
 ```
 
 几个用起来要知道的点：

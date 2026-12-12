@@ -68,7 +68,18 @@ volatile uint64_t g_rv_irq_from_kernel = 0;
 volatile uint64_t g_rv_irq_from_user = 0;
 static volatile uint64_t g_rv_non_timer_irq_count = 0;
 
-static void rv_dump_trap_regs(trap_frame_t *frame)
+/* fatal=true 用于内核态异常(随后停机), false 用于用户态异常(只投递信号)。
+   用户态异常不是内核错误, 寄存器现场按 DEBUG 打 —— LOG=info 的串口上不该
+   因为用户程序踩空指针就刷一片红色。 */
+#define RV_REG_LOG(...) \
+    do { \
+        if (fatal) \
+            KLOG_ERROR(__VA_ARGS__); \
+        else \
+            KLOG_DEBUG(__VA_ARGS__); \
+    } while (0)
+
+static void rv_dump_trap_regs(trap_frame_t *frame, bool fatal)
 {
     static const char *const reg_names[] = {
         "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0",  "a1",  "a2", "a3", "a4", "a5",
@@ -78,11 +89,11 @@ static void rv_dump_trap_regs(trap_frame_t *frame)
     for (int i = 1; i < 32; i += 4) {
         int end = i + 4 > 32 ? 32 : i + 4;
         if (end - i == 4) {
-            KLOG_ERROR("  %s=0x%lx %s=0x%lx %s=0x%lx %s=0x%lx\n", reg_names[i], frame->x[i], reg_names[i + 1],
+            RV_REG_LOG("  %s=0x%lx %s=0x%lx %s=0x%lx %s=0x%lx\n", reg_names[i], frame->x[i], reg_names[i + 1],
                        frame->x[i + 1], reg_names[i + 2], frame->x[i + 2], reg_names[i + 3], frame->x[i + 3]);
         } else {
             for (int j = i; j < end; j++)
-                KLOG_ERROR("  %s=0x%lx\n", reg_names[j], frame->x[j]);
+                RV_REG_LOG("  %s=0x%lx\n", reg_names[j], frame->x[j]);
         }
     }
 }
@@ -203,17 +214,15 @@ void handle_exception(void *frame_ptr)
             return;
         }
 
-        KLOG_ERROR("[exception] sync: code=%llu pc=0x%lx stval=0x%lx sstatus=0x%lx satp=0x%lx\n", code, frame->sepc,
-                   frame->stval, frame->sstatus, CSR_READ(satp));
-
         /* 用户态 page fault → 投递 SIGSEGV 而不是 shutdown */
         if ((code == CAUSE_INSN_PAGE_FAULT || code == CAUSE_LOAD_PAGE_FAULT || code == CAUSE_STORE_PAGE_FAULT) &&
             !(frame->sstatus & SSTATUS_SPP)) {
             task_t *t = task_current();
             if (t && t->is_user_process) {
-                KLOG_WARN("[exception] user page fault sig=SIGSEGV pid=%u pc=0x%lx va=0x%lx\n", t->id, frame->sepc,
-                          frame->stval);
-                rv_dump_trap_regs(frame);
+                /* 用户态异常不是内核错误(内核只负责投递信号), 现场按 DEBUG 打。 */
+                KLOG_DEBUG("[exception] user page fault sig=SIGSEGV pid=%u pc=0x%lx va=0x%lx\n", t->id, frame->sepc,
+                           frame->stval);
+                rv_dump_trap_regs(frame, false);
                 /* 崩溃现场：环形缓冲常开, 这里直接把该 pid 最近的 syscall 打出来 */
                 syscall_trace_dump((uint16_t)t->id, SYSCALL_TRACE_DUMP_MAX);
                 task_send_signal(t, SIGSEGV);
@@ -221,6 +230,11 @@ void handle_exception(void *frame_ptr)
                 return;
             }
         }
+
+        /* 走到这里说明不是"可投递信号的用户态异常"——内核态异常/非法状态,
+           这才是 ERROR。 */
+        KLOG_ERROR("[exception] sync: code=%llu pc=0x%lx stval=0x%lx sstatus=0x%lx satp=0x%lx\n", code, frame->sepc,
+                   frame->stval, frame->sstatus, CSR_READ(satp));
 
         /* 其他异常：打印简单信息后挂起 */
         if (code == CAUSE_INSN_PAGE_FAULT || code == CAUSE_LOAD_PAGE_FAULT || code == CAUSE_STORE_PAGE_FAULT ||
@@ -256,7 +270,7 @@ void handle_exception(void *frame_ptr)
                 (unsigned)((hstatus_val >> 7) & 1), (unsigned)((hstatus_val >> 8) & 1), satp_val,
                 satp_val & 0xfffffffffffULL);
 #endif
-            rv_dump_trap_regs(frame);
+            rv_dump_trap_regs(frame, true);
         }
 
         /*

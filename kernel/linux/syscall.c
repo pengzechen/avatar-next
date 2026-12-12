@@ -1752,10 +1752,12 @@ void syscall_handler(trap_frame_t *frame)
 
     default:
         /*
-           连分类都没有 —— 够得上 ERROR。但用户态探测(busybox 启动时会试一批
-           调号)会让它刷屏, 所以只说一次。
+           连分类都没有 —— 说明内核确实缺这个入口(例如 clock_getres=229,
+           LTP 的 tst_clocks 探测到就直接 TCONF)。这是"缺一个 syscall"的
+           警告, 不是内核错误: 用户态探测(busybox 启动时会试一批调号)本来
+           就会打到不存在的号, 所以 WARN_ONCE 只提示一次。
         */
-        KLOG_ERROR_ONCE("[syscall] Unknown syscall: %llu\n", syscall_num);
+        KLOG_WARN_ONCE("[syscall] Unknown syscall: %llu\n", syscall_num);
         regs[0] = (uint64_t)(int64_t)-ENOSYS;
         break;
     }

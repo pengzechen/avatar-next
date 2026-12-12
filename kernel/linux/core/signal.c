@@ -74,7 +74,10 @@ void deliver_pending_signals(task_t *t, trap_frame_t *frame)
         case SIGTSTP:
             return;
         default:
-            KLOG_INFO("[signal] pid=%u: SIG_DFL sig=%d → exit(%d)\n", t->id, sig, 128 + sig);
+            /* 默认动作终止进程是**正常退出路径**：LTP 每个测例都会 kill 一批
+               子进程(SIGKILL)，用户程序崩溃也是走这里(SIGSEGV)。按 INFO 打会
+               在串口上刷出成百上千行, 按项目规则降为 DEBUG(task 模块)。 */
+            KLOG_MODULE_DEBUG(LOG_MODULE_TASK, "[signal] pid=%u: SIG_DFL sig=%d → exit(%d)\n", t->id, sig, 128 + sig);
             t->exit_signal = sig;
             sys_exit(128 + sig);
             return; /* unreachable */
