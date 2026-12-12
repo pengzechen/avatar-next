@@ -19,7 +19,7 @@
 #include "fs/vfs.h"
 
 #define IOV_MAX_AVATAR 1024
-#define IOV_COPY_MAX   16
+#define IOV_BATCH      16 /* 每次从用户态拷到内核栈的 iovec 项数 */
 #define USER_PTR_LIMIT 0x80000000ULL
 
 /* write_handler 往内核搬用户数据的块大小。取小值是为了直接在栈上开,
@@ -65,23 +65,42 @@ static int prw_fd_check(fd_obj_t *obj, bool is_write)
     return 0;
 }
 
-static int copy_iov_from_user(struct kernel_iovec *dst, const struct kernel_iovec *uiov, int iovcnt)
+/*
+   copy_iov_batch - 从用户 iovec 数组拷一批(最多 IOV_BATCH 项)到内核栈
+
+   IOV_BATCH 只是**内核栈数组的大小**, 不是 ABI 上限。Linux 的 IOV_MAX 是
+   1024, 调用方可以一次给这么多项；以前这里把 iovcnt > IOV_COPY_MAX(16)
+   直接判成 EINVAL, 结果是：
+
+     dropbear 的 write_packet() 用 writev(sock, iov, iov_count), iov_count
+     最多 50（packet.c 的 `struct iovec iov[50]`）。SSH 发送队列积压超过
+     16 个包时（pty 输出快、TCP 发送窗口又恰好满），writev 就 EINVAL；
+     dropbear 对 EINVAL 的处置是 dropbear_exit("Error writing: ...") ——
+     现象就是"ssh 里跑到一半 Connection closed by remote host"，而内核
+     一切正常、进程还活着。
+
+   正确做法：按 Linux 语义放行到 IOV_MAX_AVATAR, 每次只拷一批、处理完再
+   拷下一批。返回本批项数, 失败返回负 errno。
+*/
+static int copy_iov_batch(struct kernel_iovec *dst, const struct kernel_iovec *uiov, int iovcnt, int start)
 {
-    if (!uiov || iovcnt < 0 || iovcnt > IOV_MAX_AVATAR || iovcnt > IOV_COPY_MAX)
-        return -EINVAL;
-    if (iovcnt == 0)
+    int n = iovcnt - start;
+
+    if (n > IOV_BATCH)
+        n = IOV_BATCH;
+    if (n <= 0)
         return 0;
-    if (!user_range_accessible(uiov, (uint64_t)iovcnt * sizeof(*uiov)))
+
+    if (copy_from_user_bytes((const void *)(uiov + start), dst, (size_t)n * sizeof(*dst)) < 0)
         return -EFAULT;
 
-    for (int i = 0; i < iovcnt; i++) {
-        dst[i] = uiov[i];
+    for (int i = 0; i < n; i++) {
         if (dst[i].iov_len > (1ULL << 31))
             return -EINVAL;
         if (dst[i].iov_len != 0 && !user_range_accessible((const void *)(uintptr_t)dst[i].iov_base, dst[i].iov_len))
             return -EFAULT;
     }
-    return 0;
+    return n;
 }
 
 void read_handler(uint64_t regs[6], task_t *current)
@@ -343,48 +362,54 @@ void readv_handler(uint64_t regs[6], task_t *current)
 {
     int fd = (int)regs[0];
     struct kernel_iovec *uiov = (struct kernel_iovec *)regs[1];
-    struct kernel_iovec iov[IOV_COPY_MAX];
     int iovcnt = (int)regs[2];
-    int rc = copy_iov_from_user(iov, uiov, iovcnt);
 
-    if (rc < 0) {
-        regs[0] = (uint64_t)(int64_t)rc;
-        return;
-    }
     if (iovcnt == 0) {
         regs[0] = 0;
         return;
     }
-    if (iovcnt > IOV_MAX_AVATAR) {
+    if (iovcnt < 0 || iovcnt > IOV_MAX_AVATAR || !uiov) {
         regs[0] = (uint64_t)(int64_t)-EINVAL;
         return;
     }
 
     uint64_t total = 0;
-    for (int i = 0; i < iovcnt; i++) {
-        uint64_t base = iov[i].iov_base;
-        uint64_t len = iov[i].iov_len;
-        if (len == 0)
-            continue;
-        if (base == 0) {
-            regs[0] = total ? total : (uint64_t)(int64_t)-EFAULT;
+    for (int base = 0; base < iovcnt; base += IOV_BATCH) {
+        struct kernel_iovec iov[IOV_BATCH];
+        int n = copy_iov_batch(iov, uiov, iovcnt, base);
+
+        if (n < 0) {
+            regs[0] = total ? total : (uint64_t)(int64_t)n;
             return;
         }
 
-        uint64_t rregs[6] = { 0 };
-        rregs[0] = (uint64_t)fd;
-        rregs[1] = base;
-        rregs[2] = len;
-        read_handler(rregs, current);
+        for (int i = 0; i < n; i++) {
+            uint64_t iov_base = iov[i].iov_base;
+            uint64_t len = iov[i].iov_len;
+            if (len == 0)
+                continue;
+            if (iov_base == 0) {
+                regs[0] = total ? total : (uint64_t)(int64_t)-EFAULT;
+                return;
+            }
 
-        int64_t ret = (int64_t)rregs[0];
-        if (ret < 0) {
-            regs[0] = total ? total : (uint64_t)ret;
-            return;
+            uint64_t rregs[6] = { 0 };
+            rregs[0] = (uint64_t)fd;
+            rregs[1] = iov_base;
+            rregs[2] = len;
+            read_handler(rregs, current);
+
+            int64_t ret = (int64_t)rregs[0];
+            if (ret < 0) {
+                regs[0] = total ? total : (uint64_t)ret;
+                return;
+            }
+            total += (uint64_t)ret;
+            if ((uint64_t)ret < len) {
+                regs[0] = total;
+                return; /* 短读：后面的 iovec 不再处理 */
+            }
         }
-        total += (uint64_t)ret;
-        if ((uint64_t)ret < len)
-            break;
     }
     regs[0] = total;
 }
@@ -393,16 +418,14 @@ void writev_handler(uint64_t regs[6], task_t *current)
 {
     int fd = (int)regs[0];
     struct kernel_iovec *uiov = (struct kernel_iovec *)regs[1];
-    struct kernel_iovec iov[IOV_COPY_MAX];
     int iovcnt = (int)regs[2];
-    int rc = copy_iov_from_user(iov, uiov, iovcnt);
 
-    if (rc < 0) {
-        regs[0] = (uint64_t)(int64_t)rc;
-        return;
-    }
     if (iovcnt == 0) {
         regs[0] = 0;
+        return;
+    }
+    if (iovcnt < 0 || iovcnt > IOV_MAX_AVATAR || !uiov) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
         return;
     }
 
@@ -412,19 +435,31 @@ void writev_handler(uint64_t regs[6], task_t *current)
         return;
     }
     uint64_t total = 0;
-    for (int i = 0; i < iovcnt; i++) {
-        if (!iov[i].iov_base || iov[i].iov_len == 0)
-            continue;
-        uint64_t wregs[6] = { (uint64_t)fd, iov[i].iov_base, iov[i].iov_len, 0, 0, 0 };
-        write_handler(wregs, current);
-        int64_t ret = (int64_t)wregs[0];
-        if (ret < 0) {
-            regs[0] = total ? total : (uint64_t)ret;
+    for (int base = 0; base < iovcnt; base += IOV_BATCH) {
+        struct kernel_iovec iov[IOV_BATCH];
+        int n = copy_iov_batch(iov, uiov, iovcnt, base);
+
+        if (n < 0) {
+            regs[0] = total ? total : (uint64_t)(int64_t)n;
             return;
         }
-        total += (uint64_t)ret;
-        if ((uint64_t)ret < iov[i].iov_len)
-            break;
+
+        for (int i = 0; i < n; i++) {
+            if (!iov[i].iov_base || iov[i].iov_len == 0)
+                continue;
+            uint64_t wregs[6] = { (uint64_t)fd, iov[i].iov_base, iov[i].iov_len, 0, 0, 0 };
+            write_handler(wregs, current);
+            int64_t ret = (int64_t)wregs[0];
+            if (ret < 0) {
+                regs[0] = total ? total : (uint64_t)ret;
+                return;
+            }
+            total += (uint64_t)ret;
+            if ((uint64_t)ret < iov[i].iov_len) {
+                regs[0] = total;
+                return; /* 短写：后面的 iovec 不再处理 */
+            }
+        }
     }
     regs[0] = total;
 }
