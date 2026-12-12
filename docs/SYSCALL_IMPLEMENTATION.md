@@ -14,9 +14,13 @@
 | 状态 | 数量 | 占比 |
 |------|------|------|
 | ✅ 相对完整 | **39** | 36% |
-| ⚠️ 不完整（能用，但缺选项/边界/错误语义） | **67** | 62% |
+| ⚠️ 不完整（能用，但缺选项/边界/错误语义） | **69** | 63% |
 | ❌ 桩（ENOSYS 或静默返回成功） | **2** | 2% |
-| **合计** | **108** | 100% |
+| **合计** | **110** | 100% |
+
+2026-12 又补了 `mremap`（216 / x86 25）和 `sigaltstack`（132 / x86 131），
+并给 aarch64/riscv 的 xattr 号段 5..14 加了 `ENOTSUP`（让 `shutil.copystat`
+忽略，`ENOSYS` 会让 setuptools 的 copytree 失败）。
 
 2026-12 补上了 `eventfd2`（含 `EFD_SEMAPHORE`/`EFD_NONBLOCK`/`EFD_CLOEXEC`）
 和 AF_UNIX `socketpair`（`SOCK_STREAM`/`SOCK_DGRAM`，read/write、
@@ -55,7 +59,7 @@ AArch64/RISC-V 号。这里原来有两类问题，都修掉了：
      已加 `--wrap` 全局 fs 锁）；devpts 节点（`/dev/pts/*`、`/dev/ptmx`）
      的 mode/owner 固定，直接返回 0（dropbear 每个会话都要 chown/chmod 它）；
    - `utimensat`/`symlink` 明确返回 `ENOSYS`；
-   - `msync`/`sigaltstack` 保留"返回 0"（无副作用的兼容桩）。
+   - `msync` 保留"返回 0"（无副作用的兼容桩）；`sigaltstack` 已实现。
 2. **未翻译的 x86 号落进了主 switch**：主 switch 的 case 用的是 AArch64/RISC-V
    号，两个号段大量重叠，例如 x86 `futimesat`=261 撞上内部 `prlimit64`=261
    （musl 的 utimensat 回退拿到 ESRCH），x86 `sched_getaffinity`=204 撞上
@@ -115,14 +119,18 @@ AArch64/RISC-V 号。这里原来有两类问题，都修掉了：
 | `sendfile` | in_fd 必须是普通文件（否则 `EINVAL`）；out_fd 按 fd 对象分发到文件/管道/控制台；offset 经用户指针拷贝。文件位置语义未逐条对齐（未复测 `sendfile02`） |
 | `ioctl` | 只覆盖 TTY（TCGETS/TCSETS/TIOCGWINSZ/TIOCGPGRP…）、FIONBIO、dma-buf；其余 `ENOTTY` |
 
-**内存（3）**：`mmap`（`prot` 完全忽略；文件映射是立即拷贝，`MAP_SHARED` 不回写；
+**内存（4）**：`mmap`（`prot` 完全忽略；文件映射是立即拷贝，`MAP_SHARED` 不回写；
 `MAP_FIXED` 不先 unmap 旧映射）；`munmap`（要求 addr 页对齐，边界语义简化）；
 `mprotect`（PROT_NONE 只保留 VA、不建 PTE；升级为可读写时补零页，降为 PROT_NONE
-时 unmap。但页表项没有真正的 RO/RX 权限位，`mmap` 的 `prot` 仍被忽略）。
+时 unmap。但页表项没有真正的 RO/RX 权限位，`mmap` 的 `prot` 仍被忽略）；
+`mremap`（原地扩/缩、`MREMAP_MAYMOVE`、`MREMAP_FIXED`、`MREMAP_DONTUNMAP`；
+只按匿名私有映射处理，文件/共享 VMA 的完整语义未建模）。
 
-**信号 / 事件（5）**：`rt_sigaction`（无 siginfo / `SA_SIGINFO`，且 struct 直接
+**信号 / 事件（6）**：`rt_sigaction`（无 siginfo / `SA_SIGINFO`，且 struct 直接
 裸写用户指针）、`ppoll`/`pselect6`（sigmask 忽略、事件位有限）、
-`epoll_ctl`（重复 ADD/非法 fd 错误码不全）、`epoll_pwait`（同上）。
+`epoll_ctl`（重复 ADD/非法 fd 错误码不全）、`epoll_pwait`（同上）；
+`sigaltstack`（记录/返回每任务的备用栈、SS_DISABLE；信号投递还没有真正切到
+`ss_sp`，`SA_ONSTACK` 的栈切换未接）。
 
 **系统信息 / 时间（7）**：`clock_gettime`（忽略 clockid，全部返回 realtime）、
 `getrusage`（who 参数已校验、utime/stime 实时；但只填自身）、
@@ -156,14 +164,16 @@ AArch64/RISC-V 号。这里原来有两类问题，都修掉了：
 按逻辑 syscall 计约 20 个（`times`、`personality` 第四轮已提升为正式入口，
 不再算裸号兼容项）：
 
-- **部分实现（2）**：`setitimer` / `getitimer`（仅 `ITIMER_REAL`，其余
-  `EINVAL`；已能当 LTP 看门狗用）。
-- **桩 / 伪实现（16）**：`sync`, `membarrier`, `chmod`, `fchmod`, `chown`,
-  `fchown`, `fchmodat`, `fchownat`, `utimensat`, `msync`, `sched_setaffinity`,
+- **部分实现（3）**：`setitimer` / `getitimer`（仅 `ITIMER_REAL`，其余
+  `EINVAL`；已能当 LTP 看门狗用）；`sigaltstack`（见上，已提升为正式入口）。
+- **桩 / 伪实现（8）**：`sync`, `membarrier`, `msync`, `sched_setaffinity`,
   `sched_getaffinity`, `riscv_flush_icache`（以上返回 0）；`linkat`（返回
   `EPERM`）；`statfs` / `fstatfs`（硬编码 EXT4/1GB 假数据）。
-- **明确未实现（2）**：`riscv_hwprobe`（`ENOSYS`）；`sigaltstack`
-  （x86 映射到返回 0，其它架构落 `ENOSYS`）。
+- **明确未实现（3）**：`riscv_hwprobe`（`ENOSYS`）；`utimensat`（`ENOSYS`，
+  `touch` 会如实失败）；x86 的 `symlink`（88 → `ENOSYS`）；aarch64/riscv 的
+  xattr 号段 5..14 返回 `ENOTSUP`。
+- `chmod` / `fchmod` / `chown` / `fchown` / `fchmodat` / `fchownat` 已改为
+  **真实写回 ext4 inode**（`ext4_mode_set` / `ext4_owner_set`），不再是桩。
 
 注意：`sched_setaffinity`/`sched_getaffinity` 的原始号分支把 **122/123 写反了**
 （aarch64/riscv64 上 122=set、123=get），当前行为是
@@ -186,7 +196,7 @@ Linux 用户程序不走这里，仅保留给早期裸机测试：
    `set_tid_addr` 的 CTID 回写、`execve` 的路径复制等仍直接解引用来自
    `regs[]` 的地址。用户传未映射地址即可让内核态 #PF → 停机。
    规则见 `CLAUDE.md`「用户指针」一节。
-2. **静默成功**：`chmod/chown/utimensat/msync/sync/...` 返回 0 但不做事，
+2. **静默成功**：`msync/sync/membarrier/...` 返回 0 但不做事，
    比 `ENOSYS` 更难排查。新代码不要模仿这种桩。
 3. ~~**`exit_group` 的兄弟线程**~~（已修复）：原来直接写 `state = DEAD`，
    对方可能正在自己的 `sched_schedule()` 里把 DEAD 覆盖回 RUNNING。
