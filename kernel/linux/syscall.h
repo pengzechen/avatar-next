@@ -138,6 +138,8 @@ int64_t sys_sleep(uint64_t ms);
    返回：成功不返回, 失败返回 -1
 */
 int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t *frame);
+/* pathname 已在内核地址（execveat_handler 的 abs_path），不再拷用户串 */
+int64_t sys_execve_kernel(const char *pathname, char **argv, char **envp, trap_frame_t *frame);
 
 /*
    sys_brk - 设置程序断点

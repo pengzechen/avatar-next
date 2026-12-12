@@ -213,8 +213,10 @@ static int map_contiguous_buf(task_t *current, void *pgd, uint64_t map_addr, uin
         mm_vm_set_pte_keep(pgd, va);
     }
 
-    if ((flags & MAP_FIXED) == 0)
-        sync_shared_mmap_next(current, map_addr + map_size);
+    /* MAP_FIXED 也要抬高 mmap_next 高水位：musl 的 pthread 栈等固定
+       映射如果落在高水位之上，fork 的 [mmap_base, mmap_next) 就漏掉，
+       子进程 execve 时读 argv/路径会 EFAULT。 */
+    sync_shared_mmap_next(current, map_addr + map_size);
     return 0;
 }
 
@@ -247,8 +249,10 @@ static int map_tcm_buf(task_t *current, void *pgd, uint64_t map_addr, uint64_t m
         mm_vm_set_pte_keep(pgd, va);
     }
 
-    if ((flags & MAP_FIXED) == 0)
-        sync_shared_mmap_next(current, map_addr + map_size);
+    /* MAP_FIXED 也要抬高 mmap_next 高水位：musl 的 pthread 栈等固定
+       映射如果落在高水位之上，fork 的 [mmap_base, mmap_next) 就漏掉，
+       子进程 execve 时读 argv/路径会 EFAULT。 */
+    sync_shared_mmap_next(current, map_addr + map_size);
     return 0;
 }
 #endif
@@ -359,8 +363,7 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
         if (mmap_prot_is_none(prot)) {
             if ((flags & MAP_FIXED) != 0)
                 vm_unmap_user_range((uint64_t)current->mm->pgd, map_addr, map_size);
-            else
-                sync_shared_mmap_next(current, map_addr + map_size);
+            sync_shared_mmap_next(current, map_addr + map_size);
             return map_addr;
         }
 
@@ -557,8 +560,7 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
             }
         }
 
-        if ((flags & MAP_FIXED) == 0)
-            sync_shared_mmap_next(current, map_addr + map_size);
+        sync_shared_mmap_next(current, map_addr + map_size);
 
         /* KLOG_SYSCALL("[mmap] file path=%s req=0x%llx 0x%llx-0x%llx prot=0x%x flags=0x%x fd=%d off=0x%llx\n",
                fobj->path, addr, map_addr, map_addr + map_size,
@@ -712,9 +714,7 @@ uint64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, uint
     }
 #endif
 
-    if ((flags & MAP_FIXED) == 0) {
-        sync_shared_mmap_next(current, map_addr + size);
-    }
+    sync_shared_mmap_next(current, map_addr + size);
 
     /* KLOG_SYSCALL("[mmap] 0x%llx - 0x%llx (len=0x%llx)\n", map_addr, map_addr + size, len); */
     return map_addr + page_off;

@@ -162,8 +162,15 @@ static int exec_copy_vector(char **uvec, int maxc, char *store, size_t store_siz
 
     while (n < maxc) {
         char *uarg = NULL;
-        if (copy_from_user_bytes(&uvec[n], &uarg, sizeof(uarg)) < 0)
+        if (copy_from_user_bytes(&uvec[n], &uarg, sizeof(uarg)) < 0) {
+            task_t *ct = task_current();
+            KLOG_WARN("[exec] EFAULT vec n=%d ptr=%p pid=%u name='%s' pte=0x%llx\n", n, (void *)&uvec[n],
+                      ct ? ct->id : 0, ct ? ct->name : "?",
+                      (unsigned long long)(ct && ct->mm
+                                               ? mm_vm_get_paddr(ct->mm->pgd, (uint64_t)&uvec[n] & ~(PAGE_SIZE - 1U))
+                                               : 0));
             return -EFAULT;
+        }
         if (!uarg)
             break;
 
@@ -179,8 +186,10 @@ static int exec_copy_vector(char **uvec, int maxc, char *store, size_t store_siz
             cap = (size_t)uroom;
 
         int len = copy_string_from_user(uarg, store + used, (int)cap);
-        if (len < 0)
+        if (len < 0) {
+            KLOG_WARN("[exec] EFAULT str n=%d uarg=%p\n", n, (void *)uarg);
             return -EFAULT;
+        }
 
         /*
            copy_string_from_user 在 cap-1 处无论"刚好结束"还是"被截断"都
@@ -322,7 +331,17 @@ void exit_group_handler(uint64_t regs[6])
     sys_execve
    ───────────────────────────────────────────────────────────────
 */
-int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t *frame)
+/*
+   path_is_user 区分两种调用者：
+     - sys_execve()：pathname 来自用户态（execve/自定义 SYS_EXECVE），
+       必须走 copy_string_from_user；
+     - sys_execve_kernel()：pathname 已在内核里（execveat_handler 用
+       resolve_path 解析出的 abs_path），**不能**再当用户指针拷。
+       以前这里一律 copy_string_from_user，于是 execveat/fexecve 永远
+       EFAULT（内核栈地址被 user_range_ok 拒掉）；dropbear 每个 session
+       子进程的 fexecve() 都中招。
+*/
+static int64_t execve_common(const char *pathname, bool path_is_user, char **argv, char **envp, trap_frame_t *frame)
 {
     if (pathname == NULL)
         return -1;
@@ -353,10 +372,16 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
 
         int n = 0;
         rc = exec_copy_vector(argv, EXEC_MAX_ARGC, arg_store, EXEC_ARG_BUF_SIZE, arg_ptrs, &n);
-        if (rc < 0)
+        if (rc < 0) {
+            KLOG_WARN("[exec] argv EFAULT rc=%d argv=%p base=0x%llx next=0x%llx stack=0x%llx-0x%llx\n", rc,
+                      (void *)argv, (unsigned long long)current->mm->mmap_base,
+                      (unsigned long long)current->mm->mmap_next,
+                      (unsigned long long)(current->user_stack_top - current->user_stack_size),
+                      (unsigned long long)current->user_stack_top);
             goto out;
+        }
         kern_argv = arg_ptrs;
-        KLOG_SYSCALL("[execve] path=%s argc=%d argv0=%s\n", pathname, n, n > 0 ? arg_ptrs[0] : "");
+        KLOG_SYSCALL("[execve] path=%p argc=%d argv0=%s\n", (void *)pathname, n, n > 0 ? arg_ptrs[0] : "");
     }
 
     /* envp 也必须从用户空间拷进来；以前直接传 NULL，子进程拿不到任何环境变量 */
@@ -370,8 +395,10 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
 
         int n = 0;
         rc = exec_copy_vector(envp, EXEC_MAX_ENVC, env_store, EXEC_ENV_BUF_SIZE, env_ptrs, &n);
-        if (rc < 0)
+        if (rc < 0) {
+            KLOG_WARN("[exec] envp EFAULT rc=%d envp=%p\n", rc, (void *)envp);
             goto out;
+        }
         kern_envp = env_ptrs;
     }
 
@@ -379,8 +406,25 @@ int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t 
        resolve_path() 会直接解引用它，坏指针否则就是内核 #PF。 */
     char kpath[512];
     char abs_path[512];
-    if (copy_string_from_user(pathname, kpath, (int)sizeof(kpath)) < 0)
+    if (!path_is_user) {
+        /* 已经是内核指针（execveat 的 abs_path）：直接长度检查后拷贝 */
+        size_t n = strlen(pathname);
+        if (n == 0 || n >= sizeof(kpath))
+            return -ENAMETOOLONG;
+        memcpy(kpath, pathname, n + 1);
+    } else if (copy_string_from_user(pathname, kpath, (int)sizeof(kpath)) < 0) {
+        KLOG_WARN("[exec] pathname EFAULT pid=%u tgid=%u ppid=%u name='%s' path=%p from_user=%d ip=0x%llx sp=0x%llx "
+                  "usp=0x%llx pte=0x%llx base=0x%llx next=0x%llx stack=0x%llx-0x%llx\n",
+                  current->id, current->tgid, current->parent_id, current->name, (void *)pathname,
+                  arch_trap_frame_from_user(frame) ? 1 : 0, (unsigned long long)syscall_abi_ip(frame),
+                  (unsigned long long)syscall_abi_user_sp(frame), (unsigned long long)current->user_sp,
+                  (unsigned long long)mm_vm_get_paddr(phys_to_virt((uint64_t)current->mm->pgd),
+                                                      (uint64_t)pathname & ~(PAGE_SIZE - 1U)),
+                  (unsigned long long)current->mm->mmap_base, (unsigned long long)current->mm->mmap_next,
+                  (unsigned long long)(current->user_stack_top - current->user_stack_size),
+                  (unsigned long long)current->user_stack_top);
         return -EFAULT;
+    }
     resolve_path(current->fs->cwd, kpath, abs_path, (int)sizeof(abs_path));
 
     /*
@@ -400,6 +444,16 @@ out:
     if (env_ptrs)
         kfree(env_ptrs);
     return rc;
+}
+
+int64_t sys_execve(const char *pathname, char **argv, char **envp, trap_frame_t *frame)
+{
+    return execve_common(pathname, true, argv, envp, frame);
+}
+
+int64_t sys_execve_kernel(const char *pathname, char **argv, char **envp, trap_frame_t *frame)
+{
+    return execve_common(pathname, false, argv, envp, frame);
 }
 
 void execve_handler(uint64_t regs[6], trap_frame_t *frame)
@@ -488,7 +542,7 @@ void execveat_handler(uint64_t regs[6], trap_frame_t *frame)
         }
     }
 
-    regs[0] = sys_execve(abs_path, argv, envp, frame);
+    regs[0] = sys_execve_kernel(abs_path, argv, envp, frame);
 }
 
 /* ───────────────────────────────────────────────────────────────
@@ -659,6 +713,9 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
         uint64_t __s = ALIGN_DOWN((start), PAGE_SIZE); \
         uint64_t __e = ALIGN_UP((end), PAGE_SIZE); \
         for (uint64_t va = __s; clone_copy_ok && va < __e; va += PAGE_SIZE) { \
+            /* [0,heap_end) 与 [mmap_base,mmap_next) 可能重叠; 已复制的页跳过, 避免重复 map 导致 clone 失败。 */ \
+            if (mm_vm_get_paddr(child_pgd_virt, va) != 0) \
+                continue; \
             uint64_t src_pa = mm_vm_get_paddr(parent_pgd_virt, va); \
             if (src_pa == 0) \
                 continue; \
@@ -715,6 +772,16 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
             CLONE_COPY_RANGE(parent->user_stack_top - parent->user_stack_size, parent->user_stack_top);
 
         /*
+           线程里 fork 时，parent->user_stack_top/size 在 clone 时已经被改成
+           pthread 栈（见上面 CLONE_VM 分支），上面那条覆盖不到进程主栈；
+           而子进程的 argv/envp（environ）仍然指向主栈 —— 缺页就是
+           `[exec] EFAULT vec ptr=0x6ffffe58`。这里按固定布局再补一遍主栈，
+           已复制的页由 CLONE_COPY_RANGE 的 child-PTE 检查跳过。
+        */
+        if (clone_copy_ok)
+            CLONE_COPY_RANGE(USER_STACK_TOP - USER_STACK_SIZE, USER_STACK_TOP);
+
+        /*
            动态链接器(ld-musl)那一带必须单独复制。
 
            exec 把 interp 加载在 USER_INTERP_BASE(0x40000000), 而上面三个区间
@@ -738,6 +805,26 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame)
         */
         if (clone_copy_ok && parent->mm->interp_end > USER_INTERP_BASE)
             CLONE_COPY_RANGE(USER_INTERP_BASE, parent->mm->interp_end);
+
+        /*
+           线程里 fork 时, 调用者栈是 pthread 栈(通常 mmap 在 mmap 区),
+           上面的主栈区间不一定覆盖它; 子进程 execve 时 argv/envp/路径
+           都在调用者栈上, 缺页就 EFAULT。以 parent->user_sp 为中心向下
+           复制 1 MiB(重复页由 child 已映射检查跳过)。
+        */
+        if (clone_copy_ok && parent->user_sp > PAGE_SIZE) {
+            uint64_t sp = parent->user_sp;
+            uint64_t lo = (sp > 256 * PAGE_SIZE) ? sp - 256 * PAGE_SIZE : PAGE_SIZE;
+            uint64_t sb = parent->user_stack_top - parent->user_stack_size;
+            if (sp < sb || sp >= parent->user_stack_top) {
+                KLOG_WARN("[clone] thread fork sp=0x%llx sb=0x%llx st=0x%llx base=0x%llx next=0x%llx "
+                          "sp_pte=0x%llx\n",
+                          (unsigned long long)sp, (unsigned long long)sb, (unsigned long long)parent->user_stack_top,
+                          (unsigned long long)parent->mm->mmap_base, (unsigned long long)parent->mm->mmap_next,
+                          (unsigned long long)mm_vm_get_paddr(parent_pgd_virt, sp & ~(PAGE_SIZE - 1)));
+            }
+            CLONE_COPY_RANGE(lo, sp + PAGE_SIZE);
+        }
 
 #if ARCH_X86_64
         /*
