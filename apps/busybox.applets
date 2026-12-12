@@ -1,0 +1,109 @@
+# apps/busybox.applets — Avatar OS 支持的 busybox applet 白名单
+#
+# 这个文件是**唯一事实来源**：
+#   - tools/gen_busybox_config.py 按它生成 busybox .config（其余 applet 全部
+#     `# CONFIG_<X> is not set`，源码不改一行）；
+#   - tools/build_busybox.sh 按它编三架构静态 busybox 到 apps/busybox-<arch>；
+#   - tools/busybox_smoke.sh 在 guest 里逐个跑功能用例；
+#   - tools/make_rootfs.sh 按它在 /bin 下建硬链接；
+#   - docs/BUSYBOX.md 是给人看的支持矩阵（同源）。
+#
+# 加一个 applet 的门槛（三条都满足才加）：
+#   1. 它依赖的 syscall 内核已经支持（见 docs/SYSCALL_IMPLEMENTATION.md）；
+#   2. tools/busybox_smoke.sh 里给它补一条**功能**用例（不是 --help）；
+#   3. 在 guest 里跑 `sh tools/busybox_smoke.sh` 全绿。
+#
+# 格式：一行一个 applet 名（和 `busybox --list` 一致）；# 开头是注释。
+# busybox 本身不在这里（它是主程序，由 build 脚本安装为 /busybox）。
+
+# ── shell 与测试 ────────────────────────────────────────────────
+busybox
+sh
+ash
+[
+[[
+test
+true
+false
+echo
+printf
+pwd
+
+# ── 文件 ────────────────────────────────────────────────────────
+ls
+cat
+cp
+mv
+rm
+mkdir
+rmdir
+chmod
+chown
+stat
+install
+mktemp
+dd
+sync
+
+# ── 文本处理 ────────────────────────────────────────────────────
+grep
+sed
+awk
+head
+tail
+sort
+uniq
+tr
+cut
+wc
+od
+tee
+comm
+cmp
+diff
+paste
+seq
+expr
+xargs
+find
+basename
+dirname
+which
+md5sum
+sha256sum
+base64
+
+# ── 归档 ────────────────────────────────────────────────────────
+tar
+gzip
+gunzip
+
+# ── 进程 / 系统信息 ─────────────────────────────────────────────
+ps
+kill
+free
+uptime
+uname
+id
+hostname
+whoami
+date
+sleep
+timeout
+env
+printenv
+mount
+du
+less
+more
+vi
+tty
+stty
+clear
+
+# ── 网络 ────────────────────────────────────────────────────────
+ip
+ping
+nc
+wget
+route

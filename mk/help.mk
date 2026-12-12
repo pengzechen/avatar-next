@@ -72,6 +72,7 @@ help:
 	@echo "  run-net       Build and run QEMU with rootfs and virtio-net"
 	@echo "  run-fs        Build and run kernel with rootfs (busybox shell)"
 	@echo "  fetch-bins    Download binary assets (rootfs/guest/busybox) from"
+	@echo "  busybox       Rebuild busybox from source using apps/busybox.applets"
 	@echo "                the avatar-bins GitHub release; verifies sha256"
 	@echo "  rootfs        Build ext4 rootfs image (LTP + guest + apps)"
 	@echo "  AI_ROOTFS=1   rootfs 只装 AI 运行时: /bin/yolo-detect + /models"

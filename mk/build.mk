@@ -1,7 +1,7 @@
 # mk/build.mk — 顶层目标、编译/链接规则、kallsyms、clean
 
 # ─── §10  顶层目标声明 ───────────────────────────────────────────────────────────
-.PHONY: all clean clean-all help klog kernel run run-net rootfs run-fs run-fs-mbr test-fat test-pthread test-mutex test-vmm test-guest-linux test-ltp fetch-bins env epoll-perf test-epoll-perf racetest task-ipc task-completion dmatest drmtest test-string test-panic rtps rtctl format format-check apidoc apidoc-check submodules check-submodules
+.PHONY: all clean clean-all help klog kernel busybox run run-net rootfs run-fs run-fs-mbr test-fat test-pthread test-mutex test-vmm test-guest-linux test-ltp fetch-bins env epoll-perf test-epoll-perf racetest task-ipc task-completion dmatest drmtest test-string test-panic rtps rtctl format format-check apidoc apidoc-check submodules check-submodules
 
 all: klog
 

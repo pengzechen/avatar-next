@@ -265,3 +265,13 @@ drmtest:
 	@echo "drmtest requires NPU=rknpu (see Makefile section 6b)"
 	@exit 1
 endif
+
+# ─── busybox（按 apps/busybox.applets 白名单裁剪）─────────────────────────────
+#
+# 产物 apps/busybox-<arch> 和 tools/fetch_bins.sh 拉的是同一个路径：先
+# fetch-bins 拿到基线，再 make busybox 用白名单覆盖；之后 make rootfs 安装它。
+# 白名单/验证方式见 docs/BUSYBOX.md。
+busybox:
+	@$(TOOLS_DIR)/build_busybox.sh $(ARCH)
+
+.PHONY: busybox

@@ -67,18 +67,21 @@ if [ -f "apps/busybox-$ARCH" ]; then
     # inode，mkfs.ext4 -d 会原样保留（已验证），busybox 靠 argv[0] 认 applet，
     # 所以 /bin/ls 和 /busybox 同 inode 与原行为完全等价。
     # 不用符号链接：exec 路径不必依赖 readlink，和原来的独立文件最接近。
-    for applet in sh ls cat echo printf pwd mkdir rmdir rm cp mv ln grep find ps kill dd time \
-                  mkfifo mknod \
-                  uname id hostname whoami ifconfig route netstat ip ping nc wget \
-                  vi sed awk head tail sort uniq tr cut date sleep touch \
-                  chmod chown mount umount df du free uptime dmesg less more \
-                  env printenv mktemp tar gzip gunzip md5sum sha256sum base64 \
-                  test [ expr seq xargs wc od tee comm diff cmp paste stat \
-                  nproc install timeout \
-                  dirname basename readlink realpath which \
-                  tty stty clear busybox; do
-        ln "$ROOTFS_STAGE/busybox" "$ROOTFS_STAGE/bin/$applet"
-    done
+    # applet 清单来自 apps/busybox.applets（和 busybox 的 .config、文档同源）。
+    # 不在清单里的 applet 不进 /bin —— 用户敲 `touch` 会得到 "not found"，
+    # 而不是一个"成功但什么都没做"的假象。
+    if [ -f apps/busybox.applets ]; then
+        while IFS= read -r applet; do
+            case "$applet" in ''|'#'*) continue ;; esac
+            ln "$ROOTFS_STAGE/busybox" "$ROOTFS_STAGE/bin/$applet"
+        done < apps/busybox.applets
+    else
+        echo "  WARN: apps/busybox.applets 不存在，退回安装全部 applet 链接"
+        "$ROOTFS_STAGE/busybox" --install -s "$ROOTFS_STAGE/bin" 2>/dev/null || true
+    fi
+
+    # 支持矩阵也装一份进 guest，方便用户直接 `cat /etc/busybox.applets`
+    cp apps/busybox.applets "$ROOTFS_STAGE/etc/busybox.applets"
     echo "  [busybox + applets installed (hardlinked)]"
 else
     echo "ERROR: apps/busybox-$ARCH 不存在（rootfs 会没有 shell）"
