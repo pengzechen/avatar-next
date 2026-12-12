@@ -11,14 +11,13 @@
 #include "string.h"
 
 #include "lwip/etharp.h"
+#include "lwip/snmp.h"
 #include "lwip/pbuf.h"
 
 #include "netif/ethernet.h"
 
 static err_t avatar_linkoutput(struct netif *netif, struct pbuf *p)
 {
-    (void)netif;
-
     uint8_t frame[NETDEV_FRAME_MAX];
     size_t off = 0;
     for (struct pbuf *q = p; q != NULL; q = q->next) {
@@ -32,7 +31,13 @@ static err_t avatar_linkoutput(struct netif *netif, struct pbuf *p)
             break;
     }
 
-    return netdev_send(frame, off) == 0 ? ERR_OK : ERR_IF;
+    if (netdev_send(frame, off) != 0)
+        return ERR_IF;
+
+    /* ifconfig 的 TX 计数（和 lo 用同一套 MIB2 计数器） */
+    MIB2_STATS_NETIF_ADD(netif, ifoutoctets, p->tot_len);
+    MIB2_STATS_NETIF_INC(netif, ifoutucastpkts);
+    return ERR_OK;
 }
 
 err_t avatar_netif_init(struct netif *netif)
@@ -97,6 +102,10 @@ void avatar_lwip_poll_rx(struct netif *netif)
         }
 
         pbuf_realloc(p, (u16_t)n);
+
+        /* ifconfig 的 RX 计数（和 lo 用同一套 MIB2 计数器） */
+        MIB2_STATS_NETIF_ADD(netif, ifinoctets, p->tot_len);
+        MIB2_STATS_NETIF_INC(netif, ifinucastpkts);
 
         rx_count++;
         /* 与 netdev.c 的 rx 日志同一级别 + 同一模块位：同一个包可能被两层

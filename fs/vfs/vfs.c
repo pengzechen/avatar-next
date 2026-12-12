@@ -18,6 +18,7 @@
 #include "linux/io/epoll.h"
 #include "linux/io/eventfd.h"
 #include "linux/net/ksocket.h"
+#include "net/net.h"
 #include "linux/syscall_internal.h"
 #include "mm/kmalloc.h"
 #include "string.h"
@@ -770,17 +771,12 @@ static const vfs_file_ops_t pty_ops = {
 static int socket_file_ioctl(vfs_file_t *file, uint64_t req, void *argp)
 {
     (void)file;
-    /* busybox `ip addr` 会无条件查 txqueuelen（SIOCGIFTXQLEN = 0x8942）；
-       不实现就会打一行 "SIOCGIFTXQLEN: Not a tty" 并在链接信息中间断行。 */
-    if ((uint32_t)req == 0x8942U) {
-        int qlen = 1000;
-        if (!argp)
-            return -14; /* EFAULT */
-        if (copy_to_user_bytes(&qlen, (char *)argp + 16 /* ifr_name[16] 之后 */, sizeof(qlen)) < 0)
-            return -14;
-        return 0;
-    }
-    return -38; /* ENOSYS：让 ioctl_handler 继续走默认 ENOTTY */
+    /*
+       ifreq 家族（SIOCGIFCONF/SIOCGIFFLAGS/...）交给 net 子系统 —— busybox
+       的 ifconfig 走这套老接口（`ip` 走 rtnetlink）。不认识的命令返回
+       ENOSYS，由 ioctl_handler 落 ENOTTY。
+    */
+    return net_ifioctl((uint32_t)req, argp);
 }
 
 static const vfs_file_ops_t socket_ops = {

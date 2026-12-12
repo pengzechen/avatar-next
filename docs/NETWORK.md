@@ -96,6 +96,45 @@ default via 192.168.100.1 dev av0  src 192.168.100.2
 它会 100% 丢包；执行 `ip route replace default via 192.168.1.1` 后
 default 变成 wl0，`ping baidu` 才走 WiFi（实测 2/2，50–290 ms）。
 
+### ifconfig（传统 socket ioctl，2026-12）
+
+rootfs 里的 `/bin/ifconfig` 也是 busybox applet。它和 `ip` **不是同一条路**：
+`ip` 走 rtnetlink，`ifconfig` 走 1990 年代那套 `AF_INET` socket ioctl
+（实现在 `kernel/linux/net/ifioctl.c`）：
+
+```text
+socket(AF_INET, SOCK_DGRAM)
+  → SIOCGIFCONF      枚举 lo / av0 / wl0
+  → SIOCGIFFLAGS / SIOCGIFADDR / SIOCGIFNETMASK / SIOCGIFBRDADDR /
+    SIOCGIFHWADDR / SIOCGIFMTU / SIOCGIFTXQLEN / SIOCGIFINDEX
+```
+
+数据源和 rtnetlink 相同（`net_get_loop_info` / `net_get_info` /
+`net_get_wifi_info`），所以 `ifconfig` 和 `ip addr` 不会给出两套说法。
+`/proc/net/dev` 也补上了（v2 格式），否则 busybox 每次都会先打一行
+"can't open /proc/net/dev"。
+
+收发计数器是**真实值**，统一走 lwIP 的 per-netif MIB2 计数：
+
+- `lo`：lwIP 在 `netif_loop_output` / `netif_poll` 里自己维护；
+- `av0`：`netif_avatar.c` 在 `avatar_linkoutput`（TX）和收包 poll（RX）里补；
+- 只开了 `MIB2_STATS`，其它 `LINK_STATS`/`IP_STATS` 等全局统计显式关闭
+  （`net/lwip_port/lwipopts.h`），热路径上只有一次 per-netif 自增。
+
+所以 `ping` 之后 `ifconfig` 的 `RX/TX packets/bytes` 会跟着涨，
+`ping 127.0.0.1` 涨的是 `lo`。计数器是 u32（和 lwIP 一致），4G 回绕。
+
+```bash
+ifconfig            # lo + av0 全量信息（地址/掩码/广播/MAC/MTU/flags）
+ifconfig av0        # 单张卡
+```
+
+**只读**：`ifconfig av0 10.0.0.1`、`ifconfig av0 up` 需要 `SIOCSIFADDR` /
+`SIOCSIFFLAGS` 这些写方向 ioctl，返回 `Operation not supported`（不会假装
+成功）。改地址/默认路由仍走 rtnetlink（`ip route replace default via ...`）。
+顺带：`SIOCGIFINDEX` 现在有了，busybox `ip` 的 `dev <name>` 依赖的
+`if_nametoindex()` 不再是缺口。
+
 ### 回环接口 lo（2026-12）
 
 `lo` 的用途是让同一台 Avatar 上的进程互相通信，不再被迫绕 QEMU 宿主：

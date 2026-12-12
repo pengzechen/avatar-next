@@ -239,6 +239,7 @@ typedef struct task task_t;
 #define EBADF         9
 #define EIO           5
 #define ENXIO         6
+#define ENODEV        19
 #define E2BIG         7
 #define ENOEXEC       8
 #define EINVAL        22

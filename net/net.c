@@ -125,10 +125,9 @@ void net_init(void)
        真正唤醒 net-poll 的钩子。
     */
 
-    KLOG_INFO("[net] IPv4 addr=%u.%u.%u.%u mask=%u.%u.%u.%u gw=%u.%u.%u.%u\n",
-              ip4_addr1(&ipaddr), ip4_addr2(&ipaddr), ip4_addr3(&ipaddr), ip4_addr4(&ipaddr),
-              ip4_addr1(&netmask), ip4_addr2(&netmask), ip4_addr3(&netmask), ip4_addr4(&netmask),
-              ip4_addr1(&gw), ip4_addr2(&gw), ip4_addr3(&gw), ip4_addr4(&gw));
+    KLOG_INFO("[net] IPv4 addr=%u.%u.%u.%u mask=%u.%u.%u.%u gw=%u.%u.%u.%u\n", ip4_addr1(&ipaddr), ip4_addr2(&ipaddr),
+              ip4_addr3(&ipaddr), ip4_addr4(&ipaddr), ip4_addr1(&netmask), ip4_addr2(&netmask), ip4_addr3(&netmask),
+              ip4_addr4(&netmask), ip4_addr1(&gw), ip4_addr2(&gw), ip4_addr3(&gw), ip4_addr4(&gw));
 #if !defined(PLATFORM_RK3588)
     dhcp_server_init(&ipaddr, &netmask, &lease);
 #endif
@@ -157,6 +156,12 @@ static void fill_net_info(struct netif *n, net_info_t *out, const char *name, bo
     out->mtu = loop ? 65536U : n->mtu;
     out->up = netif_is_up(n) != 0;
     out->link_up = netif_is_link_up(n) != 0;
+#if MIB2_STATS
+    out->rx_packets = n->mib2_counters.ifinucastpkts + n->mib2_counters.ifinnucastpkts;
+    out->tx_packets = n->mib2_counters.ifoutucastpkts + n->mib2_counters.ifoutnucastpkts;
+    out->rx_bytes = n->mib2_counters.ifinoctets;
+    out->tx_bytes = n->mib2_counters.ifoutoctets;
+#endif
     out->index = netif_get_index(n);
     out->loop = loop;
 }

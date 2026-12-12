@@ -35,7 +35,7 @@
 #include "linux/io/epoll.h"                                       /* EPOLLIN/EPOLLOUT：pseudo_poll 的兜底返回值 */
 #include "linux/syscall_trace.h"                                  /* /proc/syscalls */
 #include "debug/backtrace.h"                                      /* /proc/backtrace */
-#include "net/net.h"                                             /* /proc/netpoll 实验统计 */
+#include "net/net.h"                                              /* /proc/netpoll 实验统计 */
 
 /* ── Urandom LFSR ─────────────────────────────────────────────── */
 static uint64_t g_lfsr = 0xDEADBEEFCAFEBABEULL;
@@ -75,7 +75,6 @@ static int wifi_read(int nid, uint64_t off, void *buf, size_t len)
         total = 0;
     return pfs_copy_out(off, buf, len, tmp, (size_t)total);
 }
-
 
 /* /dev/null */
 static int null_read(int nid, uint64_t off, void *buf, size_t len)
@@ -172,19 +171,17 @@ static int auxv_read(int nid, uint64_t off, void *buf, size_t len)
     (void)nid;
 #if ARCH_RISCV64
     /* Linux RISC-V: 每个 ISA 字母映射成 (1 << (letter - 'A')) */
-    const uint64_t hwcap = (1UL << ('i' - 'a')) | (1UL << ('m' - 'a')) |
-                           (1UL << ('a' - 'a')) | (1UL << ('f' - 'a')) |
-                           (1UL << ('d' - 'a')) | (1UL << ('c' - 'a')) |
-                           (1UL << ('v' - 'a'));
+    const uint64_t hwcap = (1UL << ('i' - 'a')) | (1UL << ('m' - 'a')) | (1UL << ('a' - 'a')) | (1UL << ('f' - 'a')) |
+                           (1UL << ('d' - 'a')) | (1UL << ('c' - 'a')) | (1UL << ('v' - 'a'));
 #else
     const uint64_t hwcap = 0;
 #endif
     static const uint64_t auxv[] = {
-        6, 4096,      /* AT_PAGESZ */
-        17, 100,      /* AT_CLKTCK */
-        16, 0,        /* AT_HWCAP  (占位, 下面按架构替换) */
-        26, 0,        /* AT_HWCAP2 */
-        0, 0,         /* AT_NULL */
+        6,  4096, /* AT_PAGESZ */
+        17, 100,  /* AT_CLKTCK */
+        16, 0,    /* AT_HWCAP  (占位, 下面按架构替换) */
+        26, 0,    /* AT_HWCAP2 */
+        0,  0,    /* AT_NULL */
     };
     uint64_t tmp[sizeof(auxv) / sizeof(auxv[0])];
 
@@ -259,6 +256,65 @@ static int netpoll_read(int nid, uint64_t off, void *buf, size_t len)
     pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), " busy_ms=");
     pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), n2);
     pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "\n");
+    return pfs_copy_out(off, buf, len, tmp, pos);
+}
+
+/* /proc/net/dev 的一列：右对齐 8 字符写一个计数器 */
+static size_t put_netstat(char *buf, size_t pos, size_t cap, uint32_t v)
+{
+    char nb[16];
+    size_t start = pos;
+    int n = u64_to_dec(nb, v);
+
+    if (n < 0)
+        n = 0;
+    for (int i = n; i < 8; i++)
+        pos += (size_t)pfs_puts(buf, pos, cap, " ");
+    pos += (size_t)pfs_puts(buf, pos, cap, nb);
+    return pos - start; /* 调用处是 pos += ...，这里只能返回"写了多少" */
+}
+
+/* /proc/net/dev：ifconfig 的统计来源（v2 格式，16 列）。
+   内核没有逐包计数器，数值如实写 0 —— 至少让 ifconfig 不去报
+   "can't open /proc/net/dev"，并正确列出 lo/av0/wl0。 */
+static int netdev_read(int nid, uint64_t off, void *buf, size_t len)
+{
+    (void)nid;
+    char tmp[512];
+    net_info_t all[3];
+    int n = 0;
+    size_t pos = 0;
+
+    for (int i = 0; i < 3; i++) {
+        net_info_t t;
+        bool ok = (i == 0)   ? (net_get_loop_info(&t) == 0)
+                  : (i == 1) ? (net_get_info(&t) == 0)
+                             : (net_get_wifi_info(&t) == 0);
+        if (ok)
+            all[n++] = t;
+    }
+
+    pos += (size_t)pfs_puts(
+        tmp, pos, sizeof(tmp),
+        "Inter-|   Receive                                                |  Transmit\n"
+        " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo "
+        "colls carrier compressed\n");
+    for (int i = 0; i < n; i++) {
+        pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "    ");
+        pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), all[i].name);
+        pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), ":");
+        /* RX: bytes packets errs drop fifo frame compressed multicast */
+        pos += put_netstat(tmp, pos, sizeof(tmp), all[i].rx_bytes);
+        pos += put_netstat(tmp, pos, sizeof(tmp), all[i].rx_packets);
+        for (int f = 0; f < 6; f++)
+            pos += put_netstat(tmp, pos, sizeof(tmp), 0);
+        /* TX: bytes packets errs drop fifo colls carrier compressed */
+        pos += put_netstat(tmp, pos, sizeof(tmp), all[i].tx_bytes);
+        pos += put_netstat(tmp, pos, sizeof(tmp), all[i].tx_packets);
+        for (int f = 0; f < 6; f++)
+            pos += put_netstat(tmp, pos, sizeof(tmp), 0);
+        pos += (size_t)pfs_puts(tmp, pos, sizeof(tmp), "\n");
+    }
     return pfs_copy_out(off, buf, len, tmp, pos);
 }
 
@@ -582,8 +638,7 @@ static const pseudo_node_t g_nodes[] = {
        mmap 的特殊路径在 kernel/linux/mm/mmap.c（按 block 逐块映射，
        因为 cluster1 的物理地址在 0x2000000，和 cluster0 不连续）。
     */
-    { "/dev/tcm", PSEUDO_CHR, MODE_CHRW, (10U << 8) | 202U, NULL, null_write, tcm_dev_ioctl, NULL, NULL, NULL,
-      NULL },
+    { "/dev/tcm", PSEUDO_CHR, MODE_CHRW, (10U << 8) | 202U, NULL, null_write, tcm_dev_ioctl, NULL, NULL, NULL, NULL },
 #endif
 
     /* ── /proc 条目 ────────────────────────────────────── */
@@ -595,6 +650,8 @@ static const pseudo_node_t g_nodes[] = {
     { "/proc/version", PSEUDO_REG, MODE_REG, 0, version_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/uptime", PSEUDO_REG, MODE_REG, 0, uptime_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/netpoll", PSEUDO_REG, MODE_REG, 0, netpoll_read, NULL, NULL, NULL, NULL, NULL, NULL },
+    { "/proc/net", PSEUDO_DIR, MODE_DIR, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL },
+    { "/proc/net/dev", PSEUDO_REG, MODE_REG, 0, netdev_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/rtstat", PSEUDO_REG, MODE_REG, 0, rtstat_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/rtworkers", PSEUDO_REG, MODE_REG, 0, rtworkers_read, NULL, NULL, NULL, NULL, NULL, NULL },
     { "/proc/mounts", PSEUDO_REG, MODE_REG, 0, mounts_read, NULL, NULL, NULL, NULL, NULL, NULL },

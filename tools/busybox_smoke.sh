@@ -147,6 +147,7 @@ test_applet() {
 
     # ── 网络 ──
     ip)       run ip "ip addr | grep -q 127.0.0.1" ;;
+    ifconfig) run ifconfig "ifconfig | grep -q 'av0' && ifconfig lo | grep -q 127.0.0.1" ;;
     ping)     run ping "timeout 4 ping -c1 -W1 127.0.0.1 2>&1 | grep -q '1 packets received'" ;;
     nc)       run nc "nc --help 2>&1 | grep -qi usage" ;;
     wget)     run wget "wget --help 2>&1 | grep -qi usage" ;;

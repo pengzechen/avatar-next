@@ -19,10 +19,10 @@
 #define LWIP_UDP      1
 #define LWIP_RAW      1
 
-#define LWIP_DHCP      1
+#define LWIP_DHCP 1
 /* 不做 ACD（地址冲突检测）：少一个 acd.c 依赖，DHCP 拿到 offer 直接绑定 */
 #define LWIP_DHCP_DOES_ACD_CHECK 0
-#define LWIP_DNS       0
+#define LWIP_DNS                 0
 /* 允许 SO_REUSEADDR：python -m http.server 退出后立刻重启时，
    TIME_WAIT 的旧 pcb 不应把监听端口锁死（否则 bind 报 EADDRINUSE）。 */
 #define SO_REUSE       1
@@ -32,14 +32,42 @@
 #define LWIP_NETCONN   0
 #define LWIP_NETIF_API 0
 
-#define LWIP_STATS 0
+/*
+   ifconfig / /proc/net/dev 的接口收发计数。
+
+   只开 per-netif 的 MIB2 计数器：lwIP 在 netif_loop_output / netif_poll
+   里自动维护 lo 的收发，av0 的收发由 netif_avatar.c 补。LWIP_STATS=1 是
+   MIB2_STATS 的前提（opt.h 在 LWIP_STATS=0 时会把 MIB2_STATS 强制成 0）；
+   其它全局统计显式关掉，避免 LINK_STATS/IP_STATS 等在热路径上每包多一次
+   全局累加。
+*/
+#define LWIP_STATS         1
+#define MIB2_STATS         1
+#define LINK_STATS         0
+#define ETHARP_STATS       0
+#define IP_STATS           0
+#define IPFRAG_STATS       0
+#define ICMP_STATS         0
+#define IGMP_STATS         0
+#define UDP_STATS          0
+#define TCP_STATS          0
+#define MEM_STATS          0
+#define MEMP_STATS         0
+#define SYS_STATS          0
+#define IP6_STATS          0
+#define ICMP6_STATS        0
+#define IP6_FRAG_STATS     0
+#define MLD6_STATS         0
+#define ND6_STATS          0
+#define LWIP_STATS_DISPLAY 0
+
 #define LWIP_DEBUG 0
 
 #define MEM_LIBC_MALLOC 0
 #define MEMP_MEM_MALLOC 0
 #define MEM_ALIGNMENT   8
 /* 大文件下载（pip/scp）时 TX 侧会同时挂多个 pbuf；64 KiB 太小。 */
-#define MEM_SIZE        (512 * 1024)
+#define MEM_SIZE (512 * 1024)
 
 /* 接收窗口 44*MSS≈62.7 KiB，需要足够的 pbuf 池来承接在途数据。 */
 #define PBUF_POOL_SIZE    256
@@ -49,14 +77,14 @@
 #define MEMP_NUM_TCP_PCB        32
 #define MEMP_NUM_TCP_PCB_LISTEN 8
 /* 至少 >= TCP_SND_QUEUELEN + 1；留足重传/接收侧 OOSEQ 的余量。 */
-#define MEMP_NUM_TCP_SEG        256
-#define MEMP_NUM_NETBUF         0
-#define MEMP_NUM_NETCONN        0
+#define MEMP_NUM_TCP_SEG 256
+#define MEMP_NUM_NETBUF  0
+#define MEMP_NUM_NETCONN 0
 
-#define TCP_MSS                    1460
+#define TCP_MSS 1460
 /* 32*MSS=46.7 KiB 的发送缓冲；对应队列至少 2*SND_BUF/MSS=64。 */
-#define TCP_SND_BUF                (32 * TCP_MSS)
-#define TCP_SND_QUEUELEN           128
+#define TCP_SND_BUF      (32 * TCP_MSS)
+#define TCP_SND_QUEUELEN 128
 /* 44*1460=64240 < 65535，避免依赖 TCP window scaling。 */
 #define TCP_WND                    (44 * TCP_MSS)
 #define TCP_LISTEN_BACKLOG         1

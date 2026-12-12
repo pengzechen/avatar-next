@@ -47,6 +47,11 @@ typedef struct {
     uint32_t mtu;
     bool up;
     bool link_up;
+    /* MIB2 接口计数（ifconfig / /proc/net/dev）。lwIP 的计数器是 u32，会回绕。 */
+    uint32_t rx_packets;
+    uint32_t tx_packets;
+    uint32_t rx_bytes;
+    uint32_t tx_bytes;
     /*
        lwIP 的接口序号（num+1），rtnetlink 的 ifi_index/ifa_index/
        RTA_OIF 用它。lo 是 1、av0 是 2 —— lo 由 lwip_init() 里的
@@ -65,6 +70,15 @@ int net_get_wifi_info(net_info_t *out);
 
 /* 当前默认 netif（av0 或 wl0）的快照，供 `ip route` 生成默认路由。 */
 int net_get_default_info(net_info_t *out);
+
+/*
+   传统 AF_INET socket ioctl（ifconfig 用的 ifreq 接口）。
+
+   cmd 是 SIOCGIFCONF/SIOCGIFFLAGS/SIOCGIFADDR/... 这些；uarg 是用户态
+   struct ifreq（或 struct ifconf）指针，函数内部走 copy_*_user_bytes。
+   返回 0 或 -errno；不认识的 cmd 返回 -ENOSYS（ioctl_handler 会落 ENOTTY）。
+*/
+int net_ifioctl(uint32_t cmd, void *uarg);
 
 /* 按 lwIP interface index 切换默认 netif（只允许 av0 / wl0）。 */
 int net_set_default_by_index(int index);

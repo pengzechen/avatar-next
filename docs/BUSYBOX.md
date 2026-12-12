@@ -19,14 +19,14 @@ sh /bin/busybox-smoke        # rootfs 自带；或把 tools/busybox_smoke.sh 拷
 ```
 
 `tools/busybox_smoke.sh` 对清单里的**每个** applet 都有一条功能用例
-（不是 `--help`）。当前基线：**80/80 PASS**。清单里出现没有用例的 applet
+（不是 `--help`）。当前基线：**81/81 PASS**。清单里出现没有用例的 applet
 会记 `SKIP` 并非零退出 —— 白名单不允许"没验证过"的条目。
 
 ```
-SUMMARY: PASS=80 FAIL=0 SKIP=0 total=80
+SUMMARY: PASS=81 FAIL=0 SKIP=0 total=81
 ```
 
-## 支持的 applet（80）
+## 支持的 applet（81）
 
 | 类别 | applet |
 |---|---|
@@ -36,7 +36,7 @@ SUMMARY: PASS=80 FAIL=0 SKIP=0 total=80
 | 校验/编码 | `md5sum` `sha256sum` `base64` |
 | 归档 | `tar` `gzip` `gunzip` |
 | 进程 / 系统 | `ps` `kill` `free` `uptime` `uname` `id` `hostname` `whoami` `date` `sleep` `timeout` `env` `printenv` `mount` `du` `less` `more` `vi` `tty` `stty` `clear` |
-| 网络 | `ip` `ping` `nc` `wget` `route` |
+| 网络 | `ip` `ifconfig` `ping` `nc` `wget` `route` |
 
 要点：
 
@@ -44,7 +44,13 @@ SUMMARY: PASS=80 FAIL=0 SKIP=0 total=80
 - `mount` 目前只读 `/proc/mounts`（没有挂载动作）；`umount` 依赖 `umount2`，
   内核没有 → 不在清单里。
 - `ps` / `free` / `du` 读的是内核的 `/proc` 子集，见 `fs/pseudofs/`。
-- `ip` / `route` 走 netlink + ioctl；`netstat` 需要 `/proc/net/*`，内核还没有 → 不在清单里。
+- `ip` / `route` 走 rtnetlink；`ifconfig` 走老的 AF_INET socket ioctl
+  （`SIOCGIFCONF` 一套，实现在 `kernel/linux/net/ifioctl.c`），两者数据同源。
+  `ifconfig` **只读**：改地址/掩码/up-down 的 `SIOCS*` 返回 `EOPNOTSUPP`
+  （"Operation not supported"），不会假装成功；写路径目前只有 rtnetlink
+  的默认路由。
+- `netstat` 需要 `/proc/net/{tcp,udp,...}`，内核还没有 → 不在清单里
+  （`/proc/net/dev` 已提供，供 ifconfig 显示接口）。
 - `vi` / `less` / `more` 是交互式命令，用 `ssh -tt` 登录后使用。
 
 ## 明确不支持（及原因）
@@ -59,7 +65,6 @@ SUMMARY: PASS=80 FAIL=0 SKIP=0 total=80
 | `mkfifo` / `mknod` | FIFO 类型没有真正落到 inode（创建出来是普通文件）；`mknod` 只接受 S_IFIFO |
 | `df` | `statfs` 能返回数据，但 `df` 拿 `/proc/mounts` 找不到 "/" 挂载项 |
 | `netstat` | 没有 `/proc/net/{tcp,tcp6,...}` |
-| `ifconfig` | 依赖的 socket ioctl 未实现（`ip` 可以替代） |
 | `dmesg` | 没有 `syslog(2)` |
 | `nproc` | `sched_getaffinity` 未实现（返回 ENOSYS） |
 | `umount` | `umount2` 未实现 |
@@ -89,5 +94,5 @@ SUMMARY: PASS=80 FAIL=0 SKIP=0 total=80
 - 编译静态、**非 PIE**（`EXTRA_CFLAGS=-fno-pie EXTRA_LDFLAGS=-no-pie`）：
   musl 交叉 gcc 默认产出 static-PIE，而 static-PIE 启动时的自举重定位在
   Avatar 上会 SIGSEGV；普通静态可执行文件没有这一步。
-- 产物体积约 530 KB（80 applet，strip 后更小）；`make_rootfs.sh` 在 `/bin`
+- 产物体积约 530 KB（81 applet，strip 后更小）；`make_rootfs.sh` 在 `/bin`
   下用硬链接安装，不额外占镜像空间，并把清单装到 `/etc/busybox.applets`。
