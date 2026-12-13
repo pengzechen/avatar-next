@@ -9,6 +9,7 @@
 
 #include "types.h"
 #include "list.h"
+#include "spinlock.h"
 
 struct task;
 
@@ -27,6 +28,11 @@ typedef struct {
     struct task *blocked_reader;
     struct task *blocked_writer;
     bool fifo_node; /* named FIFO 的节点自身引用（1/1），不是真实的 open 端 */
+    /*
+       SMP 下 read/write 是两个任务并发改 rd/wr/count；没有锁时会出现
+       丢更新/重复读。实测 `dd if=big bs=64k | cat > out` 会多出字节。
+    */
+    spinlock_t lock;
 } pipe_t;
 
 int pipe_alloc(struct task *task, int fds_out[2]);

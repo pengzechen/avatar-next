@@ -221,45 +221,56 @@ int pipe_read_endpoint(int pipe_idx, void *buf, size_t count, bool nonblock)
 
     uint8_t *dst = (uint8_t *)buf;
     size_t total = 0;
+    uint64_t irq;
 
-    while (total == 0) {
+    for (;;) {
+        spin_lock_irqsave(&p->lock, &irq);
         while (p->count > 0 && total < count) {
             dst[total++] = p->buf[p->rd % PIPE_BUF_SIZE];
             p->rd++;
             p->count--;
         }
-        /* 已有数据就先返回数据 —— 信号和数据的优先级上, Linux 也是数据优先 */
-        if (total > 0)
-            break;
-        if (pipe_writers(p) <= 0)
-            return 0;
+        bool eof = (pipe_writers(p) <= 0);
+        spin_unlock_irqrestore(&p->lock, irq);
 
-        /* O_NONBLOCK：没数据立刻返回 EAGAIN, 绝不睡。
-           放在 EINTR 判断之前：非阻塞本来就不睡, 没有"被信号打断"可言；
-           pending 信号仍会在本次 syscall 返回边界被投递。
-        */
+        /* 已有数据就先返回数据 —— 信号和数据的优先级上, Linux 也是数据优先 */
+        if (total > 0 || eof)
+            break;
         if (nonblock)
             return -11; /* -EAGAIN */
-
-        /* 别带着 pending 的信号睡下去：睡下去只能等下个事件才醒,
-           而信号本身不会唤醒它(除非 itimer 那条路显式 unblock)。
-        */
         if (pipe_interrupts())
             return -4; /* -EINTR */
 
-        p->blocked_reader = task_current();
+        /* 重新检查后再睡：尽量缩小“解锁→task_block”之间漏写入的窗口 */
+        spin_lock_irqsave(&p->lock, &irq);
+        if (p->count == 0 && pipe_writers(p) > 0)
+            p->blocked_reader = task_current();
+        else
+            p->blocked_reader = NULL;
+        bool wait = (p->blocked_reader != NULL);
+        spin_unlock_irqrestore(&p->lock, irq);
+        if (!wait)
+            continue;
+
         task_block(NULL);
-        p->blocked_reader = NULL;
+
+        spin_lock_irqsave(&p->lock, &irq);
+        if (p->blocked_reader == task_current())
+            p->blocked_reader = NULL;
+        spin_unlock_irqrestore(&p->lock, irq);
     }
 
-    if (p->blocked_writer) {
-        task_t *w = p->blocked_writer;
-        p->blocked_writer = NULL;
-        task_unblock(w);
+    if (total > 0) {
+        spin_lock_irqsave(&p->lock, &irq);
+        struct task *w = p->blocked_writer;
+        if (w)
+            p->blocked_writer = NULL;
+        spin_unlock_irqrestore(&p->lock, irq);
+        if (w)
+            task_unblock(w);
     }
 
     fd_notify_waiters(p->wr_pool_idx, EPOLLOUT);
-
     return (int)total;
 }
 
@@ -276,38 +287,51 @@ int pipe_write_endpoint(int pipe_idx, const void *buf, size_t count, bool nonblo
 
     const uint8_t *src = (const uint8_t *)buf;
     size_t total = 0;
+    uint64_t irq;
 
     while (total < count) {
+        spin_lock_irqsave(&p->lock, &irq);
         while (p->count < PIPE_BUF_SIZE && total < count) {
             p->buf[p->wr % PIPE_BUF_SIZE] = src[total++];
             p->wr++;
             p->count++;
         }
 
-        if (p->blocked_reader) {
-            task_t *r = p->blocked_reader;
+        struct task *r = p->blocked_reader;
+        if (total > 0)
             p->blocked_reader = NULL;
-            task_unblock(r);
-        }
 
-        fd_notify_waiters(p->rd_pool_idx, EPOLLIN);
-
-        if (total < count) {
-            if (pipe_readers(p) <= 0) {
-                task_send_signal(task_current(), SIGPIPE);
-                return total > 0 ? (int)total : -32;
-            }
-
-            /* O_NONBLOCK：缓冲区满时立刻返回。已经写进去一部分就先返回
-               那部分 —— Linux 对管道也是"部分写"语义, 不是丢弃。
-            */
-            if (nonblock)
-                return total > 0 ? (int)total : -11; /* -EAGAIN */
-
+        bool readers = (pipe_readers(p) > 0);
+        bool need_block = (total < count) && readers && !nonblock;
+        if (need_block)
             p->blocked_writer = task_current();
-            task_block(NULL);
-            p->blocked_writer = NULL;
+        spin_unlock_irqrestore(&p->lock, irq);
+
+        if (r)
+            task_unblock(r);
+        if (total > 0)
+            fd_notify_waiters(p->rd_pool_idx, EPOLLIN);
+
+        if (total == count)
+            break;
+
+        if (!readers) {
+            task_send_signal(task_current(), SIGPIPE);
+            return total > 0 ? (int)total : -32;
         }
+
+        /* O_NONBLOCK：缓冲区满时立刻返回。已经写进去一部分就先返回
+           那部分 —— Linux 对管道也是"部分写"语义, 不是丢弃。
+        */
+        if (nonblock)
+            return total > 0 ? (int)total : -11; /* -EAGAIN */
+
+        task_block(NULL);
+
+        spin_lock_irqsave(&p->lock, &irq);
+        if (p->blocked_writer == task_current())
+            p->blocked_writer = NULL;
+        spin_unlock_irqrestore(&p->lock, irq);
     }
 
     return (int)total;
@@ -358,7 +382,11 @@ bool pipe_poll_readable_endpoint(int pipe_idx)
     pipe_t *p = pipe_get_by_idx(pipe_idx);
     if (!p)
         return false;
-    return p->count > 0 || pipe_writers(p) <= 0;
+    uint64_t irq;
+    spin_lock_irqsave(&p->lock, &irq);
+    bool ready = (p->count > 0) || (pipe_writers(p) <= 0);
+    spin_unlock_irqrestore(&p->lock, irq);
+    return ready;
 }
 
 bool pipe_poll_writable_endpoint(int pipe_idx)
@@ -366,5 +394,9 @@ bool pipe_poll_writable_endpoint(int pipe_idx)
     pipe_t *p = pipe_get_by_idx(pipe_idx);
     if (!p)
         return false;
-    return p->count < PIPE_BUF_SIZE || pipe_readers(p) <= 0;
+    uint64_t irq;
+    spin_lock_irqsave(&p->lock, &irq);
+    bool ready = (p->count < PIPE_BUF_SIZE) || (pipe_readers(p) <= 0);
+    spin_unlock_irqrestore(&p->lock, irq);
+    return ready;
 }
