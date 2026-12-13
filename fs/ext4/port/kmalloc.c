@@ -18,7 +18,7 @@
 #include <string.h>
 
 #ifndef LWEXT4_HEAP_SIZE
-#define LWEXT4_HEAP_SIZE (512UL * 1024UL) /* 512 KB */
+#define LWEXT4_HEAP_SIZE (1024UL * 1024UL) /* 1 MB：容得下 64 块 bcache + 元数据 */
 #endif
 
 /* ── 内部对齐 ──────────────────────────────────────────────────── */

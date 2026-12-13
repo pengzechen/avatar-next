@@ -42,6 +42,7 @@ fs/ext4/
 | `CONFIG_BLOCK_DEV_ENABLE_STATS` | 0 | 关闭块设备统计（减少内存占用）|
 | `CONFIG_JOURNALING_ENABLE` | 1 | 启用 journaling（ext3/4）|
 | `CONFIG_EXTENTS_ENABLE` | 1 | 启用 extent 树（ext4）|
+| `CONFIG_BLOCK_DEV_CACHE_SIZE` | 64 | 块缓存个数（每块 = fs block size）。见下面「性能调优」 |
 
 ---
 
@@ -49,12 +50,46 @@ fs/ext4/
 
 使用一个 **静态堆 + first-fit free-list** 分配器，不依赖操作系统的任何内存服务。
 
-- **堆大小**：默认 512 KB，通过编译选项调整：
+- **堆大小**：默认 **1 MB**（`LWEXT4_HEAP_SIZE`），通过编译选项调整：
   ```makefile
   LWEXT4_CFLAGS += -DLWEXT4_HEAP_SIZE=<字节数>
   ```
 - **接口**：`ext4_user_malloc` / `ext4_user_calloc` / `ext4_user_realloc` / `ext4_user_free`
 - **线程安全**：当前实现不含锁，若需多线程访问文件系统，应在外层加锁。
+
+### 性能调优（2026-12）：bcache 8 → 64，堆 512KB → 1MB
+
+**症状**：guest 里 `pip`（以及任何大量 import/stat 的程序）比 `gcc` 慢一个
+数量级；`pip --version` 要 4.1s，而 `gcc --version` 只要 20ms。
+
+**根因**：路径查找在 lwext4 里是**逐目录线性扫描**，而 `stat` 一次要做 3 次
+完整路径查找（`ext4_mode_get` + `ext4_raw_inode_fill` + `ext4_fopen2`）。
+Python import 每个模块都要 open/stat，单次 stat 耗时 ≈ 路径上目录项总数 ×
+3.5µs。原来 bcache 只有 **8 块**（8×4KB = 32KB），一次路径查找就要碰目录块 +
+inode 块 + extent 块，反复 stat 时缓存一直抖动，几乎每次都要回 virtio-blk
+读盘。
+
+**实测**（x86 guest，镜像 1GB，根目录 200 项）：
+
+| 指标 | cache=8 | cache=64 |
+|---|---|---|
+| `pip --version` | 4.1 s | **1.1 s** |
+| stat `/usr/lib/python3.12/encodings/utf_8.py` | 1639 µs | **248 µs** |
+| stat `.../pip/_vendor/rich/console.py` | 2529 µs | **371 µs** |
+| open `/usr/lib/python3.12/typing.py` | 794 µs | **136 µs** |
+| 顺序读 1023 个 `.py` | ~4.1 s | **0.9 s** |
+
+**为什么不是更大**：块缓存每块 4KB，128 块 = 512KB，正好等于原来的静态堆
+大小 —— 堆会被吃穿，`ext4_buf_alloc` 返回 NULL，而 readdir 路径**不会把
+这个失败上抛**，表现是目录只列出前一半（`ls` 看不到 `tokenize.py`、
+`pip/_vendor` 整块消失、`python3 -c 'import email'` 报 module not found）。
+这个"静默读半截"比慢更危险，所以缓存放大的同时必须给堆留余量：现在
+64 块（256KB）+ 1MB 堆。实测 128 块（1MB 堆）相对 64 块没有进一步收益
+（工作集已经装得下）。
+
+**后续可做的**：`fill_stat_from_ext4` 的 3 次路径查找可以合并成一次
+（新增一个 lwext4 `ext4_stat(path, &ino, &mode, &size)`），预计还能再省
+2~3 倍 stat 时间；但那是接口改动，这次先不动。
 
 ---
 
