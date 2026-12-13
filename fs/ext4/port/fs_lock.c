@@ -49,6 +49,7 @@
 #include "spinlock.h"
 #include "klog.h"
 #include "task/cpu.h"
+#include "task/task.h"
 #include "task/mutex.h"
 #include "fs/fs_lock.h"
 
@@ -72,6 +73,15 @@ static uint64_t g_fs_flags[AVATAR_MAX_CPUS];
 static mutex_t g_fs_mutex;
 static volatile bool g_fs_sleeping;
 
+/*
+   睡眠路径的可重入记录。loop 挂载（文件后端块设备）会出现嵌套：
+   对 loop fs 的 ext4 调用持有 g_fs_mutex，它的 bread/bwrite 又通过 VFS
+   读写宿主 fs 上的镜像文件 → 又一次 ext4 调用。mutex_t 本身不可重入，
+   没有这个 owner/depth 就会在同一个任务上死锁。
+*/
+static task_t *g_fs_mutex_owner;
+static uint32_t g_fs_mutex_depth;
+
 void fs_lock_enable_sleeping(void)
 {
     mutex_init(&g_fs_mutex);
@@ -81,7 +91,15 @@ void fs_lock_enable_sleeping(void)
 static inline void fs_lock(void)
 {
     if (g_fs_sleeping) {
+        task_t *cur = task_current();
+        /* 只有 owner 自己可以重入；其他任务照常阻塞在 mutex 上 */
+        if (cur && __atomic_load_n(&g_fs_mutex_owner, __ATOMIC_ACQUIRE) == cur) {
+            g_fs_mutex_depth++;
+            return;
+        }
         mutex_lock(&g_fs_mutex);
+        __atomic_store_n(&g_fs_mutex_owner, cur, __ATOMIC_RELEASE);
+        g_fs_mutex_depth = 1;
         return;
     }
 
@@ -104,6 +122,9 @@ static inline void fs_lock(void)
 static inline void fs_unlock(void)
 {
     if (g_fs_sleeping) {
+        if (--g_fs_mutex_depth != 0)
+            return;
+        __atomic_store_n(&g_fs_mutex_owner, NULL, __ATOMIC_RELEASE);
         mutex_unlock(&g_fs_mutex);
         return;
     }
@@ -225,6 +246,7 @@ FS_WRAP(uint32_t, ext4_inode_get_change_inode_time, (struct ext4_inode *inode), 
 FS_WRAP(int, ext4_mount,
         (const char *dev_name, const char *mount_point, bool read_only),
         (dev_name, mount_point, read_only))
+FS_WRAP(int, ext4_umount, (const char *mount_point), (mount_point))
 FS_WRAP(int, ext4_mount_point_stats,
         (const char *mount_point, struct ext4_mount_stats *stats),
         (mount_point, stats))

@@ -71,13 +71,29 @@ typedef struct {
     int (*utimens)(const vfs_mount_t *mnt, const char *path, int64_t atime, int64_t mtime, int64_t ctime);
 } vfs_mount_ops_t;
 
+#define VFS_MOUNT_PATH_MAX 64
+#define VFS_MOUNT_SOURCE_MAX 64
+
+struct ext4_blockdev;
+
 struct vfs_mount {
     const char *path;
     const vfs_mount_ops_t *ops;
+    const char *type;    /* ext4 / vfat / devtmpfs / proc / sysfs */
+    const char *source;  /* /proc/mounts 的第 1 列 */
+    char path_buf[VFS_MOUNT_PATH_MAX];     /* 动态挂载点用 */
+    char source_buf[VFS_MOUNT_SOURCE_MAX]; /* 动态挂载源用 */
+    struct ext4_blockdev *bdev; /* loop 块设备；静态挂载为 NULL */
+    bool read_only;
 };
 
 /* fat_vfs.c 定义，vfs_register_fat_mount() 使用 */
 extern const vfs_mount_ops_t fat_mount_ops;
+
+/* 动态挂载（mount(2)）用 */
+int vfs_mount_add_ext4(const char *path, const char *source, bool read_only, struct ext4_blockdev *bdev);
+int vfs_mount_remove(const char *path);
+int vfs_mount_get_bdev(const char *path, struct ext4_blockdev **out);
 
 /* vfs.c 提供的小工具（申请 vfs_file_t / 复制路径），fat_vfs.c 也用 */
 vfs_file_t *vfs_alloc_file(void);

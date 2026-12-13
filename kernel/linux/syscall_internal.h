@@ -505,6 +505,8 @@ void chown_handler(uint64_t regs[6], task_t *current, bool at);
 void fchmod_handler(uint64_t regs[6], task_t *current);
 void fchown_handler(uint64_t regs[6], task_t *current);
 void utimensat_handler(uint64_t regs[6], task_t *current);
+void mount_handler(uint64_t regs[6], task_t *current);
+void umount2_handler(uint64_t regs[6], task_t *current);
 void close_handler(uint64_t regs[6], task_t *current);
 void dup_handler(uint64_t regs[6], task_t *current);
 void dup3_handler(uint64_t regs[6], task_t *current);

@@ -28,7 +28,7 @@
 #include "fs/fs_lock.h"
 #include "spinlock.h"
 
-#define VFS_MAX_MOUNTS 8
+#define VFS_MAX_MOUNTS 12
 
 /*
    named FIFO（S_IFIFO）的最小实现。
@@ -106,10 +106,10 @@ static const vfs_mount_ops_t ext4_mount_ops = {
    path 必须是静态生命周期（fs_init 传的是 FAT_MOUNT_POINT 宏的字面量）。
 */
 static vfs_mount_t g_mounts[VFS_MAX_MOUNTS] = {
-    { "/dev", &pseudo_mount_ops },
-    { "/proc", &pseudo_mount_ops },
-    { "/sys", &pseudo_mount_ops },
-    { "/", &ext4_mount_ops },
+    { .path = "/dev", .ops = &pseudo_mount_ops, .type = "devtmpfs", .source = "devtmpfs" },
+    { .path = "/proc", .ops = &pseudo_mount_ops, .type = "proc", .source = "proc" },
+    { .path = "/sys", .ops = &pseudo_mount_ops, .type = "sysfs", .source = "sysfs" },
+    { .path = "/", .ops = &ext4_mount_ops, .type = "ext4", .source = "rootfs" },
 };
 static uint32_t g_mount_count = 4;
 
@@ -180,8 +180,13 @@ int vfs_register_fat_mount(const char *path)
     if (g_mount_count >= VFS_MAX_MOUNTS)
         return -VFS_ENOSPC;
 
-    g_mounts[g_mount_count].path = path;
+    g_mounts[g_mount_count].path = g_mounts[g_mount_count].path_buf;
     g_mounts[g_mount_count].ops = &fat_mount_ops;
+    g_mounts[g_mount_count].type = "vfat";
+    g_mounts[g_mount_count].source = "mbr";
+    g_mounts[g_mount_count].bdev = NULL;
+    g_mounts[g_mount_count].read_only = false;
+    strcpy(g_mounts[g_mount_count].path_buf, path);
     g_mount_count++;
     return 0;
 }
@@ -200,10 +205,104 @@ int vfs_register_ext4_mount(const char *path)
     if (g_mount_count >= VFS_MAX_MOUNTS)
         return -VFS_ENOSPC;
 
-    g_mounts[g_mount_count].path = path;
+    g_mounts[g_mount_count].path = g_mounts[g_mount_count].path_buf;
     g_mounts[g_mount_count].ops = &ext4_mount_ops;
+    g_mounts[g_mount_count].type = "ext4";
+    g_mounts[g_mount_count].source = "mbr";
+    g_mounts[g_mount_count].bdev = NULL;
+    g_mounts[g_mount_count].read_only = false;
+    strcpy(g_mounts[g_mount_count].path_buf, path);
     g_mount_count++;
     return 0;
+}
+
+/*
+   动态挂载（mount(2)）。前 4 项是 boot 固定项，只能往后加。
+   bdev 只用于 loop 挂载，umount2 时用来找到 loop 设备。
+*/
+int vfs_mount_add_ext4(const char *path, const char *source, bool read_only, struct ext4_blockdev *bdev)
+{
+    if (!path || path[0] != '/' || strcmp(path, "/") == 0)
+        return -VFS_EINVAL;
+    size_t plen = strlen(path);
+    if (plen == 0 || plen >= VFS_MOUNT_PATH_MAX || path[plen - 1] == '/')
+        return -VFS_EINVAL;
+    if (!source || strlen(source) >= VFS_MOUNT_SOURCE_MAX)
+        return -VFS_EINVAL;
+
+    for (uint32_t i = 0; i < g_mount_count; i++) {
+        if (strcmp(g_mounts[i].path, path) == 0)
+            return -VFS_EEXIST;
+    }
+    if (g_mount_count >= VFS_MAX_MOUNTS)
+        return -VFS_ENOSPC;
+
+    vfs_mount_t *m = &g_mounts[g_mount_count];
+    memset(m, 0, sizeof(*m));
+    strcpy(m->path_buf, path);
+    m->path = m->path_buf;
+    strcpy(m->source_buf, source);
+    m->source = m->source_buf;
+    m->ops = &ext4_mount_ops;
+    m->type = "ext4";
+    m->bdev = bdev;
+    m->read_only = read_only;
+    g_mount_count++;
+    return 0;
+}
+
+int vfs_mount_remove(const char *path)
+{
+    if (!path)
+        return -VFS_EINVAL;
+    for (uint32_t i = 4; i < g_mount_count; i++) {
+        if (strcmp(g_mounts[i].path, path) != 0)
+            continue;
+        if (i != g_mount_count - 1)
+            g_mounts[i] = g_mounts[g_mount_count - 1];
+        g_mount_count--;
+        return 0;
+    }
+    return -VFS_ENOENT;
+}
+
+int vfs_mount_get_bdev(const char *path, struct ext4_blockdev **out)
+{
+    if (!path || !out)
+        return -VFS_EINVAL;
+    for (uint32_t i = 0; i < g_mount_count; i++) {
+        if (g_mounts[i].bdev && strcmp(g_mounts[i].path, path) == 0) {
+            *out = g_mounts[i].bdev;
+            return 0;
+        }
+    }
+    return -VFS_ENOENT;
+}
+
+static size_t mnt_append(char *buf, size_t cap, size_t pos, const char *s)
+{
+    while (s && *s && pos + 1 < cap)
+        buf[pos++] = *s++;
+    return pos;
+}
+
+/* 给 /proc/mounts 用：按当前挂载表生成，动态挂载也能看到。 */
+int vfs_list_mounts(char *buf, size_t len)
+{
+    if (!buf || len < 2)
+        return -VFS_EINVAL;
+
+    size_t pos = 0;
+    for (uint32_t i = 0; i < g_mount_count; i++) {
+        pos = mnt_append(buf, len, pos, g_mounts[i].source ? g_mounts[i].source : "none");
+        pos = mnt_append(buf, len, pos, " ");
+        pos = mnt_append(buf, len, pos, g_mounts[i].path);
+        pos = mnt_append(buf, len, pos, " ");
+        pos = mnt_append(buf, len, pos, g_mounts[i].type ? g_mounts[i].type : "none");
+        pos = mnt_append(buf, len, pos, g_mounts[i].read_only ? " ro,relatime 0 0\n" : " rw,relatime 0 0\n");
+    }
+    buf[pos] = '\0';
+    return (int)pos;
 }
 
 static int ext4_open_flags_from_linux(int flags)

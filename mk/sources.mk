@@ -145,6 +145,7 @@ KERNEL_LWEXT4_SRCS := \
     $(KERNEL_DIR)/linux/fs/file/file_ops.c \
     $(KERNEL_DIR)/linux/fs/file/file_stat.c \
     $(KERNEL_DIR)/linux/fs/file/dir.c \
+    $(KERNEL_DIR)/linux/fs/mount.c \
     $(KERNEL_DIR)/linux/fs/ioctl.c \
     $(KERNEL_DIR)/linux/fs/char/pipe.c \
     $(KERNEL_DIR)/linux/fs/char/pty.c \

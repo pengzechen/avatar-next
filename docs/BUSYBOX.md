@@ -19,14 +19,14 @@ sh /bin/busybox-smoke        # rootfs 自带；或把 tools/busybox_smoke.sh 拷
 ```
 
 `tools/busybox_smoke.sh` 对清单里的**每个** applet 都有一条功能用例
-（不是 `--help`）。当前基线：**82/82 PASS**。清单里出现没有用例的 applet
+（不是 `--help`）。当前基线：**83/83 PASS**。清单里出现没有用例的 applet
 会记 `SKIP` 并非零退出 —— 白名单不允许"没验证过"的条目。
 
 ```
-SUMMARY: PASS=82 FAIL=0 SKIP=0 total=82
+SUMMARY: PASS=83 FAIL=0 SKIP=0 total=83
 ```
 
-## 支持的 applet（82）
+## 支持的 applet（83）
 
 | 类别 | applet |
 |---|---|
@@ -35,15 +35,18 @@ SUMMARY: PASS=82 FAIL=0 SKIP=0 total=82
 | 文本 | `grep` `sed` `awk` `head` `tail` `sort` `uniq` `tr` `cut` `wc` `od` `tee` `comm` `cmp` `diff` `paste` `seq` `expr` `xargs` `find` `basename` `dirname` `which` |
 | 校验/编码 | `md5sum` `sha256sum` `base64` |
 | 归档 | `tar` `gzip` `gunzip` |
-| 进程 / 系统 | `ps` `kill` `free` `uptime` `uname` `id` `hostname` `whoami` `date` `sleep` `timeout` `env` `printenv` `mount` `du` `less` `more` `vi` `tty` `stty` `clear` |
+| 进程 / 系统 | `ps` `kill` `free` `uptime` `uname` `id` `hostname` `whoami` `date` `sleep` `timeout` `env` `printenv` `mount` `umount` `du` `less` `more` `vi` `tty` `stty` `clear` |
 | 网络 | `ip` `ifconfig` `ping` `nc` `wget` `route` |
 
 要点：
 
 - `chmod` / `chown` / `touch` 是**真实生效**的（写回 ext4 inode），不是 no-op。
   `touch` 依赖 2026-12 实现的 `utimensat`（支持 `-t`/`-d`/`-a`/`-m`/`-c`）。
-- `mount` 目前只读 `/proc/mounts`（没有挂载动作）；`umount` 依赖 `umount2`，
-  内核没有 → 不在清单里。
+- `mount` / `umount` **真正生效**（2026-12）：`mount -t ext4 /test.img /mnt/t`
+  挂载 ext4 镜像文件，`umount /mnt/t` 卸载。内核 mount(2) 直接接受文件源
+  （文件后端 loop 块设备，见 `docs/LWEXT4.md`「动态挂载」），所以 busybox
+  的 `FEATURE_MOUNT_LOOP` 已关闭 —— 不需要 /dev/loop-control。
+  `mount` 不带参数仍读 `/proc/mounts`（现在是动态生成，能看到 loop 挂载）。
 - `ps` / `free` / `du` 读的是内核的 `/proc` 子集，见 `fs/pseudofs/`。
 - `ip` / `route` 走 rtnetlink；`ifconfig` 走老的 AF_INET socket ioctl
   （`SIOCGIFCONF` 一套，实现在 `kernel/linux/net/ifioctl.c`），两者数据同源。
@@ -67,7 +70,6 @@ SUMMARY: PASS=82 FAIL=0 SKIP=0 total=82
 | `netstat` | 没有 `/proc/net/{tcp,tcp6,...}` |
 | `dmesg` | 没有 `syslog(2)` |
 | `nproc` | `sched_getaffinity` 未实现（返回 ENOSYS） |
-| `umount` | `umount2` 未实现 |
 | `init` / `login` / `getty` / `cron*` / `httpd` / `telnetd` / `ftpd` / `insmod` 类 | 没有对应用户态服务模型（服务用 dropbear/redis/nginx 独立程序） |
 
 **为什么不干脆留下静态桩**：以前 `chmod`/`chown`/`symlink`/`utimensat` 被翻译成
@@ -94,5 +96,5 @@ SUMMARY: PASS=82 FAIL=0 SKIP=0 total=82
 - 编译静态、**非 PIE**（`EXTRA_CFLAGS=-fno-pie EXTRA_LDFLAGS=-no-pie`）：
   musl 交叉 gcc 默认产出 static-PIE，而 static-PIE 启动时的自举重定位在
   Avatar 上会 SIGSEGV；普通静态可执行文件没有这一步。
-- 产物体积约 530 KB（82 applet，strip 后更小）；`make_rootfs.sh` 在 `/bin`
+- 产物体积约 530 KB（83 applet，strip 后更小）；`make_rootfs.sh` 在 `/bin`
   下用硬链接安装，不额外占镜像空间，并把清单装到 `/etc/busybox.applets`。

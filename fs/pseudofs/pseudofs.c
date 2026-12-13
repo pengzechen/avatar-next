@@ -23,6 +23,7 @@
 #include "string.h"
 #include "mm/pmm.h"
 #include "task/task.h"
+#include "fs/vfs_mounts.h"
 #include "driver/dma_buf.h" /* dma_heap_dev_ioctl / dma_buf_present */
 #include "driver/ion.h"     /* ion_present */
 #include "driver/tpu.h"     /* tpu_present */
@@ -388,11 +389,11 @@ static int rtstat_read(int nid, uint64_t off, void *buf, size_t len)
 static int mounts_read(int nid, uint64_t off, void *buf, size_t len)
 {
     (void)nid;
-    static const char content[] = "rootfs / ext4 rw,relatime 0 0\n"
-                                  "devtmpfs /dev devtmpfs rw 0 0\n"
-                                  "proc /proc proc rw 0 0\n"
-                                  "sysfs /sys sysfs rw 0 0\n";
-    return pfs_copy_out(off, buf, len, content, sizeof(content) - 1);
+    char tmp[1024];
+    int n = vfs_list_mounts(tmp, sizeof(tmp));
+    if (n <= 0)
+        return 0;
+    return pfs_copy_out(off, buf, len, tmp, (size_t)n);
 }
 
 /* /proc/meminfo — 从 PMM 动态生成 */

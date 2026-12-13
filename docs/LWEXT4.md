@@ -248,6 +248,58 @@ ext4_device_unregister("sda");
 
 ---
 
+## 动态挂载（`mount test.img` / `umount`）
+
+2026-12 起 `mount(2)` / `umount2(2)` 是真实现，可以在 guest 里挂载一个
+**ext4 镜像文件**：
+
+```sh
+mkdir -p /mnt/t
+mount -t ext4 /test.img /mnt/t      # busybox mount
+ls /mnt/t
+umount /mnt/t
+```
+
+### 组成
+
+| 文件 | 作用 |
+|---|---|
+| `fs/ext4/port/loop.c` | 文件后端 loop 块设备：把镜像文件包成 `ext4_blockdev`，`bread/bwrite` 直接 `vfs_pread/pwrite`，不整体拷贝到内存 |
+| `kernel/linux/fs/mount.c` | `mount(2)` / `umount2(2)` 处理：路径解析、loop attach、`ext4_device_register` + `ext4_mount`、VFS 动态挂载项 |
+| `fs/vfs/vfs.c` | 动态挂载表（`vfs_mount_add_ext4` / `vfs_mount_remove` / `vfs_mount_get_bdev`）和 `/proc/mounts` 生成（`vfs_list_mounts`） |
+| `fs/ext4/port/fs_lock.c` | 睡眠路径按 `task_current()` 做**可重入**：loop 的 bread/bwrite 会嵌套进宿主 fs 的 ext4 调用，普通 mutex 会死锁 |
+
+### 限制
+
+- 同时最多 **4 个 loop 设备**（`LOOP_MAX`）；lwext4 侧
+  `CONFIG_EXT4_BLOCKDEVS_COUNT` / `CONFIG_EXT4_MOUNTPOINTS_COUNT` 也是 4。
+- 每个 loop 挂载会占一份 bcache（64 × 4KB = 256KB），而 lwext4 堆固定
+  1MB —— rootfs + 1~2 个 loop 挂载是安全范围，别同时挂太多。
+- 挂载点路径长度受 `CONFIG_EXT4_MAX_MP_NAME`（32，含结尾 `/`）限制；
+  lwext4 内部要求 mountpoint 带尾斜杠，`mount.c` 会自动补。
+- 文件系统类型只接受 `ext4/ext2/ext3`；`mount(2)` 只支持 `MS_RDONLY`
+  （`MS_SILENT`/`MS_MGC_VAL` 兼容忽略，其余 `EINVAL`）。
+- 镜像文件必须是普通文件、≥ 4KB，大小按 512 向下取整。
+- `umount2` 不支持 `MNT_FORCE/MNT_DETACH`，且只检查**当前任务**是否还
+  打开着挂载点下的文件（别的进程持有的 fd 不扫）。
+- 卸载后镜像可能带脏 journal/superblock 计数（没有 unmount 路径的
+  老问题），宿主 `e2fsck -fy` 即可；本次测试的镜像 e2fsck 两次都是 0。
+
+### busybox 侧
+
+busybox 的 `mount` 默认会先尝试通过 `/dev/loop-control` 建 loop 设备
+（本内核没有这些节点，会报 "can't setup loop device"）。所以
+`tools/gen_busybox_config.py` 强制关掉：
+
+```
+# CONFIG_FEATURE_MOUNT_LOOP is not set
+# CONFIG_FEATURE_MOUNT_LOOP_CREATE is not set
+```
+
+关掉后 busybox 把镜像文件路径原样传给 `mount(2)`，由内核的 loop 层处理。
+
+---
+
 ## 测试镜像制作（Host 侧）
 
 ```bash

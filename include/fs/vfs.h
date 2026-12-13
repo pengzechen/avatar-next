@@ -126,6 +126,8 @@ int vfs_read_to_phys(vfs_file_t *file, uint64_t offset, void *buf, size_t len);
 int vfs_stat_path(const char *path, struct kernel_stat *st);
 int vfs_readlink(const char *path, char *buf, size_t bufsz);
 
+#include "fs/vfs_mounts.h"
+
 static inline bool vfs_file_is_regular(const vfs_file_t *file)
 {
     return file && (file->kind == VFS_FILE_EXT4_FILE || file->kind == VFS_FILE_FAT_FILE);

@@ -94,6 +94,7 @@ timeout
 env
 printenv
 mount
+umount
 du
 less
 more

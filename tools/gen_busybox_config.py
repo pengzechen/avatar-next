@@ -102,6 +102,15 @@ def main(argv):
         out = [l for l in out if not re.match(r"#? ?CONFIG_%s\b" % opt, l)]
         out.append("# CONFIG_%s is not set" % opt)
 
+    # mount：本内核的 mount(2) 直接接受**镜像文件**（文件后端 loop 块设备，
+    # 见 fs/ext4/port/loop.c），不需要 busybox 去 /dev/loop-control 建
+    # loop 设备 —— 那些设备节点不存在，busybox 会报
+    # "mount: can't setup loop device: Invalid argument"。
+    # 关掉 FEATURE_MOUNT_LOOP 后 mount 把文件源原样传给 mount(2)。
+    for opt in ("FEATURE_MOUNT_LOOP", "FEATURE_MOUNT_LOOP_CREATE"):
+        out = [l for l in out if not re.match(r"#? ?CONFIG_%s\b" % opt, l)]
+        out.append("# CONFIG_%s is not set" % opt)
+
     out += [
         "CONFIG_SH_IS_ASH=y",
         "CONFIG_STATIC=y",

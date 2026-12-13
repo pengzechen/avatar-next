@@ -47,8 +47,8 @@ void ext4_user_free(void *ptr);
 
 /* ── 块设备和挂载点限制 ─────────────────────────────────────────── */
 #define CONFIG_BLOCK_DEV_CACHE_SIZE   64
-#define CONFIG_EXT4_BLOCKDEVS_COUNT   2
-#define CONFIG_EXT4_MOUNTPOINTS_COUNT 2
+#define CONFIG_EXT4_BLOCKDEVS_COUNT   4
+#define CONFIG_EXT4_MOUNTPOINTS_COUNT 4
 #define CONFIG_EXT4_MAX_BLOCKDEV_NAME 32
 #define CONFIG_EXT4_MAX_MP_NAME       32
 

@@ -588,8 +588,12 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         *nr = LINUX_SYS_SETRLIMIT;
         break; /* setrlimit */
     case 165:
-        *nr = LINUX_SYS_GETRUSAGE;
-        break; /* getrusage(again) */
+        /* x86_64 __NR_mount；之前误映射成 GETRUSAGE，mount 根本到不了 */
+        *nr = 40; /* aarch64/riscv __NR_mount */
+        break;
+    case 166:
+        *nr = 39; /* aarch64/riscv __NR_umount2 */
+        break;
     case 186:
         *nr = LINUX_SYS_GETTID;
         break; /* gettid */
@@ -1818,6 +1822,14 @@ void syscall_handler(trap_frame_t *frame)
     case 88: /* riscv64/aarch64 __NR_utimensat
                 （x86_64 的 symlink 也是 88，翻译表会先把它拦掉） */
         utimensat_handler(regs, current);
+        break;
+
+    case 40: /* riscv64/aarch64 __NR_mount（x86 165 翻译到此） */
+        mount_handler(regs, current);
+        break;
+
+    case 39: /* riscv64/aarch64 __NR_umount2（x86 166 翻译到此） */
+        umount2_handler(regs, current);
         break;
 
     case 227: /* riscv64/aarch64 __NR_msync */

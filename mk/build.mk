@@ -234,6 +234,11 @@ $(BUILD_DIR)/lwext4_port_fs_lock.o: $(LWEXT4_PORT_DIR)/fs_lock.c | $(BUILD_DIR) 
 	@printf '  CC      %s\n' '$<'
 	$(Q)$(CC) $(LWEXT4_CFLAGS) -I$(LWEXT4_PORT_DIR) -c $< -o $@
 
+# 文件后端 loop 块设备（mount test.img）
+$(BUILD_DIR)/lwext4_port_loop.o: $(LWEXT4_PORT_DIR)/loop.c | $(BUILD_DIR) check-submodules
+	@printf '  CC      %s\n' '$<'
+	$(Q)$(CC) $(LWEXT4_CFLAGS) -I$(LWEXT4_PORT_DIR) -c $< -o $@
+
 # ── §11e-2  FatFs 第三方源码 / 移植胶水 ────────────────────────────────────────
 $(VENDOR_BUILD_DIR)/fatfs_%.o: $(FATFS_DIR)/source/%.c | $(BUILD_DIR) check-submodules
 	@mkdir -p $(dir $@)

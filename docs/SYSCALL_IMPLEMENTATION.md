@@ -181,6 +181,10 @@ AArch64/RISC-V 号。这里原来有两类问题，都修掉了：
   **真实写回 ext4 inode**（`ext4_mode_set` / `ext4_owner_set`）；
   `utimensat`/`futimens` 也已真实写回 atime/mtime/ctime（`ext4_time_set`），
   不再是桩。
+- `mount(2)` / `umount2(2)` 已实现（2026-12）：可把 **ext4 镜像文件**挂到
+  目录上（文件后端 loop 块设备），`/proc/mounts` 动态生成。只支持
+  `ext4/ext2/ext3` 和 `MS_RDONLY`；`MS_REMOUNT/MS_BIND/MNT_DETACH` 等
+  明确返回 `EINVAL`。细节和限制见 `docs/LWEXT4.md`「动态挂载」。
 
 注意：`sched_setaffinity`/`sched_getaffinity` 的原始号分支把 **122/123 写反了**
 （aarch64/riscv64 上 122=set、123=get），当前行为是

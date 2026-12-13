@@ -133,6 +133,7 @@ test_applet() {
     env)      run env "env | grep -q PATH" ;;
     printenv) run printenv "printenv PATH | grep -q /bin" ;;
     mount)    run mount "mount | grep -q proc" ;;
+    umount)   run_fail umount "umount /tmp" "Invalid" ;;
     du)       run du "du -s . | grep -q ." ;;
     less)     run less "less --help 2>&1 | grep -qi less" ;;
     more)     run more "more --help 2>&1 | grep -qi more" ;;
