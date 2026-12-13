@@ -51,17 +51,38 @@ cd fs/lwext4 && grep -rl "GNU General Public License" src/ include/
 
 按「风险从高到低」排。**接手改动这个目录前请先读这一节。**
 
-### 1. `ext4_extent.c` 的深树路径未经验证（最高风险）
+### 1. `ext4_extent.c` 的深树路径（已由压力测试覆盖，2026-12）
 
-`src/ext4_extent.c` 是重写的（约 620 行），**只验证过一条路径**：
+`src/ext4_extent.c` 是重写的（约 620 行）。2026-12 加了
+`tools/extent_stress.sh`（guest 里 8 个文件交错写 1400 轮 4K → 每个文件
+1400 个 1-block extent，逼出叶子分裂 + 根长高 depth 2，再做 truncate /
+unlink / rename；最后宿主 e2fsck 判定），**这条路径一次跑出 4 个真 bug**：
 
-- ✅ 读路径（树遍历 + 叶子内二分）
-- ✅ 简单 create（顺序写，与前一 extent 合并成一条）
-- ❌ **多级分裂**（叶子满 → 分裂 → 索引项上推 → 父节点满 → 继续上推）
-- ❌ **根长高**（根满 → 整根下沉 → 根变成 depth+1 的索引）
+| bug | 症状 | 修复 |
+|---|---|---|
+| 新节点没标 `BC_UPTODATE` | 分裂出的节点块从没落盘，父索引指向被数据复用的块 | `extent_alloc_node()` 里显式 `ext4_bcache_set_flag(BC_UPTODATE)` |
+| extent 节点校验和没带种子 | e2fsck 报 "extent block passes checks, but checksum does not match extent" | `extent_node_csum()` 按 uuid + inode 号 + generation 播种 |
+| 改完旧节点没标脏 | 分裂后旧叶子仍是 340 条，和新叶子在 170..339 重叠 | split/prune 的所有非根节点修改后 `ext4_trans_set_block_dirty()` |
+| 截断后不回收空节点 | `ftruncate(fd,0)` 后树还是 depth 2、全空叶子；e2fsck 报 `No 'down' extent`、块泄漏 | `extent_prune()` 自底向上剪空节点；整文件截断到 0 时重置根 |
 
-后两条只在「单个文件产生 >4 个非连续 extent 且树需要长高」时触发，
-普通的 LTP 与 e2fsck 跑**覆盖不到**。
+现状（2026-12）：
+
+- ✅ 读、顺序写、merge、**叶子分裂、根长高（depth 2）**
+- ✅ 整文件截断到 0（树收掉、Blockcount 归零）
+- ✅ 部分截断（空节点被剪掉，父索引范围不越界）
+- ⚠️ 树不回缩成"更矮"（e2fsck 会给 "could be narrower. Optimize?" 提示，
+  不是错误；也可以 e2fsck -D 优化）
+- ⚠️ 不生成 uninitialized extent（fallocate 式预分配仍走真实块）
+
+回归门禁：
+
+```bash
+tools/extent_stress.sh          # 1400 轮 + 混合操作，e2fsck 必须干净
+ROUNDS=400 tools/extent_stress.sh   # 只到叶子分裂（depth 1），更快
+```
+
+> 早期版本只验证过读 + 顺序写，多级分裂/根长高完全没跑过 —— 上面 4 个
+> bug 都是那次补测才暴露的。改 `ext4_extent.c` 之后务必跑一遍这个脚本。
 
 **已做过的验证**（截至重写时的最后一轮）：
 - x86_64 引导 + 加载 busybox：✅
@@ -76,12 +97,13 @@ cd fs/lwext4 && grep -rl "GNU General Public License" src/ include/
 碎片与非连续 extent，然后追加 / 截断 / 删除，最后把镜像拿回宿主跑 `e2fsck`。
 纯顺序追加只会得到一条长 extent，触发不了分裂。
 
-### 2. `ext4_extent_remove_space` 不回收空节点（有意取舍）
+### 2. 空节点现在会回收（2026-12 更新）
 
-叶子被清空后保留一个 `entries == 0` 的空节点，树**不回缩**。
-回缩要递归改父节点、出错就是数据损坏，而本内核的使用场景（rootfs +
-少量临时文件）几乎不会累积到需要回缩。代价是浪费若干个块，**以及**：
-如果将来有人做「反复大文件写-删」的压力测试，会看到空闲块被慢慢吃掉。
+之前叶子清空后保留空节点（树不回缩），块会慢慢泄漏。现在
+`extent_prune()` 在每次截断后自底向上剪掉空节点并释放节点块；
+整文件截断到 0 时连根一起重置。仍**不做**"把只有一个子节点的索引合并成
+更矮的树"——e2fsck 会给 "could be shorter/narrower. Optimize?" 的提示，
+不是错误。
 
 ### 3. uninitialized extent 只读不写
 
@@ -90,12 +112,13 @@ cd fs/lwext4 && grep -rl "GNU General Public License" src/ include/
 但创建路径**不会生成**未初始化 extent。对 rootfs 场景够用；
 如果有工具依赖 fallocate 式的预分配，那块会退化成分配真实块。
 
-### 4. 校验尾只算非根节点
+### 4. 校验尾只算非根节点（已由 e2fsck 验证）
 
-`metadata_csum` 打开时，非根 extent 节点的末 4 字节是 crc32c；
-根内嵌在 inode 的 `i_block[15]` 里、由 inode 自身的校验和覆盖，
-本实现据此跳过。**如果这个理解有误，症状会是 e2fsck 报根节点校验错** ——
-届时优先查这里。
+`metadata_csum` 打开时，非根 extent 节点的末 4 字节是 crc32c，种子是
+uuid + inode 号 + generation（和目录块/inode 一致）；根内嵌在 inode 的
+`i_block[15]` 里、由 inode 自身的校验和覆盖，本实现据此跳过。
+`tools/extent_stress.sh` 的 e2fsck 已覆盖到 depth 2 的节点块，不再报
+checksum mismatch。
 
 ### 5. `CONFIG_XATTR_ENABLE = 0` 是硬性的
 
