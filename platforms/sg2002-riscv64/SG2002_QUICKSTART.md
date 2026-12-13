@@ -41,6 +41,15 @@ sudo umount /mnt
 sudo apt install dosfstools e2fsprogs util-linux u-boot-tools device-tree-compiler xz-utils
 ```
 
+编译内核还需要仓库默认的 musl 工具链（[musl.cc](https://musl.cc/riscv64-linux-musl-cross.tgz)）：
+
+```sh
+wget https://musl.cc/riscv64-linux-musl-cross.tgz
+tar xf riscv64-linux-musl-cross.tgz
+export PATH=$PWD/riscv64-linux-musl-cross/bin:$PATH
+riscv64-linux-musl-gcc --version     # GCC 11.2.1
+```
+
 ## 1. 接串口线
 
 板子上有一个 DEBUG UART 排针（UART0，3.3V TTL），丝印一般是 `DEBUG_UART` / `UART0`，
