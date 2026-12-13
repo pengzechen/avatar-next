@@ -394,6 +394,9 @@ static inline uint64_t kernel_get_ns(void)
     return timer_get_ns();
 }
 
+/* 墙上时钟（秒）：RTC/superblock 基准 + 单调时钟。utimensat 用。 */
+uint64_t sys_realtime_sec(void);
+
 /* ── 由 fs/tty.c 提供, 跨模块可见 ─────────────────────────────── */
 void signal_check_uart(void);
 int uart_ringbuf_empty(void);
@@ -501,6 +504,7 @@ void chmod_handler(uint64_t regs[6], task_t *current, bool at);
 void chown_handler(uint64_t regs[6], task_t *current, bool at);
 void fchmod_handler(uint64_t regs[6], task_t *current);
 void fchown_handler(uint64_t regs[6], task_t *current);
+void utimensat_handler(uint64_t regs[6], task_t *current);
 void close_handler(uint64_t regs[6], task_t *current);
 void dup_handler(uint64_t regs[6], task_t *current);
 void dup3_handler(uint64_t regs[6], task_t *current);

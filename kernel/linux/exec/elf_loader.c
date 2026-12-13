@@ -156,7 +156,9 @@ static int load_from_file_depth(const char *pathname, char **argv, char **envp, 
     /* 打开文件 */
     rc = ext4_fopen(&file, resolved, "r");
     if (rc != EOK) {
-        KLOG_WARN("[elf_loader] Failed to open '%s': %d\n", resolved, rc);
+        /* execvp 会按 PATH 逐个尝试；找不到某个候选是正常现象，不是告警。
+           之前用 WARN 让每次 pip/gcc 调用都刷 4 行 lsb_release 噪声。 */
+        KLOG_DEBUG("[elf_loader] Failed to open '%s': %d\n", resolved, rc);
         return -rc; /* lwext4 errno == Linux errno (ENOENT=2, etc.) */
     }
 

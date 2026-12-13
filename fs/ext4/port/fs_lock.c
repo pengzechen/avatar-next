@@ -56,6 +56,7 @@
 #include <ext4_mbr.h>
 #include <ext4_blockdev.h>
 #include <ext4_super.h> /* ext4_sb_read */
+#include <ext4_inode.h> /* ext4_inode_get_*_time（统计 inode 时间戳用）*/
 
 #define FS_LOCK_NO_OWNER ((uint32_t)-1)
 
@@ -216,6 +217,11 @@ FS_WRAP(int, ext4_inode_exist, (const char *path, int type), (path, type))
 FS_WRAP(int, ext4_mode_get, (const char *path, uint32_t *mode), (path, mode))
 FS_WRAP(int, ext4_mode_set, (const char *path, uint32_t mode), (path, mode))
 FS_WRAP(int, ext4_owner_set, (const char *path, uint32_t uid, uint32_t gid), (path, uid, gid))
+FS_WRAP(int, ext4_time_set, (const char *path, int64_t atime, int64_t mtime, int64_t ctime),
+        (path, atime, mtime, ctime))
+FS_WRAP(uint32_t, ext4_inode_get_access_time, (struct ext4_inode *inode), (inode))
+FS_WRAP(uint32_t, ext4_inode_get_modif_time, (struct ext4_inode *inode), (inode))
+FS_WRAP(uint32_t, ext4_inode_get_change_inode_time, (struct ext4_inode *inode), (inode))
 FS_WRAP(int, ext4_mount,
         (const char *dev_name, const char *mount_point, bool read_only),
         (dev_name, mount_point, read_only))

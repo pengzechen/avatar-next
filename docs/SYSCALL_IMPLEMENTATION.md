@@ -58,7 +58,13 @@ AArch64/RISC-V 号。这里原来有两类问题，都修掉了：
    - `chmod`/`chown` **真正实现**（VFS → lwext4 `ext4_mode_set`/`ext4_owner_set`，
      已加 `--wrap` 全局 fs 锁）；devpts 节点（`/dev/pts/*`、`/dev/ptmx`）
      的 mode/owner 固定，直接返回 0（dropbear 每个会话都要 chown/chmod 它）；
-   - `utimensat`/`symlink` 明确返回 `ENOSYS`；
+   - `utimensat` **真正实现**（2026-12）：写回 ext4 inode 的
+     atime/mtime/ctime（`ext4_time_set`），支持 `times == NULL`、
+     `UTIME_NOW`、`UTIME_OMIT` 和 `futimens(fd, ...)`；FAT/pseudofs 返回
+     `ENOSYS`，devpts 节点返回 0。之前返回 ENOSYS 会让 setuptools 的
+     `egg_info` 挂掉（`pip install uwsgi` 的 "Cannot update time stamp of
+     directory 'uWSGI.egg-info'"）；
+   - `symlink` 仍明确返回 `ENOSYS`；
    - `msync` 保留"返回 0"（无副作用的兼容桩）；`sigaltstack` 已实现。
 2. **未翻译的 x86 号落进了主 switch**：主 switch 的 case 用的是 AArch64/RISC-V
    号，两个号段大量重叠，例如 x86 `futimesat`=261 撞上内部 `prlimit64`=261
@@ -169,11 +175,12 @@ AArch64/RISC-V 号。这里原来有两类问题，都修掉了：
 - **桩 / 伪实现（8）**：`sync`, `membarrier`, `msync`, `sched_setaffinity`,
   `sched_getaffinity`, `riscv_flush_icache`（以上返回 0）；`linkat`（返回
   `EPERM`）；`statfs` / `fstatfs`（硬编码 EXT4/1GB 假数据）。
-- **明确未实现（3）**：`riscv_hwprobe`（`ENOSYS`）；`utimensat`（`ENOSYS`，
-  `touch` 会如实失败）；x86 的 `symlink`（88 → `ENOSYS`）；aarch64/riscv 的
-  xattr 号段 5..14 返回 `ENOTSUP`。
+- **明确未实现（2）**：`riscv_hwprobe`（`ENOSYS`）；x86 的 `symlink`
+  （88 → `ENOSYS`）；aarch64/riscv 的 xattr 号段 5..14 返回 `ENOTSUP`。
 - `chmod` / `fchmod` / `chown` / `fchown` / `fchmodat` / `fchownat` 已改为
-  **真实写回 ext4 inode**（`ext4_mode_set` / `ext4_owner_set`），不再是桩。
+  **真实写回 ext4 inode**（`ext4_mode_set` / `ext4_owner_set`）；
+  `utimensat`/`futimens` 也已真实写回 atime/mtime/ctime（`ext4_time_set`），
+  不再是桩。
 
 注意：`sched_setaffinity`/`sched_getaffinity` 的原始号分支把 **122/123 写反了**
 （aarch64/riscv64 上 122=set、123=get），当前行为是
@@ -218,7 +225,7 @@ Linux 用户程序不走这里，仅保留给早期裸机测试：
 1. **安全类**：把剩余用户指针全部改成 `copy_to/from_user_bytes`（网络、
    sigaction、CTID、execve path）。这类问题能让普通用户程序打挂整机。
 2. **剩余的静默成功**：`madvise` 至少改成 `ENOSYS` 或真实现；裸号兼容项里的
-   `chmod/chown/utimensat/msync/sync` 同理。
+   `msync/sync` 同理。
 3. **文件错误语义**：目录 `read/write` 的 EISDIR、`faccessat` 的 mode、
    `sendfile` 的 offset/文件位置逐条对齐 —— 都是 LTP 现成能测的。
 4. **时间**：`clock_gettime` 支持 MONOTONIC；`nanosleep` 已真睡眠但精度

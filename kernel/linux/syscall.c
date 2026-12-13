@@ -703,11 +703,9 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         *nr = LINUX_SYS_EPOLL_CREATE1;
         break; /* epoll_create1 */
     case 280:
-        /* utimensat(dirfd,path,times,flags)：内核不存时间戳。
-           以前映射到 88(0 值桩) → touch 新文件"成功"但文件根本没创建
-           （busybox touch 只在 utimensat 返回 ENOENT 时才 open+create）。
-           明确 ENOSYS，让 touch/rsync 这类工具如实报错。 */
-        *nr = SYSCALL_STUB_ENOSYS;
+        /* utimensat(dirfd,path,times,flags)：参数布局和 asm-generic 的
+           88 完全一致，直接交给内部 88。 */
+        *nr = 88;
         break;
     case 281:
         *nr = LINUX_SYS_EPOLL_PWAIT;
@@ -1819,8 +1817,7 @@ void syscall_handler(trap_frame_t *frame)
 
     case 88: /* riscv64/aarch64 __NR_utimensat
                 （x86_64 的 symlink 也是 88，翻译表会先把它拦掉） */
-        /* 不存时间戳；返回 ENOSYS 让 touch 等工具如实失败。 */
-        regs[0] = (uint64_t)(int64_t)-ENOSYS;
+        utimensat_handler(regs, current);
         break;
 
     case 227: /* riscv64/aarch64 __NR_msync */
@@ -1979,6 +1976,11 @@ int64_t sys_close(int fd)
 /* ext4 镜像的 superblock write_time 作为墙上时钟基准；由 fs_init() 设置。
    没有 RTC，开机时 kernel_get_ns() 从 0 开始，直接返回会让 TLS 证书
    "not yet valid"（pip/requests 的 HTTPS 全挂）。 */
+uint64_t sys_realtime_sec(void)
+{
+    return g_wall_time_base_s + kernel_get_ns() / 1000000000ULL;
+}
+
 void sys_set_wall_time_base(uint32_t sec)
 {
     g_wall_time_base_s = sec;

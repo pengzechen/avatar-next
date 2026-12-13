@@ -80,6 +80,8 @@ static int ext4_mount_mkdir(const vfs_mount_t *mnt, const char *path, int mode);
 static int ext4_mount_rename(const vfs_mount_t *mnt, const char *oldpath, const char *newpath);
 static int ext4_mount_chmod(const vfs_mount_t *mnt, const char *path, int mode);
 static int ext4_mount_chown(const vfs_mount_t *mnt, const char *path, int uid, int gid);
+static int ext4_mount_utimens(const vfs_mount_t *mnt, const char *path, int64_t atime, int64_t mtime,
+                                  int64_t ctime);
 
 static const vfs_mount_ops_t pseudo_mount_ops = {
     .open = pseudo_mount_open,
@@ -96,6 +98,7 @@ static const vfs_mount_ops_t ext4_mount_ops = {
     .rename = ext4_mount_rename,
     .chmod = ext4_mount_chmod,
     .chown = ext4_mount_chown,
+    .utimens = ext4_mount_utimens,
 };
 
 /*
@@ -1363,6 +1366,16 @@ static int ext4_mount_chown(const vfs_mount_t *mnt, const char *path, int uid, i
     return rc == EOK ? 0 : -rc;
 }
 
+static int ext4_mount_utimens(const vfs_mount_t *mnt, const char *path, int64_t atime, int64_t mtime,
+                              int64_t ctime)
+{
+    (void)mnt;
+    if (!path)
+        return -VFS_EINVAL;
+    int rc = ext4_time_set(path, atime, mtime, ctime);
+    return rc == EOK ? 0 : -rc;
+}
+
 static int ext4_mount_mkdir(const vfs_mount_t *mnt, const char *path, int mode)
 {
     (void)mnt;
@@ -1476,6 +1489,19 @@ int vfs_chown(const char *path, int uid, int gid)
     if (!mnt->ops->chown)
         return -VFS_ENOSYS; /* FAT / pseudofs 没有属主 */
     return mnt->ops->chown(mnt, path, uid, gid);
+}
+
+int vfs_utimens(const char *path, int64_t atime, int64_t mtime, int64_t ctime)
+{
+    if (!path)
+        return -VFS_EINVAL;
+
+    const vfs_mount_t *mnt = vfs_find_mount(path);
+    if (!mnt || !mnt->ops)
+        return -VFS_ENOENT;
+    if (!mnt->ops->utimens)
+        return -VFS_ENOSYS; /* FAT / pseudofs 不存时间戳 */
+    return mnt->ops->utimens(mnt, path, atime, mtime, ctime);
 }
 
 int vfs_unlink(const char *path, bool is_dir)

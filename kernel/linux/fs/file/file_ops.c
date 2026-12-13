@@ -225,6 +225,81 @@ void fchown_handler(uint64_t regs[6], task_t *current)
     chown_common(regs, current, false, true);
 }
 
+/*
+   utimensat(dirfd, path, times, flags) / futimens(fd, times)
+
+   数据面：ext4 真正写 inode 的 atime/mtime/ctime（ext4_time_set）；FAT /
+   pseudofs 返回 ENOSYS；devpts 虚拟节点不落盘，直接返回 0。
+
+   为什么必须有：setuptools 的 egg_info 在创建 uWSGI.egg-info 之后会
+   os.utime(dir) 更新目录时间戳，utimensat 返回 ENOSYS 就让
+   `pip install uwsgi` 直接失败（Cannot update time stamp of directory）。
+*/
+#define UTIME_NOW  1073741823L
+#define UTIME_OMIT 1073741822L
+
+void utimensat_handler(uint64_t regs[6], task_t *current)
+{
+    int dirfd = (int)regs[0];
+    const char *upath = (const char *)regs[1];
+    const void *utimes = (const void *)regs[2];
+    int64_t now = (int64_t)sys_realtime_sec();
+    int64_t atime = -1, mtime = -1;
+    char abspath[512];
+    const char *path;
+
+    if (utimes) {
+        struct kernel_timespec ts[2];
+        if (copy_from_user_bytes(utimes, ts, sizeof(ts)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        int64_t sec[2] = { ts[0].tv_sec, ts[1].tv_sec };
+        int64_t nsec[2] = { ts[0].tv_nsec, ts[1].tv_nsec };
+        for (int i = 0; i < 2; i++) {
+            if (nsec[i] == UTIME_NOW) {
+                sec[i] = now;
+            } else if (nsec[i] == UTIME_OMIT) {
+                sec[i] = -1;
+            } else if (sec[i] < 0 || nsec[i] < 0 || nsec[i] >= 1000000000L) {
+                regs[0] = (uint64_t)(int64_t)-EINVAL;
+                return;
+            }
+        }
+        atime = sec[0];
+        mtime = sec[1];
+    } else {
+        /* times == NULL：两个时间都取当前时间 */
+        atime = mtime = now;
+    }
+
+    if (!upath) {
+        /* futimens(fd, times)：musl 走 utimensat(fd, NULL, ...) */
+        fd_obj_t *obj = task_get_fd(current, dirfd);
+        vfs_file_t *file = obj ? fd_obj_file(obj) : NULL;
+        if (!file) {
+            regs[0] = (uint64_t)(int64_t)-EBADF;
+            return;
+        }
+        path = file->path;
+    } else {
+        int rc = resolve_path_at(current, dirfd, upath, abspath, sizeof(abspath));
+        if (rc < 0) {
+            regs[0] = (uint64_t)(int64_t)rc;
+            return;
+        }
+        path = abspath;
+    }
+
+    if (is_devpts_path(path)) {
+        regs[0] = 0;
+        return;
+    }
+
+    int rc = vfs_utimens(path, atime, mtime, now);
+    regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
+}
+
 void openat_handler(uint64_t regs[6], task_t *current)
 {
     int dirfd = (int)regs[0];

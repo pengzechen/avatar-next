@@ -352,8 +352,18 @@ int fill_stat_from_ext4(struct kernel_stat *st, const char *path)
 
     uint32_t ino = 0;
     struct ext4_inode raw;
-    if (ext4_raw_inode_fill(path, &ino, &raw) == EOK)
+    if (ext4_raw_inode_fill(path, &ino, &raw) == EOK) {
         st->st_ino = ino;
+        /*
+           时间戳：ext4_inode_get_* 内部会 to_le32（raw 是磁盘序），
+           所以可以直接用。之前这里只填 ino，stat 出来的 atime/mtime/ctime
+           全是 1970 —— utimensat 写进去了也读不回来，touch/make/rsync
+           这类依赖 mtime 的工具都会被误导。
+        */
+        st->st_atime_sec = ext4_inode_get_access_time(&raw);
+        st->st_mtime_sec = ext4_inode_get_modif_time(&raw);
+        st->st_ctime_sec = ext4_inode_get_change_inode_time(&raw);
+    }
 
     if ((mode & 0170000) == 0100000) {
         /* 普通文件：size 要算上 i_size_hi, 交给 lwext4 的 ext4_fsize */

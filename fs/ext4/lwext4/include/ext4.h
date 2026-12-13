@@ -437,6 +437,19 @@ int ext4_mode_get(const char *path, uint32_t *mode);
  * @return  Standard error code.*/
 int ext4_owner_set(const char *path, uint32_t uid, uint32_t gid);
 
+/**@brief Set file/dir/link timestamps (seconds since epoch).
+ *
+ * atime/mtime < 0 表示保持原值（对应 utimensat 的 UTIME_OMIT）。
+ * ctime 总是写成调用方给的当前时间。
+ *
+ * @param path  Path to file/dir/link.
+ * @param atime Access time (seconds), or -1 to keep.
+ * @param mtime Modification time (seconds), or -1 to keep.
+ * @param ctime Change time (seconds).
+ *
+ * @return  Standard error code.*/
+int ext4_time_set(const char *path, int64_t atime, int64_t mtime, int64_t ctime);
+
 /**@brief Get file/directory/link owner and group.
  *
  * @param path Path to file/dir/link.

@@ -320,8 +320,10 @@ tools/build_dropbear.sh x86_64
   会先写 `.tmp`、再 link 成正式文件；x86 早期这里错误地返回 0，导致 dropbear
   删掉 `.tmp` 后 host key 消失（表现为 `Couldn't read or generate hostkey`）。
   改 syscall 桩时不要把它改回“假成功”。
-- x86 的 `utimensat` 仍是返回值 0 的桩：`touch` 一个**不存在**的文件会显示
-  成功但文件不会创建（shell `>` 重定向正常）。与 SSH 无关，暂未修。
+- `utimensat` 已实现（2026-12）：真正写 ext4 inode 的 atime/mtime/ctime，
+  支持 `times == NULL` / `UTIME_NOW` / `UTIME_OMIT` / `futimens`。此前是
+  "返回 0 的桩"，`touch` 新文件不创建；后来改成 ENOSYS 又让 setuptools 的
+  `egg_info` 失败（`pip install uwsgi`）。改动时两种"假"都不能回退。
 - x86 平台必须 `mmio_vma = true`：virtio-net 用物理地址时 boot 恒等映射可用、
   用户进程页表不可用，dropbear 一发包就 `#PF`。
 - 历史文档 `docs/app/nginx/readme.md` 里的 `192.168.100.x` 是旧配置，当前是

@@ -2188,6 +2188,38 @@ int ext4_inode_exist(const char *path, int type)
 	return r;
 }
 
+int ext4_time_set(const char *path, int64_t atime, int64_t mtime, int64_t ctime)
+{
+	int r;
+	struct ext4_inode_ref inode_ref;
+	struct ext4_mountpoint *mp = ext4_get_mount(path);
+
+	if (!mp)
+		return ENOENT;
+
+	if (mp->fs.read_only)
+		return EROFS;
+
+	EXT4_MP_LOCK(mp);
+
+	r = ext4_trans_get_inode_ref(path, mp, &inode_ref);
+	if (r != EOK)
+		goto Finish;
+
+	if (atime >= 0)
+		ext4_inode_set_access_time(inode_ref.inode, (uint32_t)atime);
+	if (mtime >= 0)
+		ext4_inode_set_modif_time(inode_ref.inode, (uint32_t)mtime);
+	ext4_inode_set_change_inode_time(inode_ref.inode, (uint32_t)ctime);
+
+	inode_ref.dirty = true;
+	r = ext4_trans_put_inode_ref(mp, &inode_ref);
+
+Finish:
+	EXT4_MP_UNLOCK(mp);
+	return r;
+}
+
 int ext4_mode_set(const char *path, uint32_t mode)
 {
 	int r;

@@ -111,6 +111,8 @@ int vfs_mknod(const char *path, int mode);
 /* 元数据：ext4 走 lwext4 的 mode_set/owner_set；FAT/pseudo 没有权限位 → ENOSYS */
 int vfs_chmod(const char *path, int mode);
 int vfs_chown(const char *path, int uid, int gid);
+/* 时间戳：ext4 真正写 inode；FAT/pseudofs → ENOSYS。-1 表示保持原值。 */
+int vfs_utimens(const char *path, int64_t atime, int64_t mtime, int64_t ctime);
 int vfs_unlink(const char *path, bool is_dir);
 int vfs_rename(const char *oldpath, const char *newpath);
 int vfs_register_fat_mount(const char *path);
