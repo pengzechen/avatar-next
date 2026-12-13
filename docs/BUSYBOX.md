@@ -19,19 +19,19 @@ sh /bin/busybox-smoke        # rootfs 自带；或把 tools/busybox_smoke.sh 拷
 ```
 
 `tools/busybox_smoke.sh` 对清单里的**每个** applet 都有一条功能用例
-（不是 `--help`）。当前基线：**81/81 PASS**。清单里出现没有用例的 applet
+（不是 `--help`）。当前基线：**82/82 PASS**。清单里出现没有用例的 applet
 会记 `SKIP` 并非零退出 —— 白名单不允许"没验证过"的条目。
 
 ```
-SUMMARY: PASS=81 FAIL=0 SKIP=0 total=81
+SUMMARY: PASS=82 FAIL=0 SKIP=0 total=82
 ```
 
-## 支持的 applet（81）
+## 支持的 applet（82）
 
 | 类别 | applet |
 |---|---|
 | shell / 测试 | `busybox` `sh` `ash` `[` `[[` `test` `true` `false` `echo` `printf` `pwd` |
-| 文件 | `ls` `cat` `cp` `mv` `rm` `mkdir` `rmdir` `chmod` `chown` `stat` `install` `mktemp` `dd` `sync` |
+| 文件 | `ls` `cat` `cp` `mv` `rm` `mkdir` `rmdir` `chmod` `chown` `touch` `stat` `install` `mktemp` `dd` `sync` |
 | 文本 | `grep` `sed` `awk` `head` `tail` `sort` `uniq` `tr` `cut` `wc` `od` `tee` `comm` `cmp` `diff` `paste` `seq` `expr` `xargs` `find` `basename` `dirname` `which` |
 | 校验/编码 | `md5sum` `sha256sum` `base64` |
 | 归档 | `tar` `gzip` `gunzip` |
@@ -40,7 +40,8 @@ SUMMARY: PASS=81 FAIL=0 SKIP=0 total=81
 
 要点：
 
-- `chmod` / `chown` 是**真实生效**的（写回 ext4 inode），不是 no-op。
+- `chmod` / `chown` / `touch` 是**真实生效**的（写回 ext4 inode），不是 no-op。
+  `touch` 依赖 2026-12 实现的 `utimensat`（支持 `-t`/`-d`/`-a`/`-m`/`-c`）。
 - `mount` 目前只读 `/proc/mounts`（没有挂载动作）；`umount` 依赖 `umount2`，
   内核没有 → 不在清单里。
 - `ps` / `free` / `du` 读的是内核的 `/proc` 子集，见 `fs/pseudofs/`。
@@ -59,7 +60,6 @@ SUMMARY: PASS=81 FAIL=0 SKIP=0 total=81
 
 | applet | 内核缺口 |
 |---|---|
-| `touch` | `utimensat` 不支持（内核不存时间戳）→ 连"创建空文件"都走不通，返回 ENOSYS |
 | `ln`（硬链接/符号链接） | `link` 返回 EPERM（dropbear 依赖这个返回值做回退）；`symlink` 返回 ENOSYS |
 | `readlink` / `realpath` | 依赖符号链接；内核不能创建符号链接 |
 | `mkfifo` / `mknod` | FIFO 类型没有真正落到 inode（创建出来是普通文件）；`mknod` 只接受 S_IFIFO |
@@ -94,5 +94,5 @@ SUMMARY: PASS=81 FAIL=0 SKIP=0 total=81
 - 编译静态、**非 PIE**（`EXTRA_CFLAGS=-fno-pie EXTRA_LDFLAGS=-no-pie`）：
   musl 交叉 gcc 默认产出 static-PIE，而 static-PIE 启动时的自举重定位在
   Avatar 上会 SIGSEGV；普通静态可执行文件没有这一步。
-- 产物体积约 530 KB（81 applet，strip 后更小）；`make_rootfs.sh` 在 `/bin`
+- 产物体积约 530 KB（82 applet，strip 后更小）；`make_rootfs.sh` 在 `/bin`
   下用硬链接安装，不额外占镜像空间，并把清单装到 `/etc/busybox.applets`。

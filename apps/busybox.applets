@@ -39,6 +39,7 @@ mkdir
 rmdir
 chmod
 chown
+touch
 stat
 install
 mktemp

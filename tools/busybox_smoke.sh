@@ -74,6 +74,7 @@ test_applet() {
     cp)       run cp "cp f g && cmp -s f g" ;;
     mv)       run mv "mv g h && [ -f h ]" ;;
     rm)       run rm "rm -f h && [ ! -f h ]" ;;
+    touch)    run touch "touch t && [ -f t ] && touch -t 202401010000 t && stat -c %y t | grep -q 2024" ;;
     mkdir)    run mkdir "mkdir d && [ -d d ]" ;;
     rmdir)    run rmdir "rmdir d && [ ! -d d ]" ;;
     chmod)    run chmod "cp f cm && chmod 600 cm && [ \"\$(stat -c %a cm)\" = 600 ]" ;;
